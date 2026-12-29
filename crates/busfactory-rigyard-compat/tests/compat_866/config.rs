@@ -142,11 +142,11 @@ fn state_and_config_follow_xdg_and_fall_back_to_the_home_folder_866() {
             seen.peak_log, 1,
             "slots = 1 in the home folder file was not honoured"
         );
-        let ledger = world.home().join(".local/state/rigyard/wf/ledger.sqlite");
+        let ledger = world.home().join(".local/state/rigyard/ledger.sqlite");
         assert_eq!(ledger.exists(), hooked);
         assert!(!world.base.join("state").exists() && !world.base.join("config").exists());
         said.push(format!(
-            "machine.toml read from ~/.config/wave-factory, 4 clients peak {}, ledger at ~/.local/state/rigyard/wf: {}",
+            "machine.toml read from ~/.config/wave-factory, 4 clients peak {}, ledger at ~/.local/state/rigyard: {}",
             seen.peak_log,
             ledger.exists()
         ));

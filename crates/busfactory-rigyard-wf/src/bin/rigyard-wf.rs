@@ -106,7 +106,11 @@ struct Which {
 
 fn main() {
     let cli = Cli::parse();
-    let state = paths::state_dir();
+    let state = busfactory_rigyard_admission::host::state_home();
+    if let Some(why) = install::earlier_state(&state) {
+        eprintln!("rigyard-wf: {why}");
+        std::process::exit(1);
+    }
     let machine_toml = paths::machine_toml();
     let result = match cli {
         Cli::Install {
@@ -305,9 +309,14 @@ fn status(state: &Path, machine_toml: &Path) -> Result<String, String> {
     lines.push(format!("reserve: {}", machine::shown(effective.reserve)));
     lines.push(match install::record(state) {
         Some(record) => format!(
-            "installed: the patched wave-factory {} at {}",
+            "installed: the patched wave-factory {} at {}{}",
             &record.patched_sha[..12],
-            record.bin.display()
+            record.bin.display(),
+            if record.feed_patch_sha.is_empty() {
+                ", built without the viewer feed patch: run uninstall and install to get it"
+            } else {
+                ""
+            }
         ),
         None => "installed: no".to_string(),
     });

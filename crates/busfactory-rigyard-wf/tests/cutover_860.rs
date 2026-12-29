@@ -76,6 +76,7 @@ impl Host {
             serde_json::json!({
                 "pin": "709816c",
                 "patch_sha": "x",
+                "feed_patch_sha": "x",
                 "patched_sha": sha_full(b"a patched build"),
                 "unpatched_sha": null,
                 "bin": bin,

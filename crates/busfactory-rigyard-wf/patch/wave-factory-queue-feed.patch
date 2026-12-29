@@ -15,7 +15,7 @@ index 109abae..edb408f 100644
 +    let Ok(home) = crate::project::state_home() else {
 +        return Vec::new();
 +    };
-+    let Ok(entries) = std::fs::read_dir(home.join("rigyard/wf/holders")) else {
++    let Ok(entries) = std::fs::read_dir(home.join("rigyard/holders")) else {
 +        return Vec::new();
 +    };
 +    let mut found: Vec<Work> = entries

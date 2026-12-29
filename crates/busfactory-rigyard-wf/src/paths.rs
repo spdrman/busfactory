@@ -9,10 +9,6 @@ fn xdg(name: &str, fallback: &str) -> PathBuf {
     }
 }
 
-pub fn state_dir() -> PathBuf {
-    xdg("XDG_STATE_HOME", ".local/state").join("rigyard/wf")
-}
-
 pub fn machine_toml() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config").join("wave-factory/machine.toml")
 }

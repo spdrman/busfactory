@@ -116,12 +116,7 @@ impl Sampler {
         let handle = std::thread::spawn(move || {
             let mut most = 0;
             while !flag.load(Ordering::SeqCst) {
-                let ended: Vec<String> = fs::read_to_string(&log)
-                    .unwrap_or_default()
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("E ").map(str::to_string))
-                    .collect();
-                let mut now = 0;
+                let mut alive: Vec<String> = Vec::new();
                 for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
                     let name = entry.file_name();
                     if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
@@ -138,10 +133,14 @@ impl Sampler {
                         .by_ref()
                         .find(|w| w.ends_with("ry14-prog.sh"))
                         .and_then(|_| words.next());
-                    if tag.is_some_and(|t| !ended.iter().any(|e| e == t)) {
-                        now += 1;
-                    }
+                    alive.extend(tag.map(str::to_string));
                 }
+                let ended: Vec<String> = fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("E ").map(str::to_string))
+                    .collect();
+                let now = alive.iter().filter(|t| !ended.contains(t)).count();
                 most = most.max(now);
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -268,6 +267,11 @@ impl World {
                         .join("../busfactory-rigyard-wf/patch/wave-factory-admit.patch"),
                 )
                 .unwrap(),
+                feed_patch_sha: install::sha256_file(
+                    &Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../busfactory-rigyard-wf/patch/wave-factory-queue-feed.patch"),
+                )
+                .unwrap(),
                 patched_sha: install::sha256_file(&wf).unwrap(),
                 unpatched_sha: Some(
                     install::sha256_file(&world.base.join("bin/wave-factory.unpatched")).unwrap(),
@@ -355,9 +359,9 @@ impl World {
 
     pub fn state(&self) -> PathBuf {
         if self.xdg {
-            self.base.join("state/rigyard/wf")
+            self.base.join("state/rigyard")
         } else {
-            self.home().join(".local/state/rigyard/wf")
+            self.home().join(".local/state/rigyard")
         }
     }
 

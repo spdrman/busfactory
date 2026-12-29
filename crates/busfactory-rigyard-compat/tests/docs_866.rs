@@ -6,7 +6,7 @@ use busfactory_rigyard_wf::install;
 const LINES: [&str; 36] = [
     "L01", "L02", "L03", "L04", "L05", "L06a", "L06b", "L07a", "L07b", "L08", "L09", "L10", "L11",
     "L12", "L13", "L14", "L15", "L16", "L17", "L18", "L19", "L20", "L21", "L22", "L24", "L25a",
-    "L25b", "L25c", "L25d", "T01", "T02", "S01", "S02", "S03", "G01", "G02",
+    "L25b", "L25c", "L25d", "T01", "T02", "S01", "S02", "S03", "L26", "L27",
 ];
 
 fn docs() -> PathBuf {
@@ -54,7 +54,7 @@ fn every_line_of_gate_l_has_a_native_result_a_rigyard_result_a_verdict_and_evide
             assert!(!row[at].trim().is_empty(), "{id}: {name} is empty");
         }
         assert!(
-            ["PASS", "UNPROVEN", "GAP"].contains(&row[4].as_str()),
+            ["PASS", "UNPROVEN"].contains(&row[4].as_str()),
             "{id}: verdict {}",
             row[4]
         );

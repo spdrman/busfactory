@@ -44,6 +44,8 @@ git -C "$WORK/src" archive HEAD | tar -x -C "$WORK/tree-feed"
 
 export RIGYARD_WF_NATIVE="$WORK/target-native/release/wave-factory"
 export RIGYARD_WF_PATCHED="$WORK/target-feed/release/wave-factory"
+export RIGYARD_WF_SRC="$WORK/src"
+export RIGYARD_WF_TREE="$WORK/tree-feed"
 export RIGYARD_WF_REQUIRE=1
 
 cargo build --locked -p busfactory-rigyard-wf -p busfactory-rigyard-cli -p busfactory-rigyard-launch

@@ -122,7 +122,7 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
 }
 
 #[test]
-fn by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866() {
+fn by_default_the_cli_and_the_wave_factory_adapter_share_one_ledger_866() {
     let Some(builds) = builds() else { return };
     let world = World::new(&builds, true, "slots = 1\nreserve_gb = 0", &["alpha"]);
     let gate = world.base.join("gate");
@@ -132,28 +132,68 @@ fn by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866() {
         .unwrap();
     until("the holder to run", || world.count("S h1") == 1);
     let seen_by_default = in_use(&world, None);
-    let seen_when_pointed = in_use(&world, Some(world.state().as_path()));
     let id = world
         .outcome(world.rigyard(None, &["submit", "--", "true"]))
         .out
         .trim()
         .to_string();
-    let ran_beside = world
-        .outcome(world.rigyard(None, &["wait", "--timeout", "30", &id]))
-        .code
-        == Some(0);
+    assert!(!id.is_empty());
+    settle(3);
+    let waiting = world.outcome(world.rigyard(None, &["--json", "status", &id]));
+    let status: Value = serde_json::from_str(&waiting.out).unwrap();
+    let waited = status["state"] == "queued";
     fs::write(&gate, "").unwrap();
     assert_eq!(holder.wait().unwrap().code(), Some(0));
-    assert_eq!(seen_by_default, 0);
-    assert_eq!(seen_when_pointed, 1);
-    assert!(ran_beside, "the job did not run beside the holder");
+    let ended = world.outcome(world.rigyard(None, &["wait", "--timeout", "60", &id]));
+    assert_eq!(seen_by_default, 1);
+    assert!(waited, "the job did not wait: {status}");
+    assert_eq!(ended.code, Some(0), "{}", ended.said());
     row(
-        "G01",
-        "named gap: with no RIGYARD_HOME the rigyard CLI opens $XDG_STATE_HOME/rigyard and the Wave Factory adapter $XDG_STATE_HOME/rigyard/wf, two ledgers",
-        "not applicable",
-        &format!("with one slot held by a Wave Factory client the default CLI sees {seen_by_default} in use and ran a job beside it: {ran_beside}; pointed at the adapter's folder it sees {seen_when_pointed}"),
-        "GAP",
-        "tests/compat_866/session.rs by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866; the supported setting is RIGYARD_HOME=the adapter's state folder",
+        "L26",
+        "one default state folder: the rigyard CLI and the Wave Factory adapter see the same ledger with no RIGYARD_HOME set",
+        "not applicable: Wave Factory has no CLI queue surface",
+        &format!("with one slot held by a Wave Factory client the default CLI sees {seen_by_default} in use, a submitted job waited (state {}, reason {}) and ran to exit {:?} once the holder left", status["state"], status["reason_code"], ended.code),
+        "PASS",
+        "tests/compat_866/session.rs by_default_the_cli_and_the_wave_factory_adapter_share_one_ledger_866; closes G01, both programs take the folder from busfactory_rigyard_admission::host::state_home",
+    );
+}
+
+#[test]
+fn the_installer_prepares_the_tree_the_viewer_feed_build_comes_from_866() {
+    let (Some(src), Some(tree)) = (
+        std::env::var_os("RIGYARD_WF_SRC"),
+        std::env::var_os("RIGYARD_WF_TREE"),
+    ) else {
+        assert!(
+            std::env::var_os("RIGYARD_WF_REQUIRE").is_none(),
+            "RIGYARD_WF_SRC and RIGYARD_WF_TREE have to be set"
+        );
+        eprintln!("UNPROVEN no pinned Wave Factory source was given");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let built = dir.path().join("tree");
+    busfactory_rigyard_wf::install::prepare(std::path::Path::new(&src), &built).unwrap();
+    let diff = std::process::Command::new("diff")
+        .args(["-r", "-x", ".rigyard-prepared"])
+        .arg(&built)
+        .arg(&tree)
+        .output()
+        .unwrap();
+    assert!(
+        diff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&diff.stdout)
+    );
+    let state = fs::read_to_string(built.join("crates/wave-factory/src/machine/state.rs")).unwrap();
+    assert!(state.contains("rigyard_waiting") && state.contains("rigyard/holders"));
+    row(
+        "L27",
+        "the installer applies the admission patch and the viewer feed patch, so an installed build shows Rigyard waiters",
+        "not applicable: no Rigyard step",
+        "install::prepare of the pin gives a tree with no difference to the tree both patches give by git apply (diff -r), and its state.rs carries the feed reading rigyard/holders",
+        "PASS",
+        "tests/compat_866/session.rs the_installer_prepares_the_tree_the_viewer_feed_build_comes_from_866; the installed build showing the waiter is wf_859 the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866",
     );
 }
 
