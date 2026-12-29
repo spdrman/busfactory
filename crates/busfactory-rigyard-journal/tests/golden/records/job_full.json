@@ -1,0 +1,73 @@
+{
+  "command": {
+    "argv": [
+      "cargo",
+      "test",
+      "-p",
+      "busfactory-depot-core"
+    ],
+    "cwd": "."
+  },
+  "env": [
+    {
+      "name": "CARGO_TERM_COLOR",
+      "redacted": false,
+      "value": "never"
+    },
+    {
+      "name": "REGISTRY_TOKEN",
+      "redacted": true,
+      "value": null
+    }
+  ],
+  "idempotency_key": "wave-7-lane-2-check",
+  "imported_from": null,
+  "input": {
+    "base_commit": "a773aaf17ece85e9f49323e526e1b73f50576d1f",
+    "digest": "sha256:dc9c5edb8b2d479e697b4b0b8ab874f32b325138598ce9e7b759eb8292110622",
+    "kind": "tree"
+  },
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "lane": "lane-2",
+  "limits": {
+    "execution_timeout_seconds": 3600,
+    "queue_timeout_seconds": 1800
+  },
+  "placement": {
+    "allow_fallback": false,
+    "pinned_target": "host-a",
+    "platform": "arm64",
+    "requires": [
+      "bench"
+    ]
+  },
+  "principal": {
+    "client": "wave-factory",
+    "kind": "automation",
+    "name": "alice"
+  },
+  "priority": "high",
+  "resources": {
+    "disk_bytes": 21474836480,
+    "gpus": 0,
+    "memory_bytes": 8589934592,
+    "nano_cpus": 4000000000,
+    "pids": 4096
+  },
+  "schema_version": "1.0",
+  "submitted_ms": 1000,
+  "toolchain": {
+    "channel": "1.89",
+    "image_alias": "rust",
+    "name": "rust"
+  },
+  "trust": {
+    "project": "busfactory",
+    "project_trust_digest": "sha256:3d88972b3fa220256de0b6c8a95282b0275bb73f2f3936cd79ca1eae1b3e75c8",
+    "rig": {
+      "name": "build-box",
+      "trust_digest": "sha256:17c325473321364afbb1dabed3d1e154bd92b70d2a5fcec6c5e084fb051787f5"
+    }
+  },
+  "wave": "wave-7"
+}

@@ -1,0 +1,54 @@
+{
+  "command": {
+    "argv": [
+      "true"
+    ],
+    "cwd": "."
+  },
+  "env": [],
+  "idempotency_key": "minimal",
+  "imported_from": null,
+  "input": {
+    "base_commit": null,
+    "digest": null,
+    "kind": "empty"
+  },
+  "job_id": "01900000-0000-7000-8000-000000000002",
+  "lane": null,
+  "limits": {
+    "execution_timeout_seconds": 600,
+    "queue_timeout_seconds": null
+  },
+  "placement": {
+    "allow_fallback": false,
+    "pinned_target": null,
+    "platform": null,
+    "requires": []
+  },
+  "principal": {
+    "client": null,
+    "kind": "person",
+    "name": "bob"
+  },
+  "priority": "normal",
+  "resources": {
+    "disk_bytes": null,
+    "gpus": 0,
+    "memory_bytes": 1073741824,
+    "nano_cpus": 1000000000,
+    "pids": null
+  },
+  "schema_version": "1.0",
+  "submitted_ms": 1002,
+  "toolchain": {
+    "channel": null,
+    "image_alias": null,
+    "name": "none"
+  },
+  "trust": {
+    "project": "busfactory",
+    "project_trust_digest": null,
+    "rig": null
+  },
+  "wave": null
+}

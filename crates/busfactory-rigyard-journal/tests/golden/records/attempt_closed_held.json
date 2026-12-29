@@ -1,0 +1,37 @@
+{
+  "attempt_id": "01900000-0000-7000-8000-000000000065",
+  "closed_ms": 9500,
+  "held": true,
+  "intent": {
+    "host_limit": {
+      "generation": 3,
+      "limit_in_force": 2,
+      "running_before": 1,
+      "scope": "this-host"
+    },
+    "recorded_ms": 2000,
+    "reservation_id": "slot-1",
+    "target": {
+      "arch": "amd64",
+      "id": null,
+      "kind": "local",
+      "name": "this-host"
+    }
+  },
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "launch": {
+    "applied_limits": {
+      "cpu_period_us": 100000,
+      "cpu_quota_us": 300000,
+      "memory_max_bytes": 6442450944,
+      "memory_swap_max_bytes": 0,
+      "pids_max": 4096
+    },
+    "handle": "wrapper-4242",
+    "image_digest": "sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d",
+    "launched_ms": 2500
+  },
+  "number": 1,
+  "phase": "closed",
+  "schema_version": "1.0"
+}
