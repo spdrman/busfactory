@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use busfactory_rigyard_offrig::dispatch::{clean_env, Pin, Unsupported};
 use busfactory_rigyard_offrig::guard;
 use busfactory_rigyard_offrig::lifecycle::{
     judge, probe_answer, ChildEnd, Event, ProbeAnswer, Seen, Terminal,
@@ -31,6 +32,13 @@ fn opt<'a>(flags: &'a [String], name: &str) -> Option<&'a str> {
 
 fn attempt_of(flags: &[String]) -> Option<Uuid> {
     opt(flags, "--attempt")?.parse().ok()
+}
+
+fn refuse(store: &mut Store, attempt_id: Uuid, name: &str, reason: &str) -> ExitCode {
+    let message = format!("rejected before launch: {name} ({reason})");
+    let _ = store.reject_before_launch(attempt_id, now_ms(), &message);
+    eprintln!("{message}");
+    ExitCode::from(64)
 }
 
 fn on_line(line: &str, seen: &mut Seen, store: &mut Store, attempt_id: Uuid) {
@@ -68,7 +76,13 @@ fn on_line(line: &str, seen: &mut Seen, store: &mut Store, attempt_id: Uuid) {
     }
 }
 
-fn run(args: &[String]) -> ExitCode {
+struct Strict {
+    rig: String,
+    pin: Pin,
+    cwd: PathBuf,
+}
+
+fn run(args: &[String], strict: bool) -> ExitCode {
     let Some(split) = args.iter().position(|arg| arg == "--") else {
         eprintln!("usage: rigyard-wrap run --store DIR --attempt ID --generation N [--heartbeat-ms N] [--grace-ms N] [--deadline-ms N] -- PROGRAM ARGS");
         return ExitCode::from(64);
@@ -84,6 +98,29 @@ fn run(args: &[String]) -> ExitCode {
             "usage: rigyard-wrap run --store DIR --attempt ID --generation N -- PROGRAM ARGS"
         );
         return ExitCode::from(64);
+    };
+    let strict = if strict {
+        let (Some(rig), Some(sha256), Some(version), Some(cwd)) = (
+            opt(flags, "--rig"),
+            opt(flags, "--pin-sha256"),
+            opt(flags, "--pin-version"),
+            opt(flags, "--cwd"),
+        ) else {
+            eprintln!(
+                "usage: rigyard-wrap dispatch needs --rig, --pin-sha256, --pin-version and --cwd"
+            );
+            return ExitCode::from(64);
+        };
+        Some(Strict {
+            rig: rig.into(),
+            pin: Pin {
+                version: version.into(),
+                sha256: sha256.into(),
+            },
+            cwd: cwd.into(),
+        })
+    } else {
+        None
     };
     let number = |name: &str| opt(flags, name).and_then(|v| v.parse::<u64>().ok());
     let heartbeat = Duration::from_millis(number("--heartbeat-ms").unwrap_or(1000));
@@ -109,14 +146,29 @@ fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(65);
     }
     if let Err(rejection) = guard::vet(offrig_args, attempt_id) {
-        let message = format!(
-            "rejected before launch: {} ({})",
-            rejection.name(),
-            rejection.reason()
-        );
-        let _ = store.reject_before_launch(attempt_id, now_ms(), &message);
-        eprintln!("{message}");
-        return ExitCode::from(64);
+        return refuse(&mut store, attempt_id, rejection.name(), rejection.reason());
+    }
+    if let Some(strict) = &strict {
+        let split = offrig_args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(offrig_args.len());
+        let named: Vec<&str> = offrig_args[..split]
+            .windows(2)
+            .filter(|pair| pair[0] == "--rig")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        let intended = store
+            .journal
+            .attempt(attempt_id)
+            .map(|attempt| attempt.intent.target.name);
+        if named != [strict.rig.as_str()] || intended.ok().as_deref() != Some(strict.rig.as_str()) {
+            let reason = Unsupported::RigMismatch;
+            return refuse(&mut store, attempt_id, reason.name(), reason.reason());
+        }
+        if let Err(reason) = strict.pin.verify(Path::new(program)) {
+            return refuse(&mut store, attempt_id, reason.name(), reason.reason());
+        }
     }
 
     let mut term_flags = Vec::new();
@@ -131,12 +183,19 @@ fn run(args: &[String]) -> ExitCode {
         }
     }
 
-    let spawned = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(offrig_args)
         .process_group(0)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn();
+        .stdout(Stdio::piped());
+    if let Some(strict) = &strict {
+        command
+            .current_dir(&strict.cwd)
+            .env_clear()
+            .envs(clean_env());
+    }
+    let spawned = command.spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
@@ -193,7 +252,7 @@ fn run(args: &[String]) -> ExitCode {
         let asked = term_flags.iter().any(|flag| flag.load(Ordering::SeqCst));
         let late = deadline.is_some_and(|limit| began.elapsed() >= limit);
         if cancel_at.is_none() && (asked || late) {
-            seen.cancel_requested = asked;
+            seen.cancel_requested = true;
             seen.deadline_kill = !asked;
             let _ = store.observe(attempt_id, Event::Cancel { deadline: !asked }, now_ms());
             let _ = kill(client, Signal::SIGTERM);
@@ -261,7 +320,8 @@ fn main() -> ExitCode {
     };
     let to_json = |e: serde_json::Error| Error::Os(e.to_string());
     match command.as_str() {
-        "run" => run(rest),
+        "run" => run(rest, false),
+        "dispatch" => run(rest, true),
         "status" => by_id(rest, |store, id, _| {
             serde_json::to_value(store.status(id)?).map_err(to_json)
         }),
