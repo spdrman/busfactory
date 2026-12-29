@@ -59,13 +59,6 @@ fn sha256(path: &Path) -> String {
         .collect()
 }
 
-fn operator() -> Principal {
-    Principal {
-        name: "op".into(),
-        operator: true,
-    }
-}
-
 struct Yard {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
@@ -141,12 +134,16 @@ impl Yard {
     }
 
     async fn stand(&self, standing: Standing) -> usize {
+        let operator = Principal {
+            name: "op".into(),
+            operator: true,
+        };
         let mut riding = 0;
         for bus in BUSES {
             riding += self
                 .depot()
                 .set_bus(
-                    &operator(),
+                    &operator,
                     bus,
                     &BusChange {
                         standing,
