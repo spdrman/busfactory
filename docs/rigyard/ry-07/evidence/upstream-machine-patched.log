@@ -1,0 +1,162 @@
+depot: packed 3150 files, 21752876 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3150 files, luggage 6712af5f30368a99dc629afcae805279f2f6678e09875e25e6ba3d223cdc9139 (already there)
+depot: passenger 01a2c139-30dc-73e9-a275-6ffcb39d9e59
+depot: queued: number 26 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 25 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 22 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 2%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 18 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 83% busy, pressure 8%)
+depot: queued: number 17 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 88% busy, pressure 9%)
+depot: queued: number 16 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 16 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 15 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 14 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 83% busy, pressure 9%)
+depot: queued: number 14 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 13 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 81% busy, pressure 9%)
+depot: queued: number 11 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 1%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 11 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 11 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0)
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+depot: running on mars (amd64)
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+info: syncing channel updates for 1.99.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-10-15 for version 1.99.1 (58cf8f9c3 2026-10-13)
+info: downloading 3 components
+warn: the missing active toolchain `1.99.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Updating crates.io index
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.90s
+     Running tests/cli/main.rs (/tmp/ry07-work/target-upstream-patched/debug/deps/cli-053fca9253d3dd65)
+
+running 79 tests
+test machine::commands::a_change_is_written_and_what_cannot_be_is_refused ... ok
+test machine::commands::a_linked_file_of_settings_stays_a_link ... ok
+test machine::commands::doctor_says_whether_the_project_is_protected_and_names_a_broken_file ... FAILED
+test machine::commands::precheck_and_a_rerun_use_the_queue_as_well ... ok
+test machine::commands::the_example_in_the_documents_is_valid_and_every_key_is_explained ... ok
+test machine::commands::the_gate_uses_the_queue_and_part_b_names_who_else_builds ... ok
+test machine::commands::the_listing_has_one_line_for_each_thing ... ok
+test machine::protect::a_file_of_the_owner_beside_the_settings_stays ... ok
+test machine::protect::a_foreign_entry_stays_when_the_protection_ends ... ok
+test machine::protect::a_link_inside_the_project_is_followed ... ok
+test machine::protect::a_name_that_leads_elsewhere_or_cannot_be_read_is_refused ... ok
+test machine::protect::a_path_that_claude_code_would_take_apart_is_refused ... ok
+test machine::protect::a_project_stays_known_when_its_protection_ends ... ok
+test machine::protect::a_protection_that_fails_in_the_middle_leaves_nothing_behind ... ok
+test machine::protect::a_tracked_file_is_named ... ok
+test machine::protect::every_other_byte_and_the_mode_stay ... ok
+test machine::protect::failed::a_failure_before_the_entry_takes_the_line_back ... ok
+test machine::protect::failed::a_list_that_is_a_link_stays_one_and_its_file_is_as_before ... ok
+test machine::protect::failed::whatever_was_there_before_is_there_again ... ok
+test machine::protect::init_offers_the_protection_and_plan_remembers_the_project ... ok
+test machine::protect::taken_back::a_file_in_the_place_of_a_folder_is_no_project ... ok
+test machine::protect::taken_back::a_folder_or_all_and_not_both ... ok
+test machine::protect::taken_back::a_list_that_is_broken_keeps_no_project_from_being_free ... ok
+test machine::protect::taken_back::a_mark_that_an_earlier_version_left_does_not_count ... ok
+test machine::protect::taken_back::a_project_in_a_closed_folder_is_left ... ok
+test machine::protect::taken_back::a_script_of_an_earlier_version_goes_on_working ... ok
+test machine::protect::taken_back::an_env_goes_when_the_protection_made_it_and_stays_else ... ok
+test machine::protect::taken_back::every_project_is_taken_out_and_named ... ok
+test machine::protect::taken_back::it_works_without_the_state_folder ... ok
+test machine::protect::taken_back::one_that_is_off_the_list_is_found_by_its_entry ... ok
+test machine::protect::taken_back::one_that_refuses_is_left_and_named_until_it_is_repaired ... ok
+test machine::protect::the_script_protects_from_anywhere_and_outlives_the_program ... ok
+test machine::protect::two_sessions_that_protect_at_once_lose_nothing ... ok
+test machine::protect::what_it_cannot_change_safely_it_refuses ... ok
+test machine::protect::without_a_file_one_is_made_that_git_does_not_see ... ok
+test machine::queue::a_slot_ends_with_its_program_and_a_waiting_one_with_its_cargo ... ok
+test machine::queue::a_test_that_waits_for_a_waiting_cargo_does_not_stop_everything ... ok
+test machine::queue::builds_go_on_without_the_queue_and_that_is_said ... ok
+test machine::queue::more_and_fewer_slots_count_from_now_on ... ok
+test machine::queue::nor_does_it_with_free_slots_and_too_little_memory ... ok
+test machine::queue::one_that_is_paused_holds_nobody_up ... ok
+test machine::queue::paused::after_pauses_at_any_moment_everybody_is_served ... ok
+test machine::queue::paused::one_from_before_that_hangs_behind_a_paused_one_does_not_stop_the_others ... ok
+test machine::queue::paused::one_that_does_not_sign_counts_as_not_paused ... ok
+test machine::queue::paused::the_others_go_on_without_the_first_and_it_has_its_place_again ... ok
+test machine::queue::paused::thirty_are_served_in_the_order_they_came_but_for_the_paused_ones ... ok
+test machine::queue::two_cargos_together_never_have_more_than_the_slots ... ok
+test machine::queue::who_came_first_is_served_first_and_a_killed_one_gives_its_slot_back ... ok
+test machine::queue::without_room_nothing_new_starts_but_one_always_does ... ok
+test machine::shell::a_line_goes_through_as_it_is ... ok
+test machine::shell::a_project_that_is_not_on_the_list_runs_free ... ok
+test machine::shell::a_silent_systemd_holds_up_one_command_for_a_moment ... ok
+test machine::shell::builds_go_on_whatever_becomes_of_the_program_s_copies ... ok
+test machine::shell::streams_signals_and_descriptors_go_through ... ok
+test machine::shell::whatever_is_broken_the_line_still_runs ... ok
+test machine::shell::without_systemd_the_line_runs_with_one_note ... ok
+test machine::slice::a_build_outside_the_slice_is_seen ... ok
+test machine::slice::a_gate_that_is_started_by_hand_joins_the_slice ... ok
+test machine::slice::a_slice_without_room_starts_one_at_a_time ... ok
+test machine::slice::a_test_takes_its_slice_away_also_when_nothing_ran_in_it ... ok
+test machine::slice::files_the_kernel_keeps_do_not_fill_the_slice ... ok
+test machine::slice::setup::an_older_systemd_is_asked_without_what_it_does_not_know ... ok
+test machine::slice::setup::the_first_command_sets_the_limit_and_the_next_ones_ask_nobody ... ok
+test machine::slice::setup::two_projects_of_one_name_have_a_share_each ... ok
+test machine::slice::the_neighbour_of_a_greedy_program_lives_and_the_killed_one_says_why ... ok
+test machine::slot::a_command_of_the_program_inside_a_line_builds_once_through_the_queue ... ok
+test machine::slot::a_program_in_a_slot_ends_as_it_would_alone ... ok
+test machine::slot::a_project_with_a_space_in_its_path_builds ... ok
+test machine::slot::a_question_and_cargo_run_need_no_slot ... ok
+test machine::slot::a_runner_whose_condition_hangs_on_the_flags_is_found ... ok
+test machine::slot::a_test_that_starts_cargo_has_one_slot_for_all_of_it ... ok
+test machine::slot::clippy_and_doc_tests_go_through_the_queue_with_what_was_set ... FAILED
+test machine::slot::given::a_config_from_a_pipe_stops_the_program ... ok
+test machine::slot::given::a_doc_test_gets_the_runner_of_its_target ... ok
+test machine::slot::given::a_runner_and_flags_that_cargo_was_given_count_as_for_cargo ... ok
+test machine::slot::given::a_wrapper_that_cargo_was_given_counts_between_the_two_variables ... ok
+test machine::slot::given::what_a_test_starts_does_not_get_the_wrapper_of_the_cargo_above ... ok
+test machine::slot::given::what_cargo_was_given_and_nobody_understands_stops_the_program ... ok
+test machine::slot::what_was_set_for_cargo_is_found_wherever_cargo_finds_it ... ok
+
+failures:
+
+---- machine::commands::doctor_says_whether_the_project_is_protected_and_names_a_broken_file stdout ----
+
+thread 'machine::commands::doctor_says_whether_the_project_is_protected_and_names_a_broken_file' (1448) panicked at crates/wave-factory/tests/cli/machine/commands.rs:63:24:
+assertion `left == right` failed: ok      git: git version 2.39.5
+ok      git identity: git knows who makes the commits
+ok      cargo: cargo 1.99.1 (5f94df478 2026-08-27)
+missing cargo clippy: run: rustup component add clippy
+missing rustfmt: run: rustup component add rustfmt
+ok      wave-factory.toml: /work/01a2c139-30dc-73e9-a275-6ffd287f2ebe/tmp/.tmpOiea3q/parser/wave-factory.toml
+ok      state folder: /work/01a2c139-30dc-73e9-a275-6ffd287f2ebe/tmp/.tmpOiea3q/state/wave-factory/parser-e1e1af8f
+note    worktrees: /work/01a2c139-30dc-73e9-a275-6ffd287f2ebe/tmp/.tmpOiea3q/parser-wt is not there yet: `wave-factory init` makes it, or set `[wave] worktrees` in wave-factory.toml to a folder you may write in. Then start a new Claude Code session, or agents may have to ask before they write there
+note    builds: there is no Cargo.toml yet: run `wave-factory doctor` again when there is one
+note    permissions: 87 permissions that the agents of a wave need are not in .claude/settings.local.json, so a wave may stop at a question that nobody answers: `wave-factory permissions` shows what is missing, `wave-factory permissions --add` adds it
+ok      space, project: 478 GB free, the gate wants 0
+ok      space, state: 478 GB free, the gate wants 0
+note    specification: there is no factory/SPEC.md, which says how the finished program shall be: the skill `wave-factory:spec` writes it with you
+ok      texts: the entries in factory/ have their form
+note    shared memory: this project is not protected: when its builds need more memory than there is, the computer may end Claude Code with all sessions. After the owner's yes: `wave-factory machine protect /work/01a2c139-30dc-73e9-a275-6ffd287f2ebe/tmp/.tmpOiea3q/parser`
+ok      slots: 2 compilers and test programs at once for all protected projects together, 0 at work, 0 waiting
+note    wave-viewer: the live view: `cargo install --locked --git https://github.com/georgwinter89-cloud/wave-factory --tag v0.1.0 wave-viewer`
+
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- machine::slot::clippy_and_doc_tests_go_through_the_queue_with_what_was_set stdout ----
+
+thread 'machine::slot::clippy_and_doc_tests_go_through_the_queue_with_what_was_set' (7038) panicked at crates/wave-factory/tests/cli/machine/slot.rs:81:54:
+assertion `left == right` failed: factory: the shared memory limit does not hold here, the commands run without it: cannot run busctl, which belongs to systemd: No such file or directory (os error 2)
+error: 'cargo-clippy' is not installed for the toolchain '1.99.1-x86_64-unknown-linux-gnu'.
+help: run `rustup component add --toolchain 1.99.1-x86_64-unknown-linux-gnu clippy` to install it
+
+  left: 1
+ right: 0
+
+
+failures:
+    machine::commands::doctor_says_whether_the_project_is_protected_and_names_a_broken_file
+    machine::slot::clippy_and_doc_tests_go_through_the_queue_with_what_was_set
+
+test result: FAILED. 77 passed; 2 failed; 0 ignored; 0 measured; 298 filtered out; finished in 55.17s
+
+error: test failed, to rerun pass `-p wave-factory --test cli`
+depot: collecting: the command ended; waiting for its container to stop
+depot: failed
+depot: passenger 01a2c139-30dc-73e9-a275-6ffcb39d9e59 ended failed 
+exit=101
