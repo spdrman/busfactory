@@ -153,10 +153,8 @@ pub fn replay(events: &[Event], caps: &BTreeMap<String, (u64, u64)>) -> Vec<Stri
                 }
                 live.insert(e.subject.clone(), (host, slots, cpu, mem));
             }
-            "RELEASE" => {
-                if live.remove(&e.subject).is_none() {
-                    problems.push(format!("{}: released but not live", e.subject));
-                }
+            "RELEASE" if live.remove(&e.subject).is_none() => {
+                problems.push(format!("{}: released but not live", e.subject));
             }
             _ => {}
         }
