@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use busfactory_rigyard_admission::model::Status;
 use busfactory_rigyard_admission::Ledger;
@@ -43,6 +45,20 @@ enum Cli {
     Cutover(Handover),
     #[command(about = "The limits Rigyard works by, what is installed, who holds and who waits")]
     Status,
+    #[command(
+        about = "Hold a test device as `wave-factory device hold` does, after Rigyard has reserved it exclusively"
+    )]
+    DeviceHold {
+        #[arg(long, help = "the main checkout of the project")]
+        project: PathBuf,
+        #[arg(long)]
+        who: String,
+        #[arg(long)]
+        minutes: f64,
+        device: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -136,6 +152,65 @@ fn main() {
             }
         }
         Cli::Status => status(&state, &machine_toml),
+        Cli::DeviceHold {
+            project,
+            who,
+            minutes,
+            device,
+            command,
+        } => (|| -> Result<String, String> {
+            let admit = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("rigyard-wf-admit");
+            let mut reserving = Command::new(&admit)
+                .env("WAVE_FACTORY_PROJECT", &project)
+                .env("WAVE_FACTORY_AGENT", &who)
+                .env("WAVE_FACTORY_ADMIT_KIND", "device")
+                .env("WAVE_FACTORY_ADMIT_WHAT", format!("device {device}"))
+                .env("WAVE_FACTORY_ADMIT_DEVICES", &device)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("cannot start {}: {e}", admit.display()))?;
+            let lease = reserving.stdin.take();
+            let answers = BufReader::new(
+                reserving
+                    .stdout
+                    .take()
+                    .ok_or("the reservation has no output")?,
+            );
+            let mut granted = false;
+            for line in answers.lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if let Some(note) = line.strip_prefix("note ") {
+                    eprintln!("{note}");
+                } else if line == "granted" {
+                    granted = true;
+                    break;
+                }
+            }
+            if !granted {
+                return Err("the reservation ended without a grant".into());
+            }
+            let held = Command::new("wave-factory")
+                .current_dir(&project)
+                .args([
+                    "device",
+                    "hold",
+                    device.as_str(),
+                    "--who",
+                    who.as_str(),
+                    "--minutes",
+                ])
+                .arg(minutes.to_string())
+                .arg("--")
+                .args(&command)
+                .status();
+            drop(lease);
+            let _ = reserving.wait();
+            let held = held.map_err(|e| format!("cannot start wave-factory: {e}"))?;
+            std::process::exit(held.code().unwrap_or(1))
+        })(),
     };
     match result {
         Ok(text) => println!("{text}"),

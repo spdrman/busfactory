@@ -1,0 +1,15 @@
+{"note":"A session shaped like the MCP client of a coding agent over stdio: initialize, initialized, tools/list, then calls. I wrote it from the MCP stdio transport as I read it. It is not captured from a real host."}
+{"server_args":["--allow","submit,control"]}
+{"say":{"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.0.0"}}},"expect":{"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"rigyard"},"capabilities":{"tools":{}}}}}
+{"send":{"method":"notifications/initialized"}}
+{"say":{"method":"tools/list"},"save":{"tools":"/result/tools/*/name"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_hosts","arguments":{}}},"expect":{"result":{"isError":false}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_submit","arguments":{"argv":["sleep","30"],"project":"fixture","cpus":"1","memory":"512MiB"}}},"expect":{"result":{"isError":false,"structuredContent":{"created":true,"project":"fixture","client":"claude-code"}}},"save":{"job":"/result/structuredContent/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_status","arguments":{"job_id":"{{job}}"}}},"poll":true,"expect":{"result":{"isError":false,"structuredContent":{"job_id":"{{job}}","state":"running"}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_queue","arguments":{}}},"expect":{"result":{"isError":false,"structuredContent":{"counts":{"queued":0,"running":1}}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_list","arguments":{}}},"expect":{"result":{"structuredContent":{"jobs":[{"job_id":"{{job}}","state":"running"}]}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_logs","arguments":{"job_id":"{{job}}"}}},"expect":{"result":{"isError":false,"structuredContent":{"size":0,"more":false}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_cancel","arguments":{"job_id":"{{job}}"}}},"expect":{"result":{"isError":false,"structuredContent":{"cancel_requested":true}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_status","arguments":{"job_id":"{{job}}"}}},"poll":true,"expect":{"result":{"structuredContent":{"state":"cancelled"}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_hosts","arguments":{}}},"expect":{"result":{"structuredContent":{"hosts":[{"slots_in_use":0,"reservations":[]}]}}}}
+{"say":{"method":"ping"},"expect":{"result":{}}}

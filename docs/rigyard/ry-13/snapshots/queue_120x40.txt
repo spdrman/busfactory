@@ -1,0 +1,40 @@
+ rigyard   queued 2   running 1   held 1   settled 2   tick 1000
+┌ Jobs ────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  ID       STATE       PROJECT          CPUS      MEMORY   REASON OR COMMAND                                          │
+│> 00000005 queued      busfactory       2 CPUs    4 GiB    waiting for a slot, 1 of 1 in use                          │
+│  00000004 queued      webapp           2 CPUs    4 GiB    waiting for 6 GiB, 2 GiB free after headroom               │
+│  00000003 running     busfactory       2 CPUs    4 GiB    cargo build --release                                      │
+│  00000002 unknown     busfactory       2 CPUs    4 GiB    the end of the job is not proven                           │
+│  00000001 succeeded   busfactory       2 CPUs    4 GiB    pytest -q                                                  │
+│  00000000 refused     webapp           2 CPUs    4 GiB    host 4f1c: needs 64 GiB, the host allows 7 GiB after headr…│
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Hosts and reservations ──────────────────────────────────────────────────────────────────────────────────────────────┐
+│local  (4f1c9a2e)  1 of 1 slots in use                                                                                │
+│CPUs: 1 CPU free of 4 CPUs   memory: 2 GiB free of 8 GiB                                                              │
+│holds 00000003  busfactory  2 CPUs  4 GiB                                                                             │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ q quit   r refresh   up and down select

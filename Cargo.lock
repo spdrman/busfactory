@@ -849,6 +849,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "busfactory-rigyard-cli"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "busfactory-rigyard-launch",
+ "clap",
+ "crossterm",
+ "nix 0.31.3",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "busfactory-rigyard-journal"
 version = "0.4.2"
 dependencies = [
@@ -909,6 +928,23 @@ dependencies = [
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-verify"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "busfactory-rigyard-wf",
+ "clap",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
  "uuid",
 ]
 

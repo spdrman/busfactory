@@ -20,6 +20,10 @@ pub struct Holder {
     pub kind: String,
     pub project: String,
     pub agent: String,
+    #[serde(default)]
+    pub since: u64,
+    #[serde(default)]
+    pub granted: bool,
 }
 
 pub fn dir(state: &Path) -> PathBuf {

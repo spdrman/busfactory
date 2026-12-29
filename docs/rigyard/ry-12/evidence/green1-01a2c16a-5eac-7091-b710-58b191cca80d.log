@@ -1,0 +1,275 @@
+depot: packed 3170 files, 21902035 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3170 files, luggage 324cb619c73ce31a7584c92e5d5c4a8e55dee32e2e64da8d22770cf4a6a25f9b
+depot: passenger 01a2c16a-5eac-7091-b710-58b191cca80d
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded cfg-if v1.0.5
+  Downloaded block-buffer v0.10.4
+  Downloaded anstyle-query v1.1.5
+  Downloaded cpufeatures v0.2.17
+  Downloaded bitflags v2.13.2
+  Downloaded equivalent v1.0.3
+  Downloaded itoa v1.0.18
+  Downloaded heck v0.5.0
+  Downloaded errno v0.3.14
+  Downloaded strsim v0.11.1
+  Downloaded anstyle-parse v1.0.0
+  Downloaded serde_spanned v0.6.9
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded utf8parse v0.2.2
+  Downloaded version_check v0.9.5
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded toml_write v0.1.2
+  Downloaded toml_datetime v0.6.11
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded anstream v1.0.0
+  Downloaded fastrand v2.5.0
+  Downloaded shlex v2.0.1
+  Downloaded sha2 v0.10.9
+  Downloaded zmij v1.0.23
+  Downloaded thiserror-impl v2.0.21
+  Downloaded thiserror v2.0.21
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded ref-cast v1.0.27
+  Downloaded hashlink v0.12.2
+  Downloaded schemars_derive v1.2.3
+  Downloaded generic-array v0.14.7
+  Downloaded clap_derive v4.6.7
+  Downloaded quote v1.0.47
+  Downloaded digest v0.10.7
+  Downloaded fallible-iterator v0.3.0
+  Downloaded anstyle v1.0.14
+  Downloaded foldhash v0.2.0
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded colorchoice v1.0.5
+  Downloaded dyn-clone v1.0.20
+  Downloaded crypto-common v0.1.7
+  Downloaded clap_lex v1.1.1
+  Downloaded toml v0.8.23
+  Downloaded unicode-ident v1.0.27
+  Downloaded tempfile v3.27.0
+  Downloaded signal-hook v0.3.18
+  Downloaded uuid v1.29.2
+  Downloaded toml_edit v0.22.27
+  Downloaded serde v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded cc v1.11.1
+  Downloaded indexmap v2.14.2
+  Downloaded winnow v0.7.15
+  Downloaded rusqlite v0.41.1
+  Downloaded hashbrown v0.17.1
+  Downloaded vcpkg v0.2.15
+  Downloaded clap_builder v4.6.7
+  Downloaded serde_json v1.0.157
+  Downloaded syn v3.0.9
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded pkg-config v0.3.34
+  Downloaded getrandom v0.4.3
+  Downloaded clap v4.6.7
+  Downloaded once_cell v1.21.4
+  Downloaded smallvec v1.16.5
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.230
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.230
+   Compiling serde_derive v1.0.230
+   Compiling generic-array v0.14.7
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cc v1.11.1
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling cfg-if v1.0.5
+   Compiling pkg-config v0.3.34
+   Compiling bitflags v2.13.2
+   Compiling serde_json v1.0.157
+   Compiling libsqlite3-sys v0.39.1
+   Compiling ref-cast v1.0.27
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling utf8parse v0.2.2
+   Compiling itoa v1.0.18
+   Compiling anstyle-parse v1.0.0
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle-query v1.1.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling colorchoice v1.0.5
+   Compiling equivalent v1.0.3
+   Compiling anstyle v1.0.14
+   Compiling dyn-clone v1.0.20
+   Compiling smallvec v1.16.5
+   Compiling fallible-iterator v0.3.0
+   Compiling schemars v1.2.3
+   Compiling rusqlite v0.41.1
+   Compiling anstream v1.0.0
+   Compiling indexmap v2.14.2
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.11
+   Compiling winnow v0.7.15
+   Compiling clap_lex v1.1.1
+   Compiling strsim v0.11.1
+   Compiling heck v0.5.0
+   Compiling toml_write v0.1.2
+   Compiling clap_derive v4.6.7
+   Compiling toml_edit v0.22.27
+   Compiling clap_builder v4.6.7
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/src/crates/busfactory-rigyard-journal)
+   Compiling clap v4.6.7
+   Compiling toml v0.8.23
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling rustix v1.1.6
+   Compiling signal-hook-registry v1.4.8
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/src/crates/busfactory-rigyard-admission)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-wf v0.4.2 (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/src/crates/busfactory-rigyard-wf)
+   Compiling busfactory-rigyard-verify v0.4.2 (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/src/crates/busfactory-rigyard-verify)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.30s
+     Running unittests src/lib.rs (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/target/debug/deps/busfactory_rigyard_verify-c22a2b10b1b68d8c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-verify.rs (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/target/debug/deps/rigyard_verify-56a73c35a13bde54)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_864.rs (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/target/debug/deps/cli_864-e828406c460b1409)
+
+running 6 tests
+test a_changed_gate_policy_is_rejected_by_the_adapter_864 ... ok
+test a_later_run_folder_makes_the_earlier_one_stale_864 ... ok
+test a_new_commit_after_the_run_is_rejected_with_its_reason_864 ... ok
+test an_edit_that_was_never_committed_is_rejected_864 ... ok
+test bind_writes_the_bundle_next_to_the_run_and_recheck_holds_864 ... ok
+test binding_twice_and_binding_what_never_ended_are_refused_864 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/facts_864.rs (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/target/debug/deps/facts_864-14df3b90ee3972af)
+
+running 9 tests
+test a_modified_or_new_file_makes_the_worktree_unclean_864 ... ok
+test a_part_that_does_not_exist_is_refused_864 ... ok
+test a_worktree_of_the_project_reads_mains_gate_from_the_main_checkout_864 ... ok
+test part_a_runs_the_factorys_own_steps_first_then_the_gates_864 ... ok
+test part_b_has_only_the_gates_steps_864 ... ok
+test steps_that_mains_gate_has_and_this_one_lacks_still_count_as_wave_factory_runs_them_864 ... ok
+test the_input_is_the_committed_tree_so_a_new_message_keeps_it_and_a_new_file_changes_it_864 ... ok
+test the_policy_changes_with_a_step_command_and_with_mains_gate_but_not_with_other_keys_864 ... ok
+test the_toolchain_is_named_by_the_compiler_that_answers_864 ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/recheck_864.rs (/tmp/depot/01a2c16a-5eac-7091-b710-58b22542d9e9/target/debug/deps/recheck_864-4262a5b9431f82d6)
+
+running 22 tests
+test a_bundle_edited_after_it_was_sealed_is_rejected_864 ... MATRIX|bundle_edited|bundle_tampered
+ok
+test a_bundle_of_a_later_major_version_is_refused_864 ... MATRIX|schema_major|unsupported_schema
+ok
+test a_changed_gate_policy_is_rejected_864 ... MATRIX|policy_changed|policy_changed
+ok
+test a_changed_step_list_names_what_is_missing_and_what_is_new_864 ... MATRIX|step_list_changed|step_list_changed
+ok
+test a_changed_toolchain_is_rejected_864 ... MATRIX|toolchain_changed|toolchain_changed
+ok
+test a_failed_step_is_bound_as_it_was_and_rejected_864 ... MATRIX|step_failed|run_failed,step_not_succeeded
+ok
+test a_green_exit_with_warnings_is_rejected_864 ... MATRIX|warnings|step_warnings
+ok
+test a_green_run_bound_to_what_is_still_current_holds_864 ... MATRIX|fresh_and_green|
+ok
+test a_held_attempt_is_not_evidence_and_a_later_revision_voids_the_bound_one_864 ... MATRIX|step_held_unknown|step_not_succeeded,step_held
+MATRIX|receipt_revised|receipt_revised
+ok
+test a_later_run_of_the_same_part_beats_the_bound_one_864 ... MATRIX|later_run|not_latest_run
+MATRIX|latest_run_unknown|not_latest_run
+ok
+test a_receipt_changed_in_the_store_is_rejected_864 ... MATRIX|receipt_tampered|receipt_tampered
+ok
+test a_receipt_made_for_another_input_is_rejected_even_when_the_bundle_claims_this_one_864 ... MATRIX|receipt_of_another_input|receipt_input_mismatch,receipt_input_mismatch,receipt_input_mismatch,receipt_input_mismatch
+ok
+test a_receipt_that_is_gone_is_rejected_864 ... MATRIX|receipt_missing|receipt_missing
+ok
+test a_required_step_without_a_receipt_is_missing_864 ... MATRIX|step_missing|step_missing
+ok
+test a_run_of_another_commit_is_not_bound_864 ... ok
+test a_run_that_ended_dirty_is_rejected_even_when_every_step_passed_864 ... MATRIX|run_ended_dirty|run_failed,run_dirty
+ok
+test a_run_that_has_not_ended_is_not_bound_864 ... ok
+test a_step_run_again_supersedes_the_bound_attempt_864 ... MATRIX|attempt_superseded|attempt_superseded
+ok
+test a_worktree_that_changed_since_the_run_is_rejected_864 ... MATRIX|worktree_dirty|worktree_dirty
+ok
+test binding_the_same_run_twice_does_not_make_a_second_set_of_receipts_864 ... ok
+test every_rejection_has_its_own_code_and_a_sentence_that_names_what_it_is_about_864 ... REASON|bundle_tampered|the bundle's digest does not match its content
+REASON|unsupported_schema|the bundle is schema 2.0 and this build reads major 1
+REASON|run_not_finished|the run has not ended
+REASON|run_failed|the run ended with exit Some(1), not 0
+REASON|run_dirty|the run changed the worktree while it ran
+REASON|input_changed|the checked out input is not the one the run was bound to, so an exit code of 0 says nothing about it
+REASON|worktree_dirty|the worktree has changes that no commit holds
+REASON|policy_changed|the gate's steps or limits changed since the run
+REASON|step_list_changed|the required steps changed: now required but not bound ["m"], bound but no longer required ["e"]
+REASON|step_missing|step s is required and has no receipt
+REASON|toolchain_changed|the toolchain is not the one the run used
+REASON|not_latest_run|a later run of this part exists: gate-a-2
+REASON|receipt_missing|the journal has no receipt for step s
+REASON|receipt_tampered|the receipt of step s does not match its digest
+REASON|receipt_revised|the receipt of step s was bound at revision 1 and the journal is at 2
+REASON|receipt_input_mismatch|the job of step s was made for another input or toolchain than the bundle names
+REASON|attempt_superseded|step s has attempt 2, which is newer than the bound one
+REASON|step_not_succeeded|step s ended as unknown, not succeeded
+REASON|step_warnings|step s exited 0 with 3 warnings
+REASON|step_held|step s is held with an unknown outcome
+ok
+test exit_zero_never_rescues_a_changed_input_864 ... MATRIX|input_changed_after_exit_zero|input_changed
+ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+   Doc-tests busfactory_rigyard_verify
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+depot: succeeded

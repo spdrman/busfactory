@@ -116,6 +116,23 @@ impl Rig {
         self.spawn_env(root, agent, what, kind, &[])
     }
 
+    pub fn spawn_for(
+        &self,
+        root: &Path,
+        agent: &str,
+        what: &str,
+        kind: &str,
+        devices: &str,
+    ) -> Admit {
+        self.spawn_env(
+            root,
+            agent,
+            what,
+            kind,
+            &[("WAVE_FACTORY_ADMIT_DEVICES", devices)],
+        )
+    }
+
     pub fn spawn_env(
         &self,
         root: &Path,
