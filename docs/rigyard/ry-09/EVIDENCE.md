@@ -58,3 +58,13 @@ No benchmark and no timed measurement. Nothing was sent upstream. No UI, so the 
 ## Settle order (review finding, 2026-12-29)
 
 `Store::settle` used to move the handle to Finished and then write the receipt, in two writes. TESTED: `settle_order_861.rs` failed on that code (jobs 01a2c220-eb52-73fa-8127-aae35da15b5b and 01a2c221-5edb-7605-aff5-7cc68b2b8946): a kill at four of the five close points left Finished with no receipt, a polling reader saw Finished without a receipt in 150 of 150 runs, and the wrapper run repeated 24 times did in 24 of 24. `settle` now writes the receipt first, then moves the handle, and adopts an existing receipt when the attempt is already closed. TESTED green: the whole offrig crate, 113 passed, 0 failed, plus clippy --no-deps with -D warnings (job 01a2c222-3ec9-70d9-9089-fa02699256f6). The two files are still two files: this shrinks the crash window to "open handle, receipt present", which recovery repairs, it does not make the pair atomic.
+
+## Rung 2 additions (2026-12-29)
+
+New real-worker facts from RY-03's rung 2 tests (docs/rigyard/ry-03/RUNG-2.md, jobs 01a2c357-53e3-7604-be32-aad8a8debd4f and 01a2c368-dd11-75c9-bf8d-bd44c587ab9a), the real client library against a real `offrigd`:
+
+- The client as its own process, killed with SIGKILL while the command runs: the command is gone within 6 s and does not reach its last line (the marker at its end was never written). Dropping the run future inside one process instead leaves the command running to the end. So only a wrapper process that owns the Offrig child can cancel, which is what this design has.
+- Killed during write-back: nothing written back in any run, but 5 of 20 review reruns (01a2c3ae-59e5-76d7-839a-d3f45b50f357: 1 of 5, 01a2c3b3-4587-7229-a908-e062d0d5ab73: 4 of 15) left a hidden staging file `.offrig-writeback-stage.<pid>.<n>` in the client's worktree, so "no leftover" holds only for the first runs. The wrapper has to clean those up (or the attempt stays dirty) after a kill. This is one more "unknown outcome" shape for the table: the command finished, its results did not arrive.
+- Write-back can drop a same-size edit made inside one timestamp tick of the sync, silently. An attempt that ends Finished must not mean "outputs arrived": the receipt compares output digests from the rig side.
+
+No verdict in acceptance.csv changes. Lines 1 and 4 stay UNPROVEN: no network partition and no Rigyard wrapper in the loop with a real worker.
