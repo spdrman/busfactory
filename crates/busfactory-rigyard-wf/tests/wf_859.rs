@@ -1319,6 +1319,8 @@ fn reserve_gb_live_edit(hook: bool) {
         )
         .unwrap();
     }
+    let (mut one, go) = holder(&world, hook);
+    pid_of(&world.root.join("one.pid"));
     let mut waiting = world.slot(&["slot", "sh", "-c", "echo started"], hook);
     waiting.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut waiting = waiting.spawn().unwrap();
@@ -1335,6 +1337,8 @@ fn reserve_gb_live_edit(hook: bool) {
         waiting.try_wait().unwrap().is_some()
     });
     assert!(waiting.wait().unwrap().success());
+    fs::write(&go, "").unwrap();
+    assert!(one.wait().unwrap().success());
     eprintln!(
         "EVIDENCE reserve_gb live edit hook={hook}: {available} bytes available of {total}, reserve_gb {reserve} held the command back, reserve_gb 0 let it start"
     );
