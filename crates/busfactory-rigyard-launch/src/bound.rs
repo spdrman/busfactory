@@ -1,13 +1,6 @@
 use std::collections::BTreeMap;
 
-const ENV_KEYS: [&str; 4] = [
-    "CARGO_BUILD_JOBS",
-    "RUST_TEST_THREADS",
-    "NEXTEST_TEST_THREADS",
-    "CMAKE_BUILD_PARALLEL_LEVEL",
-];
 const LONG_FLAGS: [&str; 3] = ["--jobs", "--test-threads", "--build-jobs"];
-const BUILD_TOOLS: [&str; 5] = ["cargo", "cargo-nextest", "make", "gmake", "ninja"];
 
 fn cut(value: &str, jobs: u32) -> u32 {
     match value.parse::<u32>() {
@@ -21,6 +14,12 @@ pub fn bound_env(
     inherited: &BTreeMap<String, String>,
     pool: Option<u32>,
 ) -> BTreeMap<String, String> {
+    const ENV_KEYS: [&str; 4] = [
+        "CARGO_BUILD_JOBS",
+        "RUST_TEST_THREADS",
+        "NEXTEST_TEST_THREADS",
+        "CMAKE_BUILD_PARALLEL_LEVEL",
+    ];
     let mut env = BTreeMap::new();
     for key in ENV_KEYS {
         let value = inherited.get(key).map_or(jobs, |v| cut(v, jobs));
@@ -38,6 +37,7 @@ pub fn bound_env(
 }
 
 fn is_build_tool(args: &[String]) -> bool {
+    const BUILD_TOOLS: [&str; 5] = ["cargo", "cargo-nextest", "make", "gmake", "ninja"];
     args.first()
         .and_then(|program| program.rsplit('/').next())
         .is_some_and(|name| BUILD_TOOLS.contains(&name))
