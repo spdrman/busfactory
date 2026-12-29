@@ -103,6 +103,8 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
             kind: setup.kind.clone(),
             project: setup.project.clone(),
             agent: setup.agent.clone(),
+            since: now(),
+            granted: false,
         };
         holders::write(&setup.state, &me)?;
         let queued = (|| -> Result<Option<Admitted>, String> {

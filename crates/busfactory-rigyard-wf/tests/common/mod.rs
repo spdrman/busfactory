@@ -113,12 +113,24 @@ impl Rig {
     }
 
     pub fn spawn(&self, root: &Path, agent: &str, what: &str, kind: &str) -> Admit {
+        self.spawn_for(root, agent, what, kind, "")
+    }
+
+    pub fn spawn_for(
+        &self,
+        root: &Path,
+        agent: &str,
+        what: &str,
+        kind: &str,
+        devices: &str,
+    ) -> Admit {
         let mut command = Command::new(ADMIT);
         self.env(&mut command);
         command
             .env("WAVE_FACTORY_PROJECT", root)
             .env("WAVE_FACTORY_AGENT", agent)
             .env("WAVE_FACTORY_ADMIT_KIND", kind)
+            .env("WAVE_FACTORY_ADMIT_DEVICES", devices)
             .env("WAVE_FACTORY_ADMIT_WHAT", what)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
