@@ -1,8 +1,12 @@
 # RY-16: Rigyard naming and migration plan
 
-Pins: Depot main `a773aaf`. Nothing in this folder renames anything: it is a plan plus the lists behind it. Evidence kinds are kept apart: **INSPECTED** is read in source at the pin (permalinks in [rename-classification.csv](rename-classification.csv)), **TESTED** is something I ran (only the name lookups, see [name-availability.md](name-availability.md)), **PROPOSED** is this plan, **UNKNOWN** is listed at the end. No test in this plan has been written or run.
+Pins: Depot main `a773aaf`. Nothing in this folder renames anything: it is a plan plus the lists behind it. Evidence kinds are kept apart: **INSPECTED** is read in source at the pin (permalinks in [rename-classification.csv](rename-classification.csv)), **TESTED** is something I ran (only the name lookups, see [name-availability.md](name-availability.md)), **PROPOSED** is this plan, **UNKNOWN** is what I could not read. No test in this plan has been written or run.
 
-`rigyard` is a placeholder for the product name until the name is settled (OQ-1). Read it as "the new name".
+`rigyard` is the **working name**, chosen by the rubric and decision rule recorded in [name-availability.md](name-availability.md) under the review-panel rule of #852, not by the owner. It is not a reservation and not a rename. Two runners-up are on record there (`yardrig`, `rigyardctl`).
+
+### How the working name is used
+
+The name appears in this folder only as the word `rigyard` (and `RIGYARD_`, `rigyard_`, `rigyard-`) in the proposed-name column and in the text. Every proposed name is derived from it by one of four patterns (command and crate `rigyard`, tool and metric prefix `rigyard_`, environment prefix `RIGYARD_`, config folder `rigyard/`), so a different working name is one search-and-replace over this folder plus the rename of the other tickets' text. Nothing is published or reserved under it.
 
 ## What I found at the pin
 
@@ -11,7 +15,7 @@ Pins: Depot main `a773aaf`. Nothing in this folder renames anything: it is a pla
 - **MCP dispatch is a prefix match** on `depot_` (crates/busfactory-mcp/src/lib.rs:478 and :639), so new tool names are not just an extra list entry.
 - **The journal has no depot in any file, table or column name.** The rename risk is not names, it is versions: `store::open` refuses a `user_version` newer than it knows ("written by a newer depot", store.rs:274) and `meta.fleet` pins one fleet per directory. If a new binary writes the old file, the old binary can no longer open it. That decides the journal design below: the old file is never written.
 - **Config structs use `deny_unknown_fields`** (config.rs:30,51,112,135,217,241,248) and the busfactory config treats unknown keys in `[tools]`, `[control]` and `[depot]` as errors (config/load.rs:107, test at :552). A new key written into an old file stops the old binary. So no step writes new keys into an old file.
-- **The repo's own history says 0.4.1 renamed with no aliases** (docs/MIGRATION.md:5: "There are no aliases and no hidden old commands"). The EPIC asks for aliases and a stated window, so this plan goes against that precedent on purpose (OQ-3).
+- **The repo's own history says 0.4.1 renamed with no aliases** (docs/MIGRATION.md:5: "There are no aliases and no hidden old commands"). The EPIC asks for aliases and a stated window, so this plan goes against that precedent on purpose (decision OQ-3).
 - **The Swarm names are a fence.** Docker images, labels, volumes, secrets, the `depot-protocol` header, `/.well-known/depot` and the runner paths are used by deployed fleets, and 0.4.1 already needed a full teardown to rename them. They are classified `keep` until the Swarm decision (RY-17) and are not part of the staged rename.
 - **Names outside this repo:** scripts, CI files and instruction files in other repos that call `busfactory depot run` cannot be found by `rg` here. How many there are is UNKNOWN; the flip warning (S3) is what finds them.
 
@@ -21,7 +25,7 @@ Each stage can ship alone and be rolled back alone. S0 and S1 are documents.
 
 | Stage | What changes | Test idea (PROPOSED, none run) | Rollback |
 |---|---|---|---|
-| S0 settle | The name, the windows and the open questions below are settled by the revised EPIC text. | none (a decision, not code) | nothing changed yet |
+| S0 settle | The name, the windows and the other questions are decided and recorded here (see "Decisions" below). | none (a decision, not code) | nothing changed yet |
 | S1 inventory and docs | This folder; a one-page pointer in docs/depot/ that says the product is being renamed. | A drift test: the paths in rename-classification-files.csv equal `rg -il depot` over the tree, and every permalink resolves at its pin. | Revert the docs commit. No behaviour changed. |
 | S2 add, old stays primary | The new names answer next to the old ones with no warning and no change to old output: `rigyard` as an argv[0] name of the same binary, `rigyard_*` MCP tools, `RIGYARD_*` variables, `rigyard/config.toml` read first, `[rigyard]` and `tools.rigyard_*` keys, `--rigyard`, `/rigyard`, `rigyard_*` control ops and metrics. MCP dispatch moves from a prefix to a name table. | Parity: for each of the 30 actions `rigyard <a> --help` equals `busfactory depot <a> --help` except the program name; MCP `tools/list` has both name sets and every old name returns the same payload as its new name for the same fixture; with both variables set the new one wins; with only the old one set behaviour is unchanged and silent. | Additive, so nothing user-owned changed: remove the new names in a patch release, or leave them unused. Uninstall is deleting the symlink. |
 | S3 flip, new primary | The old names still work but warn, and the docs, help text and doctor fix texts name the new command. `tools/list` shows only new tool names unless `--legacy-tool-names` is given; old names stay callable and their results carry a `deprecated` note. The config and journal importers ship (below). A local counter records each use of an old name. | Stdout and exit codes of the old command are byte-identical to S2 and the warning is one stderr line; a script that parses stdout cannot tell. The old MCP call returns the same result plus the note. The counter increments and makes no network call (run with the network denied). Importer tests are in the config and journal rows below. | One constant selects which name is primary and which warns, so a patch release flips it back. Config and journal were never written, so nothing needs undoing. |
@@ -32,7 +36,7 @@ The order matters: S2 before S3 so a user can move before being asked to, and S3
 
 ## Compatibility window per surface (PROPOSED)
 
-Counted in released versions with a floor in days, so no step has to be timed: **a window ends at the later of N minor releases or D days after the first release that carries the S3 flip**. The numbers are my proposal and are UNKNOWN until settled (OQ-2).
+Counted in released versions with a floor in days, so no step has to be timed: **a window ends at the later of N minor releases or D days after the first release that carries the S3 flip**. The numbers are the working decision OQ-2 below.
 
 | Surface | Old name keeps working | Warning | How the old input is read | Test idea |
 |---|---|---|---|---|
@@ -43,7 +47,7 @@ Counted in released versions with a floor in days, so no step has to be timed: *
 
 What is **not** carried over from the journal: queued and running work (finish or cancel it on the Depot side first), luggage and parcel blobs, host and roster state, role leases, cache bookkeeping. A trip whose outcome is unknown is listed and never started again, which is the EPIC's own rule for ambiguous dispatch. Details and reasons per table are in the CSV.
 
-**Removal gate for S5.** The local counter from S3 has to read zero old-name uses over the window on the machines I run, the release notes have named the removal one release ahead, and the settling text for OQ-2 allows it. The counter lives in a local file read by `rigyard doctor`; nothing is sent anywhere.
+**Removal gate for S5.** The local counter from S3 has to read zero old-name uses over the window on the machines I run, the release notes have named the removal one release ahead, and nobody has added a reason to keep the old name to this file. The counter lives in a local file read by `rigyard doctor`; nothing is sent anywhere.
 
 ## Packages, install and docs
 
@@ -58,21 +62,25 @@ The 21 admin tool names read on branch `integration/799-mcp` at `ced87fa4802ac92
 
 ## The repository rename is a separate decision and is not scheduled
 
-Nothing here renames the repository, the project or the organisation. The repository stays `spdrman/busfactory`. If I ever rename it, GitHub redirects the old URLs, but crate `repository` fields, the Formula `homepage` and `url` lines, release asset URLs and the registry config all carry the old address and would need their own plan. That plan does not exist and is not scheduled (OQ-6).
+Nothing here renames the repository, the project or the organisation. The repository stays `spdrman/busfactory`. If I ever rename it, GitHub redirects the old URLs, but crate `repository` fields, the Formula `homepage` and `url` lines, release asset URLs and the registry config all carry the old address and would need their own plan. That plan does not exist and is not scheduled (decision OQ-6).
 
-## Open questions (UNKNOWN until the revised EPIC text settles them)
+## Decisions, recorded here
 
-| Id | Question | What I would pick (PROPOSED) |
+The questions that were open in the first draft are settled by the same rule as the name: decide, record, say what it gives up. They are the working decisions of the review-panel rule of #852, not the owner's, and they can be revised in this file. The one step that stays with the owner is the repository rename.
+
+| Id | Decision | What it gives up |
 |---|---|---|
-| OQ-1 | Is the name `rigyard`, given the PyPI project, the active GitHub org and the unchecked trademarks? | Keep `rigyard` as the product name and crate name; make the command name `rigyardctl` only if the PATH clash matters. |
-| OQ-2 | The window numbers (2 and 3 minor releases, 90 and 180 days). | As in the table. |
-| OQ-3 | Aliases at all, against the 0.4.1 no-alias precedent. | Aliases, because the EPIC asks for them and the surfaces here are used by scripts that nobody can list. |
-| OQ-4 | Symlink on the one binary, or a second binary. | Symlink. |
-| OQ-5 | Which of the 21 admin tools Rigyard needs. | Left to the CLI and MCP ticket. |
-| OQ-6 | The repository rename. | Not scheduled. |
-| OQ-7 | How each MCP client treats permission rules that name a tool, when the name changes. | Measured per client during S2; no guess. |
-| OQ-8 | Trademark status of the name. | Searched by hand before any public package. |
-| OQ-9 | How many scripts and instruction files outside this repository call `busfactory depot`. | Found by the S3 counter, not by guessing. |
+| OQ-1 | The working name is `rigyard`, picked by the rubric in [name-availability.md](name-availability.md), runners-up `yardrig` and `rigyardctl`. | The word is taken on PyPI and by a GitHub org. A switch costs one rename pass. |
+| OQ-2 | Windows as in the table above: 2 minor releases and 90 days for CLI and MCP, 3 and 180 for config, the journal importer until the Swarm decision plus 2 minor releases. | Longer windows keep two spellings alive in code and tests. Shorter ones break scripts nobody can list. |
+| OQ-3 | Aliases, as the EPIC asks, even though 0.4.1 shipped with none. The departure is stated in the new MIGRATION.md section. | An alias table to carry and test until S5. |
+| OQ-4 | One binary that answers to `rigyard` by argv[0], installed as a symlink, or as a copy on a system that does not allow symlinks (install.ps1). | A copy on such a system doubles the file size there. A second binary crate would have cost a second artefact in every release. |
+| OQ-5 | Every one of the 21 admin tool names gets the spelling `rigyard_<suffix>` in the CSV. A tool that only exists to run Swarm hosts (guard update, yard maintain, lab host, bus check-in, check-out and role, cache drop and status, state move, failover, backup drill, restore and status, disk probe, tune, config set, reload, restart) is not carried to Rigyard by default. audit, report and probe are the candidates. RY-13 (#865) may add or drop a tool by adding a line with its reason. | Somebody who wants a Swarm admin tool in Rigyard has to argue for it in RY-13. |
+| OQ-6 | The repository rename stays a separate step that stays with the owner and is not scheduled. This plan lists what it would touch (crate `repository` fields, the Formula `homepage` and `url` lines, release asset URLs, the registry config) and does nothing about them. | The old address stays everywhere until the owner acts. |
+| OQ-7 | A renamed tool is assumed to need a fresh permission grant in a client that keys rules on tool names. S2 keeps the old names primary, so no grant breaks before S3, and the S3 release notes list the exact names to grant. The test drives a scripted client over the stdio protocol and records what it sees; no real client session is claimed. | Behaviour of any particular client stays UNPROVEN, as for the sessions in RY-13. |
+| OQ-8 | Trademark status is not a gate for a working name. No package or domain is published or bought under it in this EPIC. The searches stay "not re-checked" (the offices' tools gave no result list to a plain GET). | A conflicting mark would force a later rename. |
+| OQ-9 | The number of scripts and instruction files outside this repository that call `busfactory depot` is not countable from here. The S3 warning and the local counter find them, and the counter is the removal gate for S5. S5 is a plan step this ticket does not schedule. | Callers outside this repository stay unknown until S3 has run for a while. |
+
+Added by these decisions: `rigyard doctor` reports a different binary named `rigyard` earlier on PATH, with a test idea of its own: put a stub `rigyard` that answers `--version` with another product name earlier on PATH and expect the warning, then a PATH without it and expect none.
 
 ## Dependencies
 
