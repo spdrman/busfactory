@@ -1,0 +1,36 @@
+# domains
+# queried 2026-12-29T05:09Z (UTC), read-only: registry RDAP GET and DNS A lookups, sequential
+
+$ curl -A "name-availability-check/1.0" 'https://rdap.verisign.com/com/v1/domain/rigyard.com'
+HTTP 200  "status":["client transfer prohibited"]  "eventAction":"registration","eventDate":"2011-04-12T17:01:35Z" "eventAction":"expiration","eventDate":"2027-04-12T17:01:35Z" "eventAction":"last changed","eventDate":"2026-04-06T14:15:04Z" "eventAction":"last update of RDAP database","eventDate":"2026-12-29T0
+$ dig +short rigyard.com A
+69.16.232.146
+
+$ curl -A "name-availability-check/1.0" 'https://rdap.verisign.com/net/v1/domain/rigyard.net'
+HTTP 200  "status":["client transfer prohibited"]  "eventAction":"registration","eventDate":"2011-04-12T17:01:35Z" "eventAction":"expiration","eventDate":"2027-04-12T17:01:35Z" "eventAction":"last changed","eventDate":"2026-04-06T14:15:05Z" "eventAction":"last update of RDAP database","eventDate":"2026-12-29T0
+$ dig +short rigyard.net A
+69.16.232.146
+
+$ curl -A "name-availability-check/1.0" 'https://pubapi.registry.google/rdap/domain/rigyard.app'
+HTTP 200  "status":["active"]  "eventAction":"expiration","eventDate":"2027-10-12T23:04:40.011Z" "eventAction":"last update of RDAP database","eventDate":"2026-12-29T05:10:30.594Z" "eventAction":"last changed","eventDate":"2026-10-17T23:04:40.011Z"
+$ dig +short rigyard.app A
+104.21.46.6,172.67.221.245
+
+$ curl -A "name-availability-check/1.0" 'https://pubapi.registry.google/rdap/domain/rigyard.dev'
+HTTP 404    
+$ dig +short rigyard.dev A
+(no answer)
+
+$ curl -A "name-availability-check/1.0" 'https://rdap.publicinterestregistry.org/rdap/domain/rigyard.org'
+HTTP 404    
+$ dig +short rigyard.org A
+(no answer)
+
+$ curl -A "name-availability-check/1.0" 'https://rdap.identitydigital.services/rdap/domain/rigyard.ai'
+HTTP 404    
+$ dig +short rigyard.ai A
+(no answer)
+
+.io: no public RDAP endpoint answered through rdap.org (404 on 2026-12-29T05:09Z); not determined.
+$ dig +short rigyard.io A
+(no answer)

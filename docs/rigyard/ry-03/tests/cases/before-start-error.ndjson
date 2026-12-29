@@ -1,0 +1,1 @@
+{"type":"error","schema_version":1,"exit_code":125,"rig":"syn","sandbox":null,"error":{"code":"daemon_unreachable","message":"no route"}}

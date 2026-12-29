@@ -1,0 +1,19 @@
+nproc 8 kernel Linux 7.0.14-linuxkit aarch64
+== red run 1
+test concurrent_counter_appends_never_merge_lines_858 ... FAILED
+thread 'concurrent_counter_appends_never_merge_lines_858' panicked at crates/busfactory-rigyard-launch/tests/cargo_858.rs:331:5:
+lines that are not a whole 2: ["22", "", "22", "", "22"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.24s
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test cargo_858`
+== red run 2
+test concurrent_counter_appends_never_merge_lines_858 ... FAILED
+thread 'concurrent_counter_appends_never_merge_lines_858' panicked at crates/busfactory-rigyard-launch/tests/cargo_858.rs:331:5:
+lines that are not a whole 2: ["22", "", "22", "", "22"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.24s
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test cargo_858`
+== red run 3
+test concurrent_counter_appends_never_merge_lines_858 ... FAILED
+thread 'concurrent_counter_appends_never_merge_lines_858' panicked at crates/busfactory-rigyard-launch/tests/cargo_858.rs:331:5:
+lines that are not a whole 2: ["22", "", "22", "22", ""]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.22s
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test cargo_858`

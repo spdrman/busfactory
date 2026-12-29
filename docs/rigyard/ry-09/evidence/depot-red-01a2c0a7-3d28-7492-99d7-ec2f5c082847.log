@@ -1,0 +1,865 @@
+depot: passenger 01a2c0a7-3d28-7492-99d7-ec2f5c082847
+depot: queued: number 23 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 27%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 23 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 30%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 21 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 18%); docker-desktop: cpu (wants 2, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 19 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 28%); docker-desktop: cpu (wants 2, free 0)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded pkg-config v0.3.34
+  Downloaded version_check v0.9.5
+  Downloaded cpufeatures v0.2.17
+  Downloaded ref-cast v1.0.27
+  Downloaded generic-array v0.14.7
+  Downloaded crypto-common v0.1.7
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded errno v0.3.14
+  Downloaded cfg_aliases v0.2.2
+  Downloaded fallible-iterator v0.3.0
+  Downloaded zmij v1.0.23
+  Downloaded thiserror v2.0.21
+  Downloaded tempfile v3.27.0
+  Downloaded smallvec v1.16.5
+  Downloaded unicode-ident v1.0.27
+  Downloaded signal-hook v0.3.18
+  Downloaded proc-macro2 v1.0.107
+  Downloaded cc v1.11.1
+  Downloaded uuid v1.29.2
+  Downloaded serde v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded getrandom v0.4.3
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded hashbrown v0.17.1
+  Downloaded vcpkg v0.2.15
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded bitflags v2.13.2
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded syn v3.0.9
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded nix v0.31.3
+  Downloaded foldhash v0.2.0
+  Downloaded rustix v1.1.6
+  Downloaded sha2 v0.10.9
+  Downloaded quote v1.0.47
+  Downloaded fastrand v2.5.0
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded schemars_derive v1.2.3
+  Downloaded dyn-clone v1.0.20
+  Downloaded digest v0.10.7
+  Downloaded thiserror-impl v2.0.21
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded shlex v2.0.1
+  Downloaded block-buffer v0.10.4
+  Downloaded itoa v1.0.18
+  Downloaded cfg-if v1.0.5
+  Downloaded libc v0.2.191
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded libsqlite3-sys v0.39.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cfg-if v1.0.5
+   Compiling cc v1.11.1
+   Compiling bitflags v2.13.2
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling pkg-config v0.3.34
+   Compiling serde v1.0.230
+   Compiling ref-cast v1.0.27
+   Compiling libsqlite3-sys v0.39.1
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling itoa v1.0.18
+   Compiling cfg_aliases v0.2.2
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling nix v0.31.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling errno v0.3.14
+   Compiling cpufeatures v0.2.17
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling smallvec v1.16.5
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-iterator v0.3.0
+   Compiling signal-hook v0.3.18
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.8
+   Compiling uuid v1.29.2
+   Compiling rustix v1.1.6
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/src/crates/busfactory-rigyard-journal)
+   Compiling linux-raw-sys v0.12.1
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/src/crates/busfactory-rigyard-offrig)
+warning: unused imports: `AttemptContext`, `RunReport`, and `classify_offrig`
+ --> crates/busfactory-rigyard-offrig/src/lifecycle.rs:1:44
+  |
+1 | use busfactory_rigyard_journal::classify::{classify_offrig, AttemptContext, RunReport};
+  |                                            ^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^  ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unused imports: `EndEvidence`, `ExitSource`, `OomEvidence`, and `RawExit`
+ --> crates/busfactory-rigyard-offrig/src/lifecycle.rs:3:5
+  |
+3 |     EndEvidence, ExitSource, OomEvidence, Outcome, OutcomeClass, RawExit, UnknownReason,
+  |     ^^^^^^^^^^^  ^^^^^^^^^^  ^^^^^^^^^^^                         ^^^^^^^
+
+warning: unused import: `std::process::Command`
+ --> crates/busfactory-rigyard-offrig/src/store.rs:2:5
+  |
+2 | use std::process::Command;
+  |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `std::time::Duration`
+ --> crates/busfactory-rigyard-offrig/src/store.rs:3:5
+  |
+3 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `ms` and `unms`
+ --> crates/busfactory-rigyard-offrig/src/store.rs:5:43
+  |
+5 | use busfactory_rigyard_journal::journal::{ms, unms, Journal};
+  |                                           ^^  ^^^^
+
+warning: unused imports: `Artifacts`, `AttemptPhase`, `EndEvidence`, `Evidence`, `LaunchFacts`, `UnknownReason`, and `Usage`
+ --> crates/busfactory-rigyard-offrig/src/store.rs:7:5
+  |
+7 |     Artifacts, AttemptPhase, DispatchIntent, EndEvidence, Evidence, LaunchFacts, Outcome,
+  |     ^^^^^^^^^  ^^^^^^^^^^^^                  ^^^^^^^^^^^  ^^^^^^^^  ^^^^^^^^^^^
+8 |     OutcomeClass, Receipt, UnknownReason, Usage,
+  |                            ^^^^^^^^^^^^^  ^^^^^
+
+warning: unused import: `nix::errno::Errno`
+  --> crates/busfactory-rigyard-offrig/src/store.rs:10:5
+   |
+10 | use nix::errno::Errno;
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `Signal`, `kill`, and `killpg`
+  --> crates/busfactory-rigyard-offrig/src/store.rs:11:24
+   |
+11 | use nix::sys::signal::{kill, killpg, Signal};
+   |                        ^^^^  ^^^^^^  ^^^^^^
+
+warning: unused import: `nix::unistd::Pid`
+  --> crates/busfactory-rigyard-offrig/src/store.rs:12:5
+   |
+12 | use nix::unistd::Pid;
+   |     ^^^^^^^^^^^^^^^^
+
+warning: unused imports: `OptionalExtension` and `params`
+  --> crates/busfactory-rigyard-offrig/src/store.rs:13:16
+   |
+13 | use rusqlite::{params, Connection, OptionalExtension};
+   |                ^^^^^^              ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `next`
+  --> crates/busfactory-rigyard-offrig/src/store.rs:17:24
+   |
+17 | use crate::lifecycle::{next, Event, Illegal, ProbeAnswer, State, Verdict};
+   |                        ^^^^
+
+warning: field `table` is never read
+   --> crates/busfactory-rigyard-offrig/src/store.rs:112:5
+    |
+110 | pub struct Store {
+    |            ----- field in this struct
+111 |     pub journal: Journal,
+112 |     table: Connection,
+    |     ^^^^^
+    |
+    = note: `#[warn(dead_code)]` on by default
+
+warning: `busfactory-rigyard-offrig` (lib) generated 12 warnings (run `cargo fix --lib -p busfactory-rigyard-offrig` to apply 11 suggestions)
+warning: `busfactory-rigyard-offrig` (lib test) generated 12 warnings (12 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.72s
+     Running unittests src/lib.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/busfactory_rigyard_offrig-42424fbfaea612c7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-wrap.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/rigyard_wrap-ac8bb4f84b231340)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/experiments_861.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/experiments_861-26f7dd0f54f04be8)
+
+running 21 tests
+
+thread 'an_argv_the_guard_rejects_ends_the_attempt_before_launch_and_nothing_reaches_the_rig' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_start_with_an_old_generation_is_refused_by_the_wrapper_and_nothing_reaches_the_rig' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e1a_lost_acknowledgment_the_command_finished_and_the_client_never_heard' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test an_argv_the_guard_rejects_ends_the_attempt_before_launch_and_nothing_reaches_the_rig ... FAILED
+test a_start_with_an_old_generation_is_refused_by_the_wrapper_and_nothing_reaches_the_rig ... FAILED
+test e1a_lost_acknowledgment_the_command_finished_and_the_client_never_heard ... FAILED
+
+thread 'e1b_lost_acknowledgment_the_request_left_and_the_far_end_killed_the_command_on_disconnect' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e1c_lost_acknowledgment_the_far_end_ignores_the_disconnect_and_the_command_runs_on' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e2_client_dies_after_the_command_finished_and_before_the_report' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e1b_lost_acknowledgment_the_request_left_and_the_far_end_killed_the_command_on_disconnect ... FAILED
+test e2_client_dies_after_the_command_finished_and_before_the_report ... FAILED
+test e1c_lost_acknowledgment_the_far_end_ignores_the_disconnect_and_the_command_runs_on ... FAILED
+
+thread 'e2_client_dies_after_the_report_was_sent' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e2_client_dies_before_the_request_is_sent' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e2_client_dies_before_the_request_is_sent ... FAILED
+
+thread 'e2_client_dies_after_the_request_is_sent' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e2_client_dies_after_the_request_is_sent ... FAILED
+test e2_client_dies_after_the_report_was_sent ... FAILED
+
+thread 'e2_client_dies_while_the_command_runs' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e2_rigyard_and_wrapper_both_die_and_the_restart_quarantines_the_attempt' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e2_rigyard_and_wrapper_both_die_and_the_restart_quarantines_the_attempt ... FAILED
+
+thread 'e2_rigyard_dies_and_a_live_wrapper_keeps_its_attempt_and_finishes_it' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e2_rigyard_dies_and_a_live_wrapper_keeps_its_attempt_and_finishes_it ... FAILED
+test e2_client_dies_while_the_command_runs ... FAILED
+
+thread 'e3a_partition_during_the_run_healed_before_the_command_ends' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table ... FAILED
+
+thread 'e3b_partition_during_the_run_and_the_command_finishes_unseen' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e3a_partition_during_the_run_healed_before_the_command_ends ... FAILED
+test e3b_partition_during_the_run_and_the_command_finishes_unseen ... FAILED
+
+thread 'e4_delayed_completion_arrives_after_the_deadline_and_after_the_client_is_gone' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e5_a_stop_the_far_end_honours_is_cancelled_from_its_own_report' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'e5_failed_cancellation_the_far_end_ignores_the_stop' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test e4_delayed_completion_arrives_after_the_deadline_and_after_the_client_is_gone ... FAILED
+test e5_a_stop_the_far_end_honours_is_cancelled_from_its_own_report ... FAILED
+test e5_failed_cancellation_the_far_end_ignores_the_stop ... FAILED
+
+thread 'replay_of_a_finished_attempt_is_refused_by_the_wrapper_and_writes_no_second_token' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test replay_of_a_finished_attempt_is_refused_by_the_wrapper_and_writes_no_second_token ... FAILED
+
+thread 'replay_of_a_running_attempt_is_refused_and_starts_no_second_client' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test replay_of_a_running_attempt_is_refused_and_starts_no_second_client ... FAILED
+test control_a_naive_retry_does_duplicate_the_token_so_the_detector_can_see_it ... ok
+
+failures:
+
+failures:
+    a_start_with_an_old_generation_is_refused_by_the_wrapper_and_nothing_reaches_the_rig
+    an_argv_the_guard_rejects_ends_the_attempt_before_launch_and_nothing_reaches_the_rig
+    e1a_lost_acknowledgment_the_command_finished_and_the_client_never_heard
+    e1b_lost_acknowledgment_the_request_left_and_the_far_end_killed_the_command_on_disconnect
+    e1c_lost_acknowledgment_the_far_end_ignores_the_disconnect_and_the_command_runs_on
+    e2_client_dies_after_the_command_finished_and_before_the_report
+    e2_client_dies_after_the_report_was_sent
+    e2_client_dies_after_the_request_is_sent
+    e2_client_dies_before_the_request_is_sent
+    e2_client_dies_while_the_command_runs
+    e2_rigyard_and_wrapper_both_die_and_the_restart_quarantines_the_attempt
+    e2_rigyard_dies_and_a_live_wrapper_keeps_its_attempt_and_finishes_it
+    e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table
+    e3a_partition_during_the_run_healed_before_the_command_ends
+    e3b_partition_during_the_run_and_the_command_finishes_unseen
+    e4_delayed_completion_arrives_after_the_deadline_and_after_the_client_is_gone
+    e5_a_stop_the_far_end_honours_is_cancelled_from_its_own_report
+    e5_failed_cancellation_the_far_end_ignores_the_stop
+    replay_of_a_finished_attempt_is_refused_by_the_wrapper_and_writes_no_second_token
+    replay_of_a_running_attempt_is_refused_and_starts_no_second_client
+
+test result: FAILED. 1 passed; 20 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test experiments_861`
+     Running tests/guard_861.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/guard_861-57231e21af16f8cf)
+
+running 27 tests
+
+thread 'rejects_a_missing_stream_flag' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:190:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(JsonNotStream)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'rejects_a_bare_rig_form' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:123:1:
+assertion `left == right` failed: ["--rig", "ry09-rig", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(BareOrShimForm)
+test accepts_plain_environment_before_and_flag_looking_words_after_the_separator ... ok
+test accepts_the_one_allowed_shape ... ok
+test rejects_a_bare_rig_form ... FAILED
+test rejects_a_missing_stream_flag ... FAILED
+
+thread 'rejects_command_missing' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:225:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--"]
+  left: Ok(())
+ right: Err(CommandMissing)
+
+thread 'rejects_conflict_not_fail' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:200:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--conflict", "keep-local", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(ConflictNotFail)
+
+thread 'rejects_daemon_mode' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:205:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(DaemonMode)
+
+thread 'rejects_bare_or_shim_form' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:118:1:
+assertion `left == right` failed: ["shim", "install"]
+  left: Ok(())
+ right: Err(BareOrShimForm)
+test rejects_command_missing ... FAILED
+test rejects_conflict_not_fail ... FAILED
+test rejects_daemon_mode ... FAILED
+test rejects_bare_or_shim_form ... FAILED
+
+thread 'rejects_detach_flag' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:139:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--detach", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(DetachOrReattach)
+
+thread 'rejects_detach_or_reattach' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:134:1:
+assertion `left == right` failed: ["reattach", "3"]
+  left: Ok(())
+ right: Err(DetachOrReattach)
+test rejects_detach_flag ... FAILED
+test rejects_detach_or_reattach ... FAILED
+
+thread 'rejects_json_not_stream' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:185:1:
+assertion `left == right` failed: ["run", "--rig", "x", "--json", "--report-file", "r", "--no-daemon", "--", "c"]
+  left: Ok(())
+ right: Err(JsonNotStream)
+
+thread 'rejects_loopback' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:128:1:
+assertion `left == right` failed: ["_loopback", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(Loopback)
+test rejects_json_not_stream ... FAILED
+test rejects_loopback ... FAILED
+
+thread 'rejects_marker_mismatch' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:215:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=00000000-0000-0000-0000-000000000007", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(MarkerMismatch)
+
+thread 'rejects_env_without_a_value' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:180:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "-e", "HOME", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(SecretOrInheritedEnv)
+test rejects_marker_mismatch ... FAILED
+thread 'rejects_isolated_or_recreate' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:170:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--recreate", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(IsolatedOrRecreate)
+
+
+thread 'rejects_port_forward' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:160:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--port", "9000", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(PortForward)
+test rejects_isolated_or_recreate ... FAILED
+test rejects_env_without_a_value ... FAILED
+
+thread 'rejects_report_file_missing' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:195:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(ReportFileMissing)
+
+thread 'rejects_reverse_port_forward' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:165:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "-R", "9000", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(PortForward)
+test rejects_port_forward ... FAILED
+test rejects_report_file_missing ... 
+thread 'rejects_rig_local' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:154:1:
+assertion `left == right` failed: ["run", "--rig", "local", "--json=stream", "--report-file", "r", "--no-daemon", "--", "c"]
+  left: Ok(())
+ right: Err(RigLocal)
+FAILED
+test rejects_reverse_port_forward ... 
+thread 'rejects_rig_missing' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:144:1:
+assertion `left == right` failed: ["run", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(RigMissing)
+FAILED
+test rejects_rig_local ... FAILED
+
+thread 'rejects_marker_missing' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:210:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(MarkerMissing)
+
+thread 'rejects_rig_without_name' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:149:1:
+assertion `left == right` failed: ["run", "--rig", "--json=stream", "--", "c"]
+  left: Ok(())
+ right: Err(RigMissing)
+test rejects_rig_missing ... FAILED
+
+thread 'rejects_shell_or_mcp' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:133:1:
+assertion `left == right` failed: ["mcp"]
+  left: Ok(())
+ right: Err(ShellOrMcp)
+
+thread 'rejects_secret_or_inherited_env' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:175:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--secret", "TOKEN", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(SecretOrInheritedEnv)
+test rejects_marker_missing ... FAILED
+test rejects_rig_without_name ... 
+thread 'rejects_tty' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:159:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "-t", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(Tty)
+FAILED
+test rejects_shell_or_mcp ... FAILED
+test rejects_secret_or_inherited_env ... FAILED
+test rejects_tty ... FAILED
+
+thread 'rejects_unknown_flag' panicked at crates/busfactory-rigyard-offrig/tests/guard_861.rs:220:1:
+assertion `left == right` failed: ["run", "--rig", "ry09-rig", "--json=stream", "--report-file", "out/r.json", "--no-daemon", "--conflict", "fail", "-e", "RIGYARD_ATTEMPT_ID=01900000-0000-7000-8000-000000000861", "--cpus", "4", "--", "cargo", "test"]
+  left: Ok(())
+ right: Err(UnknownFlag)
+test rejects_unknown_flag ... FAILED
+test the_closed_list_has_unique_snake_case_names_and_a_reason_each ... ok
+
+failures:
+
+failures:
+    rejects_a_bare_rig_form
+    rejects_a_missing_stream_flag
+    rejects_bare_or_shim_form
+    rejects_command_missing
+    rejects_conflict_not_fail
+    rejects_daemon_mode
+    rejects_detach_flag
+    rejects_detach_or_reattach
+    rejects_env_without_a_value
+    rejects_isolated_or_recreate
+    rejects_json_not_stream
+    rejects_loopback
+    rejects_marker_mismatch
+    rejects_marker_missing
+    rejects_port_forward
+    rejects_report_file_missing
+    rejects_reverse_port_forward
+    rejects_rig_local
+    rejects_rig_missing
+    rejects_rig_without_name
+    rejects_secret_or_inherited_env
+    rejects_shell_or_mcp
+    rejects_tty
+    rejects_unknown_flag
+
+test result: FAILED. 3 passed; 24 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test guard_861`
+     Running tests/lifecycle_861.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/lifecycle_861-f87bc310cda6a770)
+
+running 28 tests
+
+thread 'a_cancel_walks_to_cancel_requested_and_a_proven_cancel_confirms' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:80:5:
+assertion `left == right` failed
+  left: Running
+ right: CancelRequested
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_bare_125_without_a_terminal_event_is_unknown_never_a_command_result' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:226:5:
+assertion `left == right` failed
+  left: Some(CrashRecovery)
+ right: Some(ReportMissing)
+
+thread 'a_cancel_that_the_remote_acknowledged_with_a_signal_is_cancelled' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:298:5:
+assertion `left == right` failed
+  left: Unknown
+ right: Cancelled
+test a_cancel_walks_to_cancel_requested_and_a_proven_cancel_confirms ... FAILED
+test a_bare_125_without_a_terminal_event_is_unknown_never_a_command_result ... FAILED
+test a_cancel_that_the_remote_acknowledged_with_a_signal_is_cancelled ... 
+thread 'a_deadline_that_the_remote_acknowledged_is_timed_out' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:321:5:
+assertion `left == right` failed
+  left: Unknown
+ right: TimedOut
+FAILED
+test a_complete_listing_without_the_marker_proves_gone ... ok
+test a_deadline_that_the_remote_acknowledged_is_timed_out ... FAILED
+
+thread 'a_finished_or_confirmed_attempt_takes_no_event' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:111:13:
+Finished accepted Claim
+
+thread 'a_client_killed_by_a_signal_is_unknown_client_lost' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:234:5:
+assertion `left == right` failed
+  left: Some(CrashRecovery)
+ right: Some(ClientLost)
+
+thread 'a_listing_without_the_completion_line_is_unreachable_even_if_empty_of_the_marker' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:381:5:
+assertion `left == right` failed
+  left: Gone
+ right: Unreachable
+test a_finished_or_confirmed_attempt_takes_no_event ... FAILED
+test a_client_killed_by_a_signal_is_unknown_client_lost ... FAILED
+
+thread 'a_remote_command_that_exits_125_is_its_own_exit_not_an_offrig_failure' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:219:5:
+assertion `left == right` failed
+  left: Unknown
+ right: CommandFailed
+
+thread 'a_report_seen_before_the_client_was_killed_still_counts' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:331:5:
+assertion `left == right` failed
+  left: Unknown
+ right: Succeeded
+test a_listing_without_the_completion_line_is_unreachable_even_if_empty_of_the_marker ... FAILED
+test a_remote_command_that_exits_125_is_its_own_exit_not_an_offrig_failure ... FAILED
+test a_report_seen_before_the_client_was_killed_still_counts ... FAILED
+
+thread 'a_listing_with_the_marker_is_present' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:376:5:
+assertion `left == right` failed
+  left: Gone
+ right: Present
+
+thread 'a_transport_error_after_the_run_started_is_unknown_not_infrastructure_failed' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:245:5:
+assertion `left == right` failed
+  left: Some(CrashRecovery)
+ right: Some(ClientLost)
+test a_listing_with_the_marker_is_present ... FAILED
+test a_transport_error_after_the_run_started_is_unknown_not_infrastructure_failed ... FAILED
+
+thread 'a_report_with_exit_101_is_failed_with_the_command_exit_kept' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:208:5:
+assertion `left == right` failed
+  left: Unknown
+ right: CommandFailed
+
+thread 'a_writeback_conflict_keeps_the_command_result' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:286:5:
+assertion `left == right` failed
+  left: Unknown
+ right: Succeeded
+test a_report_with_exit_101_is_failed_with_the_command_exit_kept ... FAILED
+
+thread 'a_report_with_exit_zero_is_finished' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:196:5:
+assertion `left == right` failed
+  left: Unknown
+ right: Succeeded
+test a_writeback_conflict_keeps_the_command_result ... FAILED
+test config_error_after_a_run_start_is_not_trusted_as_never_ran ... ok
+test a_report_with_exit_zero_is_finished ... FAILED
+
+thread 'config_error_and_daemon_unreachable_before_start_are_rejected_never_ran' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:263:9:
+assertion `left == right` failed: config_error
+  left: Unknown
+ right: Rejected
+test every_judged_outcome_passes_the_journal_validation ... ok
+test config_error_and_daemon_unreachable_before_start_are_rejected_never_ran ... FAILED
+
+thread 'only_a_claimed_intent_launches' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:160:9:
+assertion `left == right` failed: Launched
+  left: true
+ right: false
+test a_transport_error_before_any_run_start_is_still_unknown_because_the_request_may_have_left ... ok
+test no_event_moves_an_attempt_back_toward_launched ... ok
+
+thread 'losing_the_client_in_any_open_state_ends_unknown' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:95:9:
+assertion `left == right` failed: Launched
+  left: Launched
+ right: Unknown
+
+thread 'the_happy_path_walks_every_named_state_once' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:65:5:
+assertion `left == right` failed
+  left: [IntentPersisted, IntentPersisted, IntentPersisted, IntentPersisted, IntentPersisted]
+ right: [IntentPersisted, Launched, Started, Running, Finished]
+test only_a_claimed_intent_launches ... FAILED
+test state_names_round_trip ... ok
+test losing_the_client_in_any_open_state_ends_unknown ... FAILED
+test the_happy_path_walks_every_named_state_once ... FAILED
+test the_marker_in_a_line_that_is_not_a_process_does_not_count ... ok
+
+thread 'unknown_only_leaves_through_a_probe_that_proves_the_process_gone' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:130:18:
+unknown accepted Claim
+
+thread 'verdicts_map_the_seven_classes_to_finished_failed_cancelled_unknown' panicked at crates/busfactory-rigyard-offrig/tests/lifecycle_861.rs:185:9:
+assertion `left == right` failed: Succeeded
+  left: Unknown
+ right: Finished
+test the_same_signal_without_a_cancel_request_is_not_cancelled ... ok
+test unknown_only_leaves_through_a_probe_that_proves_the_process_gone ... FAILED
+test verdicts_map_the_seven_classes_to_finished_failed_cancelled_unknown ... FAILED
+
+failures:
+
+failures:
+    a_bare_125_without_a_terminal_event_is_unknown_never_a_command_result
+    a_cancel_that_the_remote_acknowledged_with_a_signal_is_cancelled
+    a_cancel_walks_to_cancel_requested_and_a_proven_cancel_confirms
+    a_client_killed_by_a_signal_is_unknown_client_lost
+    a_deadline_that_the_remote_acknowledged_is_timed_out
+    a_finished_or_confirmed_attempt_takes_no_event
+    a_listing_with_the_marker_is_present
+    a_listing_without_the_completion_line_is_unreachable_even_if_empty_of_the_marker
+    a_remote_command_that_exits_125_is_its_own_exit_not_an_offrig_failure
+    a_report_seen_before_the_client_was_killed_still_counts
+    a_report_with_exit_101_is_failed_with_the_command_exit_kept
+    a_report_with_exit_zero_is_finished
+    a_transport_error_after_the_run_started_is_unknown_not_infrastructure_failed
+    a_writeback_conflict_keeps_the_command_result
+    config_error_and_daemon_unreachable_before_start_are_rejected_never_ran
+    losing_the_client_in_any_open_state_ends_unknown
+    only_a_claimed_intent_launches
+    the_happy_path_walks_every_named_state_once
+    unknown_only_leaves_through_a_probe_that_proves_the_process_gone
+    verdicts_map_the_seven_classes_to_finished_failed_cancelled_unknown
+
+test result: FAILED. 8 passed; 20 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test lifecycle_861`
+     Running tests/paths_861.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/paths_861-4065efdb7ca2d264)
+
+running 7 tests
+test every_row_names_a_test_that_exists ... ok
+test every_row_says_which_upstream_change_would_open_it ... ok
+
+thread 'the_argv_rows_are_exactly_the_closed_list_of_the_guard' panicked at crates/busfactory-rigyard-offrig/tests/paths_861.rs:46:5:
+assertion `left == right` failed
+  left: {}
+ right: {"bare_or_shim_form", "command_missing", "conflict_not_fail", "daemon_mode", "detach_or_reattach", "isolated_or_recreate", "json_not_stream", "loopback", "marker_mismatch", "marker_missing", "port_forward", "report_file_missing", "rig_local", "rig_missing", "secret_or_inherited_env", "shell_or_mcp", "tty", "unknown_flag"}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test every_row_has_six_fields_and_no_empty_one ... ok
+test a_row_has_one_name_once ... ok
+
+thread 'the_start_rows_are_exactly_the_refusals_of_the_store' panicked at crates/busfactory-rigyard-offrig/tests/paths_861.rs:57:5:
+assertion `left == right` failed
+  left: {}
+ right: {"already_started", "attempt_closed", "job_cancelled", "open_attempt", "prior_unknown", "stale_generation", "unknown_attempt"}
+test the_header_names_the_six_columns ... ok
+test the_argv_rows_are_exactly_the_closed_list_of_the_guard ... FAILED
+test the_start_rows_are_exactly_the_refusals_of_the_store ... FAILED
+
+failures:
+
+failures:
+    the_argv_rows_are_exactly_the_closed_list_of_the_guard
+    the_start_rows_are_exactly_the_refusals_of_the_store
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test paths_861`
+     Running tests/store_861.rs (/tmp/depot/01a2c0a7-3d28-7492-99d7-ec30740db242/target/debug/deps/store_861-1e4cfa7651702d10)
+
+running 22 tests
+
+thread 'a_deadline_stop_resolves_as_timed_out' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_gone_probe_after_a_requested_stop_resolves_as_cancelled_with_a_remote_acknowledgement' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'a_claim_launches_once_and_a_replay_of_the_same_ticket_is_refused' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test a_gone_probe_after_a_requested_stop_resolves_as_cancelled_with_a_remote_acknowledgement ... FAILED
+test a_claim_launches_once_and_a_replay_of_the_same_ticket_is_refused ... FAILED
+
+thread 'a_claimed_attempt_whose_wrapper_is_gone_becomes_unknown_and_held' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test a_deadline_stop_resolves_as_timed_out ... FAILED
+test a_claimed_attempt_whose_wrapper_is_gone_becomes_unknown_and_held ... FAILED
+
+thread 'a_probe_that_proves_the_process_gone_releases_the_reservation_but_not_the_job' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'a_second_attempt_is_refused_after_a_cancel_was_requested_for_the_job' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'a_running_attempt_with_a_stale_heartbeat_and_no_wrapper_becomes_unknown' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test a_second_attempt_is_refused_after_a_cancel_was_requested_for_the_job ... FAILED
+test a_probe_that_proves_the_process_gone_releases_the_reservation_but_not_the_job ... FAILED
+test a_running_attempt_with_a_stale_heartbeat_and_no_wrapper_becomes_unknown ... FAILED
+
+thread 'a_second_attempt_is_refused_while_the_first_is_open' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'an_unknown_attempt_keeps_its_reservation_quarantined_and_blocks_a_second_attempt' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test a_second_attempt_is_refused_while_the_first_is_open ... FAILED
+
+thread 'a_stale_wrapper_that_settles_after_the_attempt_was_closed_is_refused' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test an_unknown_attempt_keeps_its_reservation_quarantined_and_blocks_a_second_attempt ... FAILED
+test a_stale_wrapper_that_settles_after_the_attempt_was_closed_is_refused ... FAILED
+
+thread 'begin_persists_the_intent_and_hands_out_a_ticket_for_the_current_generation' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test begin_persists_the_intent_and_hands_out_a_ticket_for_the_current_generation ... FAILED
+thread 'a_stale_intent_nobody_claimed_is_closed_as_never_started_and_a_late_claim_loses' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+
+thread 'kill_before_the_wrapper_claimed_the_attempt_ends_it_without_a_launch' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'present_or_unreachable_never_release_the_quarantine' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'opening_twice_on_one_directory_shares_the_same_rows' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test present_or_unreachable_never_release_the_quarantine ... FAILED
+test opening_twice_on_one_directory_shares_the_same_rows ... FAILED
+
+thread 'reconcile_refuses_an_attempt_that_is_not_unknown' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test reconcile_refuses_an_attempt_that_is_not_unknown ... FAILED
+
+thread 'refuses_a_start_with_a_forged_generation' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test refuses_a_start_with_a_forged_generation ... FAILED
+test a_stale_intent_nobody_claimed_is_closed_as_never_started_and_a_late_claim_loses ... FAILED
+
+thread 'refuses_a_start_with_an_attempt_id_nobody_issued' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test kill_before_the_wrapper_claimed_the_attempt_ends_it_without_a_launch ... FAILED
+
+thread 'refuses_a_start_with_the_id_of_an_attempt_that_already_ended' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test refuses_a_start_with_the_id_of_an_attempt_that_already_ended ... FAILED
+
+thread 'refuses_a_start_with_an_old_generation' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+
+thread 'status_and_kill_by_id_answer_from_the_table_with_no_offrig_anywhere' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test refuses_a_start_with_an_attempt_id_nobody_issued ... FAILED
+test status_and_kill_by_id_answer_from_the_table_with_no_offrig_anywhere ... FAILED
+test refuses_a_start_with_an_old_generation ... FAILED
+
+thread 'the_handle_table_and_the_journal_survive_a_reopen_and_still_quarantine' panicked at crates/busfactory-rigyard-offrig/src/store.rs:117:9:
+not yet implemented
+test the_handle_table_and_the_journal_survive_a_reopen_and_still_quarantine ... FAILED
+
+failures:
+
+failures:
+    a_claim_launches_once_and_a_replay_of_the_same_ticket_is_refused
+    a_claimed_attempt_whose_wrapper_is_gone_becomes_unknown_and_held
+    a_deadline_stop_resolves_as_timed_out
+    a_gone_probe_after_a_requested_stop_resolves_as_cancelled_with_a_remote_acknowledgement
+    a_probe_that_proves_the_process_gone_releases_the_reservation_but_not_the_job
+    a_running_attempt_with_a_stale_heartbeat_and_no_wrapper_becomes_unknown
+    a_second_attempt_is_refused_after_a_cancel_was_requested_for_the_job
+    a_second_attempt_is_refused_while_the_first_is_open
+    a_stale_intent_nobody_claimed_is_closed_as_never_started_and_a_late_claim_loses
+    a_stale_wrapper_that_settles_after_the_attempt_was_closed_is_refused
+    an_unknown_attempt_keeps_its_reservation_quarantined_and_blocks_a_second_attempt
+    begin_persists_the_intent_and_hands_out_a_ticket_for_the_current_generation
+    kill_before_the_wrapper_claimed_the_attempt_ends_it_without_a_launch
+    opening_twice_on_one_directory_shares_the_same_rows
+    present_or_unreachable_never_release_the_quarantine
+    reconcile_refuses_an_attempt_that_is_not_unknown
+    refuses_a_start_with_a_forged_generation
+    refuses_a_start_with_an_attempt_id_nobody_issued
+    refuses_a_start_with_an_old_generation
+    refuses_a_start_with_the_id_of_an_attempt_that_already_ended
+    status_and_kill_by_id_answer_from_the_table_with_no_offrig_anywhere
+    the_handle_table_and_the_journal_survive_a_reopen_and_still_quarantine
+
+test result: FAILED. 0 passed; 22 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test store_861`
+   Doc-tests busfactory_rigyard_offrig
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 5 targets failed:
+    `-p busfactory-rigyard-offrig --test experiments_861`
+    `-p busfactory-rigyard-offrig --test guard_861`
+    `-p busfactory-rigyard-offrig --test lifecycle_861`
+    `-p busfactory-rigyard-offrig --test paths_861`
+    `-p busfactory-rigyard-offrig --test store_861`
+CARGO_EXIT=0
+---LOCK---
+[[package]]
+name = "busfactory-rigyard-offrig"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-journal",
+ "nix 0.31.3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-supervisor"
+version = "0.4.2"
+dependencies = [
+ "busfactory-core",
+ "busfactory-trace",
+ "regex",
+ "rustix 1.1.6",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+DONE 0

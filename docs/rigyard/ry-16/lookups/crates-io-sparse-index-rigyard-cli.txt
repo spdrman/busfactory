@@ -1,0 +1,10 @@
+# crates-io-sparse-index-rigyard-cli
+# queried 2026-12-29T05:09Z (UTC), read-only GET, user agent "name-availability-check/1.0"
+$ curl -sS -A "name-availability-check/1.0" -D - 'https://index.crates.io/ri/gy/rigyard-cli'
+HTTP/2 404 
+content-type: application/xml
+server: AmazonS3
+date: Tue, 29 Dec 2026 05:09:51 GMT
+
+<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>ri/gy/rigyard-cli</Key><RequestId>V726D33M6PAAES7T</RequestId><HostId>f17p1G1Ao8NYSGYoNk/ir9Jh0YYRSNzWGBVCXxdHOatcaqqBM5x8v5Fu0Tfic1shm0QMCMfgufE=</HostId></Error>
