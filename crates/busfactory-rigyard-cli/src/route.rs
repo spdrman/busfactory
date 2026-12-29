@@ -13,8 +13,6 @@ use crate::exit::{Fail, Res, ROUTE};
 use crate::jobs::SubmitSpec;
 use crate::state::{home, State};
 
-const GIB: u64 = 1 << 30;
-
 struct Route {
     program: &'static str,
     prefixes: &'static [&'static [&'static str]],
@@ -415,6 +413,7 @@ pub fn status() -> Res<Value> {
 }
 
 pub fn shim(name: &str, args: &[String]) -> Res<i32> {
+    const GIB: u64 = 1 << 30;
     let real = on_path(name)
         .into_iter()
         .find(|p| !is_ours(p))

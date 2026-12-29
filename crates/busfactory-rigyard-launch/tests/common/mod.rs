@@ -195,7 +195,7 @@ pub fn alive(pid: i32) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => {
             let after = stat.rsplit_once(')').map(|(_, rest)| rest).unwrap_or("");
-            after.trim_start().chars().next() != Some('Z')
+            !after.trim_start().starts_with('Z')
         }
         Err(_) => false,
     }

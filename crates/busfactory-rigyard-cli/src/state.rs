@@ -92,9 +92,9 @@ impl State {
             "/proc/sys/kernel/hostname",
         ]
         .iter()
-        .find_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|p| std::fs::read_to_string(p).ok())
         .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+        .find(|s| !s.is_empty())
         .unwrap_or_else(|| LOCAL.to_owned());
         let tick = tick();
         self.ledger.record_probe(

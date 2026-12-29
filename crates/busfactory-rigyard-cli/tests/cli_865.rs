@@ -74,6 +74,23 @@ fn hosts_lists_the_local_machine_once_it_has_been_probed_865() {
 }
 
 #[test]
+fn the_host_id_is_the_first_machine_id_that_is_not_empty_865() {
+    let rig = Rig::new();
+    rig.ok(&["hosts", "probe"]);
+    let expected = [
+        "/etc/machine-id",
+        "/var/lib/dbus/machine-id",
+        "/proc/sys/kernel/hostname",
+    ]
+    .iter()
+    .filter_map(|file| std::fs::read_to_string(file).ok())
+    .map(|text| text.trim().to_string())
+    .find(|text| !text.is_empty())
+    .unwrap_or_else(|| "local".to_string());
+    assert_eq!(rig.json(&["hosts"])[0]["host_id"], expected.as_str());
+}
+
+#[test]
 fn output_and_exit_code_of_a_run_are_the_commands_own_865() {
     let rig = Rig::new();
     let program = "echo out-line; echo err-line >&2; exit 3";

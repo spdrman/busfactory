@@ -18,8 +18,6 @@ use crate::plan::{
     blocked, plan, reservation_id, usage_keys, weight, Decision, Held, HostState, Waiting, World,
 };
 
-const VERSION: u32 = 1;
-
 const ADMITTED_COLUMNS: &str =
     "reservation_id, job_id, attempt, host_id, generation, limit_in_force, running_before";
 
@@ -263,6 +261,7 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
+        const VERSION: u32 = 1;
         const BASELINE: &str = "
             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE hosts (
@@ -528,7 +527,7 @@ impl Ledger {
                         failure_tick = NULL, failure_reason = NULL",
                     params![alias, probe.machine_id],
                 )?;
-                if stored_taken.map_or(true, |taken| uint(taken) <= probe.taken) {
+                if stored_taken.is_none_or(|taken| uint(taken) <= probe.taken) {
                     event(
                         tx,
                         now,
@@ -982,7 +981,7 @@ impl Ledger {
                 for q in rows.iter().filter(|q| {
                     q.host == r.host
                         && q.admit < r.admit
-                        && q.release.map_or(true, |released| released > r.admit)
+                        && q.release.is_none_or(|released| released > r.admit)
                 }) {
                     replay[0] += q.slots;
                     replay[1] += q.cpu;

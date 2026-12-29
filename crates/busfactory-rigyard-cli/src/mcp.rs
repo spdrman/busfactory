@@ -124,8 +124,6 @@ const TOOLS: [Tool; 13] = [
     },
 ];
 
-const VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
-
 enum ToolError {
     BadArgs(String),
     Failed(Fail),
@@ -174,14 +172,6 @@ fn number_arg(args: &Value, name: &str) -> Result<Option<u64>, ToolError> {
     }
 }
 
-fn flag_arg(args: &Value, name: &str) -> Result<bool, ToolError> {
-    match args.get(name) {
-        None | Some(Value::Null) => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(ToolError::BadArgs(format!("{name} must be true or false"))),
-    }
-}
-
 fn answer(id: &Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -224,6 +214,7 @@ impl Server {
         let params = &message["params"];
         let reply = match method {
             "initialize" => {
+                const VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
                 let asked = params["protocolVersion"].as_str().unwrap_or_default();
                 if let Some(name) = params["clientInfo"]["name"].as_str() {
                     self.client = name.to_owned();
@@ -452,11 +443,17 @@ impl Server {
                             }
                             "rigyard_retry" => {
                                 let id = jobs::resolve(&state, need(args, "job_id")?)?;
-                                let (view, created) = jobs::retry(
-                                    &mut state,
-                                    id,
-                                    flag_arg(args, "acknowledge_unknown")?,
-                                )?;
+                                let acknowledge_unknown = match args.get("acknowledge_unknown") {
+                                    None | Some(Value::Null) => false,
+                                    Some(Value::Bool(b)) => *b,
+                                    Some(_) => {
+                                        return Err(ToolError::BadArgs(
+                                            "acknowledge_unknown must be true or false".into(),
+                                        ))
+                                    }
+                                };
+                                let (view, created) =
+                                    jobs::retry(&mut state, id, acknowledge_unknown)?;
                                 if created && view.state == "queued" {
                                     jobs::spawn_driver(&view.job_id, Level::Reduced)?;
                                 }

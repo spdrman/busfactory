@@ -156,8 +156,9 @@ fn fixture_main(mode: &str) -> ! {
         "storm" => {
             append_pid();
             let n: usize = env_path("FIX_N").parse().unwrap();
-            for _ in 0..n {
-                spawn_self("sleeper", false);
+            let mut kids: Vec<_> = (0..n).map(|_| spawn_self("sleeper", false)).collect();
+            for kid in &mut kids {
+                kid.wait().unwrap();
             }
             sleep_forever()
         }
@@ -189,9 +190,14 @@ fn fixture_main(mode: &str) -> ! {
         }
         "tree" => {
             append_pid();
-            spawn_self("sleeper", false);
-            spawn_self("sleeper", false);
-            spawn_self("daemon_mid", true);
+            let mut kids = [
+                spawn_self("sleeper", false),
+                spawn_self("sleeper", false),
+                spawn_self("daemon_mid", true),
+            ];
+            for kid in &mut kids {
+                kid.wait().unwrap();
+            }
             sleep_forever()
         }
         "term" => {
