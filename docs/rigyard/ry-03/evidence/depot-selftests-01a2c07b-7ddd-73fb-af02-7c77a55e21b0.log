@@ -1,0 +1,12 @@
+depot: source: 3107 files, luggage f49348153e37023b0be93601d7f163042bbd3cac250992b94880c1d0aa017a7d
+depot: passenger 01a2c07b-7ddd-73fb-af02-7c77a55e21b0
+depot: submitted
+depot: running on macbook (arm64)
+passed 87, failed 0
+RUN_EXIT=0
+passed 38, failed 0
+SIM_EXIT=0
+passed 27, failed 0
+FIXTURE_EXIT=0
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded

@@ -1,0 +1,6 @@
+# pypi-rigyard-summary
+# queried 2026-12-29T05:09Z (UTC), read-only GET https://pypi.org/pypi/rigyard/json, fields picked out
+name=rigyard version=1.7.2 releases=15 author=zz990099 license=MIT requires_python=>=3.10
+summary=A configuration-driven CLI for containerized development workflows
+project_urls={"Documentation":"https://github.com/zz990099/Rigyard/tree/main/docs","Issues":"https://github.com/zz990099/Rigyard/issues","Repository":"https://github.com/zz990099/Rigyard"}
+first_upload=2026-09-25T06:39:31Z last_upload=2026-12-22T16:16:48Z

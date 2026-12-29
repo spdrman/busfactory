@@ -1,0 +1,1 @@
+{"type":"error","schema_version":1,"exit_code":125,"rig":"ry03-does-not-exist","sandbox":null,"error":{"code":"config_error","message":"unknown Rig `ry03-does-not-exist` (run `offrig rig ls` to list configured Rigs or `offrig rig add ry03-does-not-exist ...` to configure it)"}}
