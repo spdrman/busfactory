@@ -50,6 +50,10 @@ It needs a MERCURY turn. The command for the person scheduling it (the image has
 /Users/rom/workspace/bench-queue.sh dh ry15-pilot-867-timed <image> sh -c 'cd <checkout of this branch> && RY15_REPS=10 sh docs/rigyard/ry-15/timed.sh'
 ```
 
+## Review
+
+The report used to print "Rollout: not blocked" right above 290 overload starts and 315 leaks in standalone Offrig without saying why. report.py now names the arms that gate, the counts of the reference arms that don't, and the logs every PASS rests on (red check a70ab8a3 failed 2 checks in 01a2c3b6-51bd-7051-855a-f7a31479bb8a, fix cd0e0440 green in 01a2c3b6-914e-7529-9ff3-b1cbcae2f807, which also regenerated runs.csv, summary.csv and verdicts.csv byte for byte; report.md only gains those two lines).
+
 ## WRAPPER-CHECK
 
 No new struct or newtype. New fns in crates/busfactory-rigyard-offrig/tests/pilot_867.rs: clients (reuse: three tests), repetitions (reuse: the two arm tests), emit (reuse: every metric row), sample and its Sampler (reuse: both arms and the control), score (reuse: both arms), standalone and rigyard_offrig (reuse: each is called from its test and the control). In the verify and compat targets the helpers have the same reuse reasons. Consts at file scope in the offrig target each have 2+ readers (WORKLOAD: clients and rigyard_offrig; TICK_MS, CANARY_NAME, CANARY_VALUE, RIGS: the three arm fns). In review I moved the one-caller consts of the compat target (WORKLOAD, CANARY_NAME, CANARY_VALUE into arm, REPETITIONS into the test) and of the verify target (REPETITIONS) into the fn that reads them (ec0565ad).

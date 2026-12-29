@@ -5,6 +5,9 @@ Protocol sha256 `fb38c531d8b3ea5cae728e507778b9ddbac0e0df0cd27da55c935a818824a3d
 Rollout: **not blocked**.
 Functional line of gate F: **UNPROVEN (local half PASS, remote half UNPROVEN: the far end was the rung 3 fake, no real worker ran, see #879 and #882)**.
 
+Only local-rigyard and rigyard-offrig gate. The reference arms (native-wf, offrig-standalone, legacy-depot) are reported and never gate (protocol R01): offrig-standalone: leaks 315, overload_starts 290; legacy-depot: overload_starts 1.
+Every PASS and FAIL below rests on run-rust-01a2c39d-6ad6-76c6-bb9f-8185ad735b7b.log, run-wf-01a2c3ac-1c4d-7405-81b7-58cf1dda5e57.log.
+
 Counts per arm and phase, summed over the repetitions (peaks and the limit are the largest seen):
 
 | arm | phase | reps | submissions | admitted | refused | finished | failed | unknown | valid_checks | workload_jobs | peak_alive | peak_sampled | limit_max | overload_starts | duplicate_executions | leaks | false_passes | unsafe_fallbacks |
