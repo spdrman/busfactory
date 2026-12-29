@@ -155,6 +155,17 @@ fn client(args: &[String]) {
     let (Some(report), Some(rig), Some(marker)) = (report, rig, marker) else {
         process::exit(125);
     };
+    if command.first().map(String::as_str) == Some("replay") {
+        let recorded = fs::read_to_string(&command[1]).unwrap();
+        let code: i32 = command[2].parse().unwrap();
+        for line in recorded.lines() {
+            let mut out = io::stdout().lock();
+            writeln!(out, "{line}").unwrap();
+            out.flush().unwrap();
+        }
+        fs::write(&report, recorded.lines().last().unwrap_or("")).unwrap();
+        process::exit(code);
+    }
     let far = match rig_line(&rig).as_deref() {
         None => fail(&report, &rig, "config_error"),
         Some([_, mode]) if mode == "down" => fail(&report, &rig, "daemon_unreachable"),
@@ -250,7 +261,7 @@ fn main() {
         Some("--version") => {
             record(json!({"kind": "version", "pid": getpid().as_raw()}));
             let shown = fs::read_to_string(here().join("version")).unwrap_or("0.11.3".into());
-            println!("offrig {}", shown.trim());
+            println!("offrig {} (protocol v1)", shown.trim());
         }
         Some("remote") => remote(
             Path::new(&args[1]),

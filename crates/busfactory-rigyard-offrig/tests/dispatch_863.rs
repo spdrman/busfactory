@@ -288,7 +288,7 @@ fn the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863() {
 #[test]
 fn the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863() {
     let recorded = include_str!("fixtures863/real-docker-unreachable.ndjson");
-    let (mut lab, attempt) = replay("unreachable", "ry03-docker-gone", 13, recorded);
+    let (lab, attempt) = replay("unreachable", "ry03-docker-gone", 13, recorded);
     let outcome = &lab.receipts(attempt)[0].outcome;
     assert_eq!(outcome.class, OutcomeClass::Rejected);
     assert_eq!(outcome.error_code.as_deref(), Some("daemon_unreachable"));
