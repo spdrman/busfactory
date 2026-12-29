@@ -12,6 +12,7 @@ use busfactory_rigyard_admission::Ledger;
 use common::*;
 
 const ROLE: &str = "RIGYARD_ADMISSION_WORKER";
+const LOOPER: &str = "RIGYARD_ADMISSION_LOOPER";
 
 fn worker_main(dir: &Path, index: u128, jobs: u128, mem: u64) {
     let mut ledger = Ledger::open(&dir.join("admission.sqlite")).unwrap();
@@ -44,8 +45,26 @@ fn worker_main(dir: &Path, index: u128, jobs: u128, mem: u64) {
     fs::write(dir.join(format!("seen-{index}")), most_seen.to_string()).unwrap();
 }
 
+fn looper_main(dir: &Path, index: u128) {
+    let mut ledger = Ledger::open(&dir.join("admission.sqlite")).unwrap();
+    let mut n = 0u128;
+    loop {
+        n += 1;
+        let mut s = want(index * 1_000_000 + n, "p", CPU, GIB);
+        s.who = who("p", &format!("w{index}"), "");
+        ledger.submit(&s, 1).unwrap();
+        for a in ledger.admit(1).unwrap() {
+            ledger.release(&a.reservation_id, 1).unwrap();
+        }
+    }
+}
+
 #[test]
 fn worker_entry() {
+    if let Ok(spec) = std::env::var(LOOPER) {
+        let parts: Vec<&str> = spec.split('|').collect();
+        looper_main(Path::new(parts[0]), parts[1].parse().unwrap());
+    }
     let Ok(spec) = std::env::var(ROLE) else {
         return;
     };
@@ -146,4 +165,56 @@ fn four_processes_never_exceed_a_limit_of_three_slots_857() {
 #[test]
 fn two_processes_never_exceed_a_limit_of_one_slot_857() {
     run_processes(1, GIB, 1, 2, 20);
+}
+
+#[test]
+fn a_client_killed_at_any_moment_leaves_a_consistent_ledger_857() {
+    let mut rig = rig();
+    host_ready(&mut rig, "shared", "shared", 2);
+    let dir = rig.dir.path().to_path_buf();
+    let caps = BTreeMap::from([("shared".to_owned(), (8 * CPU, 16 * GIB))]);
+    let mut killed_with_a_reservation = 0;
+
+    for round in 1..=12u128 {
+        let before = rig.ledger.events().unwrap().len();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "worker_entry", "--nocapture", "--test-threads=1"])
+            .env(LOOPER, format!("{}|{round}", dir.display()))
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        while rig.ledger.events().unwrap().len() < before + 7 * usize::try_from(round).unwrap() {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "the client never made progress"
+            );
+            sleep(Duration::from_millis(1));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(
+            rig.ledger.check().unwrap(),
+            Vec::<String>::new(),
+            "round {round}"
+        );
+        assert_eq!(
+            replay(&rig.ledger.events().unwrap(), &caps),
+            Vec::<String>::new()
+        );
+        let held = rig.ledger.active().unwrap();
+        assert!(held.len() <= 2);
+        killed_with_a_reservation += usize::from(!held.is_empty());
+        for a in held {
+            rig.ledger.release(&a.reservation_id, 2).unwrap();
+        }
+        assert_eq!(rig.ledger.hosts(2).unwrap()[0].slots_in_use, 0);
+    }
+    println!("12 kills, {killed_with_a_reservation} of them with a reservation still held");
+
+    rig.ledger.submit(&small(999, "p"), 3).unwrap();
+    let next = rig.ledger.admit(3).unwrap();
+    assert!(next.iter().any(|a| a.job_id == jid(999)));
+    assert!(next.len() <= 2);
+    assert!(rig.ledger.check().unwrap().is_empty());
 }

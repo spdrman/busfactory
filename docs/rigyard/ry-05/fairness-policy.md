@@ -41,7 +41,7 @@ This is the policy I wrote before any scheduling code. The simulator checks it, 
 4. Then the least used project, then the least used principal inside it, then the least used agent inside that. Usage is the sum of the weights of what each key had admitted. The weight of a job is the largest of its slots, its CPUs rounded up and its GiB rounded up, so a 6 GiB job counts six times a 1 GiB one.
 5. Then submission order.
 
-A key that has nothing queued and comes back is raised to the lowest usage among the keys that are queued, so being away does not bank credit. That adjustment happens in `submit`, inside its transaction.
+A key that has nothing queued and comes back is raised to the lowest usage among the queued keys at the same level (project, principal or agent), so being away does not bank credit. That adjustment happens in `submit`, inside its transaction.
 
 Each ticket is judged in that order. An admitted ticket takes its resources at once, so the next ticket sees them gone. A ticket that does not fit does not stop the ones behind it, with one exception: an aged ticket that waits for capacity on a host closes that host to every other ticket for the rest of the round (reason "held for ..."). Running work finishes, nothing new starts there, and the aged ticket fits as soon as the work that was already running is gone.
 
