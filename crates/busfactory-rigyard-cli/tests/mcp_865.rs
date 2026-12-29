@@ -149,6 +149,7 @@ fn a_scripted_claude_code_style_session_submits_inspects_and_cancels_865() {
         .collect();
     assert_eq!(tools.len(), 12);
     assert!(tools.contains(&"rigyard_cancel") && !tools.contains(&"rigyard_tune"));
+    println!("TRANSCRIPT claude-code\n{}", session.transcript.join("\n"));
     session.close();
     let job = rig.json(&["list"]);
     assert_eq!(job.as_array().unwrap().len(), 1);
@@ -163,6 +164,7 @@ fn a_scripted_codex_style_session_waits_retries_abandons_a_wait_and_cancels_865(
     let session = replay(&rig, path);
     assert_eq!(session.saved["failed"].as_array().unwrap().len(), 2);
     assert_eq!(session.saved["all"].as_array().unwrap().len(), 3);
+    println!("TRANSCRIPT codex\n{}", session.transcript.join("\n"));
     session.close();
     let jobs = rig.json(&["list"]);
     let states: BTreeSet<&str> = jobs

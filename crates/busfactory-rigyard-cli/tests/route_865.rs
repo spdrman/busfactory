@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 const FAKE_CARGO: &str = r#"echo "cargo-out $*"
 echo "cargo-err $*" >&2
-case "$1" in
+case "$2" in
   fail) exit 7;;
   term) trap 'echo got-term > "$MARK"; exit 0' TERM; sleep 30 & wait;;
   nested) cargo test inner;;
@@ -154,6 +154,10 @@ fn install_then_uninstall_restores_every_file_byte_for_byte_865() {
         .unwrap()
         .ends_with("route hook"));
     assert_ne!(s.hashes(), before);
+    println!(
+        "HASHES before {before:?}\nHASHES installed {:?}",
+        s.hashes()
+    );
     let status = s.rig.json(&["route", "status"]);
     assert_eq!(status["installed"], true);
     assert!(
@@ -168,6 +172,7 @@ fn install_then_uninstall_restores_every_file_byte_for_byte_865() {
     let back = s.rig.run(&["route", "uninstall"]);
     assert_eq!(code_of(&back), 0, "{}", dump(&back));
     assert_eq!(s.hashes(), before);
+    println!("HASHES restored {:?}", s.hashes());
     assert!(!s.shims.exists());
     assert_eq!(s.rig.json(&["route", "status"])["installed"], false);
 }

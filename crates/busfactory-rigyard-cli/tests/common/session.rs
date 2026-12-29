@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{rigyard, Rig};
+use super::Rig;
 
 pub struct Session {
     child: Child,

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension, Params};
+use rusqlite::{params, Connection, OptionalExtension, Params, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::canon::{body_digest, canonical_json, read_record, verify_receipt};
@@ -98,19 +98,30 @@ impl Journal {
                 path.display()
             )));
         }
-        db.pragma_update(None, "journal_mode", "WAL")?;
+        let mut waited = 0;
+        while let Err(e) = db.pragma_update(None, "journal_mode", "WAL") {
+            let busy = matches!(&e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::DatabaseBusy);
+            if !busy || waited >= 500 {
+                return Err(e.into());
+            }
+            waited += 1;
+            std::thread::sleep(Duration::from_millis(10));
+        }
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
         if done == 0 {
-            let tx = db.transaction()?;
-            tx.execute_batch(BASELINE)?;
-            tx.execute(
-                "INSERT INTO schema_meta (key, value) VALUES ('record_schema', ?1)",
-                [String::from(SchemaVersion::CURRENT)],
-            )?;
-            tx.pragma_update(None, "user_version", BASELINE_VERSION)?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            done = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if done == 0 {
+                tx.execute_batch(BASELINE)?;
+                tx.execute(
+                    "INSERT INTO schema_meta (key, value) VALUES ('record_schema', ?1)",
+                    [String::from(SchemaVersion::CURRENT)],
+                )?;
+                tx.pragma_update(None, "user_version", BASELINE_VERSION)?;
+                done = BASELINE_VERSION;
+            }
             tx.commit()?;
-            done = BASELINE_VERSION;
         }
         let applied = usize::try_from(done - BASELINE_VERSION).unwrap_or(usize::MAX);
         for (version, sql) in (BASELINE_VERSION + 1..).zip(MIGRATIONS).skip(applied) {
@@ -619,7 +630,13 @@ impl Journal {
     }
 
     pub fn jobs(&self) -> Result<Vec<Uuid>> {
-        Ok(Vec::new())
+        let mut statement = self
+            .db
+            .prepare("SELECT job_id FROM jobs ORDER BY submitted_ms DESC, rowid DESC")?;
+        let ids = statement
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ids.iter().map(|id| Ok(id.parse()?)).collect()
     }
 
     pub fn tally(&self) -> Result<Tally> {

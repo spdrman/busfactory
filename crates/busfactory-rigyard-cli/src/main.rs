@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 fn main() {
-    eprintln!("rigyard: not built yet");
-    std::process::exit(208);
+    std::process::exit(busfactory_rigyard_cli::cli::main_code(
+        std::env::args_os().collect(),
+    ));
 }

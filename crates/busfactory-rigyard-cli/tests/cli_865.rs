@@ -10,7 +10,7 @@ use busfactory_rigyard_journal::schema::{
 };
 use busfactory_rigyard_journal::Journal;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 fn hold_unknown(rig: &Rig, id: &str) {
