@@ -6,9 +6,6 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const NANO: u64 = 1_000_000_000;
-const DEFAULT_PIDS_MAX: u32 = 1024;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
@@ -48,10 +45,12 @@ pub struct LaunchSpec {
 
 impl LaunchSpec {
     pub fn jobs(&self) -> u32 {
+        const NANO: u64 = 1_000_000_000;
         u32::try_from((self.nano_cpus / NANO).max(1)).unwrap_or(u32::MAX)
     }
 
     pub fn pids_limit(&self) -> u32 {
+        const DEFAULT_PIDS_MAX: u32 = 1024;
         self.pids_max.unwrap_or(DEFAULT_PIDS_MAX)
     }
 

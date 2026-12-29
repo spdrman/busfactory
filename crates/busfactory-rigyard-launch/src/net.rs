@@ -15,7 +15,7 @@ fn address(raw: &str) -> String {
     }
 }
 
-fn socket_owners(proc_dir: &Path, pids: &[(i32, String)]) -> BTreeMap<u64, (i32, String)> {
+pub fn connections(proc_dir: &Path, pids: &[(i32, String)]) -> Vec<String> {
     let mut owners = BTreeMap::new();
     for (pid, comm) in pids {
         let Ok(fds) = fs::read_dir(proc_dir.join(pid.to_string()).join("fd")) else {
@@ -35,11 +35,7 @@ fn socket_owners(proc_dir: &Path, pids: &[(i32, String)]) -> BTreeMap<u64, (i32,
             }
         }
     }
-    owners
-}
 
-pub fn connections(proc_dir: &Path, pids: &[(i32, String)]) -> Vec<String> {
-    let owners = socket_owners(proc_dir, pids);
     if owners.is_empty() {
         return Vec::new();
     }

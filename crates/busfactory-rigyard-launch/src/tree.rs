@@ -14,17 +14,6 @@ pub struct Proc {
     pub threads: u32,
 }
 
-fn parse_stat(text: &str) -> Option<(i32, String, char, i32)> {
-    let open = text.find('(')?;
-    let close = text.rfind(')')?;
-    let pid = text[..open].trim().parse().ok()?;
-    let comm = text[open + 1..close].to_owned();
-    let mut rest = text[close + 1..].split_whitespace();
-    let state = rest.next()?.chars().next()?;
-    let ppid = rest.next()?.parse().ok()?;
-    Some((pid, comm, state, ppid))
-}
-
 fn status_number(status: &str, key: &str) -> u64 {
     status
         .lines()
@@ -50,9 +39,21 @@ pub fn descendants(proc_dir: &Path, root: i32) -> Vec<Proc> {
         let Ok(text) = fs::read_to_string(entry.path().join("stat")) else {
             continue;
         };
-        if let Some((_, comm, state, ppid)) = parse_stat(&text) {
-            children.entry(ppid).or_default().push((pid, comm, state));
+        let (Some(open), Some(close)) = (text.find('('), text.rfind(')')) else {
+            continue;
+        };
+        if text[..open].trim().parse::<i32>().is_err() {
+            continue;
         }
+        let comm = text[open + 1..close].to_owned();
+        let mut rest = text[close + 1..].split_whitespace();
+        let Some(state) = rest.next().and_then(|s| s.chars().next()) else {
+            continue;
+        };
+        let Some(ppid) = rest.next().and_then(|s| s.parse::<i32>().ok()) else {
+            continue;
+        };
+        children.entry(ppid).or_default().push((pid, comm, state));
     }
     let mut found = Vec::new();
     let mut queue = vec![root];
