@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use crate::world::*;
 
@@ -146,7 +146,12 @@ fn test_records_of_a_wave_are_the_same_through_rigyard_866() {
 fn a_custom_runner_and_sccache_are_called_as_often_as_natively_866() {
     let Some(builds) = builds() else { return };
     let (native, rigyard) = both(&builds, "slots = 2\nreserve_gb = 0", |world| {
-        let triple = world.host_triple();
+        let probe = Command::new("rustc").arg("-vV").output().unwrap();
+        let triple = String::from_utf8_lossy(&probe.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .unwrap()
+            .to_string();
         let config = world.path("alpha").join(".cargo");
         fs::create_dir_all(&config).unwrap();
         fs::write(
@@ -159,7 +164,7 @@ fn a_custom_runner_and_sccache_are_called_as_often_as_natively_866() {
         .unwrap();
         let tested = world.outcome(world.shell("alpha", "cargo test -q"));
         let runner_calls = world.count("R");
-        world.reset_log();
+        let _ = fs::remove_file(world.log());
         fs::remove_dir_all(&config).unwrap();
         let mut build = world.shell("alpha", "cargo build -q --target-dir ../cache-target");
         build.env("RUSTC_WRAPPER", "sccache");
@@ -226,35 +231,29 @@ fn doctests_end_the_same_way_and_go_through_admission_866() {
     );
 }
 
-fn build_script_holds_a_slot(world: &World) -> bool {
-    let gate = world.base.join("gate-build");
-    let mut build = world.shell(
-        "alpha",
-        "cargo build -q --manifest-path withbuild/Cargo.toml",
-    );
-    build
-        .env("RY14_BUILD_GATE", &gate)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut build = build.spawn().unwrap();
-    until("the build script to run", || world.count("B start") == 1);
-    let mut other = world.prog("beta", "b2", "ms", "0.05").spawn().unwrap();
-    settle(3);
-    let started_beside = world.count("S b2") == 1;
-    fs::write(&gate, "").unwrap();
-    assert_eq!(build.wait().unwrap().code(), Some(0));
-    assert_eq!(other.wait().unwrap().code(), Some(0));
-    !started_beside
-}
-
 #[test]
 fn a_native_build_script_holds_the_same_slots_as_natively_866() {
     let Some(builds) = builds() else { return };
-    let (native, rigyard) = both(
-        &builds,
-        "slots = 1\nreserve_gb = 0",
-        build_script_holds_a_slot,
-    );
+    let (native, rigyard) = both(&builds, "slots = 1\nreserve_gb = 0", |world| {
+        let gate = world.base.join("gate-build");
+        let mut build = world.shell(
+            "alpha",
+            "cargo build -q --manifest-path withbuild/Cargo.toml",
+        );
+        build
+            .env("RY14_BUILD_GATE", &gate)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut build = build.spawn().unwrap();
+        until("the build script to run", || world.count("B start") == 1);
+        let mut other = world.prog("beta", "b2", "ms", "0.05").spawn().unwrap();
+        settle(3);
+        let started_beside = world.count("S b2") == 1;
+        fs::write(&gate, "").unwrap();
+        assert_eq!(build.wait().unwrap().code(), Some(0));
+        assert_eq!(other.wait().unwrap().code(), Some(0));
+        !started_beside
+    });
     row(
         "L16",
         "native build scripts (build.rs programs)",

@@ -91,7 +91,13 @@ fn killed_holders_and_killed_clients_give_their_places_back_866() {
             .collect();
         settle(2);
         assert_eq!(world.count("S w"), 0);
-        kill(&world.pid_of("h1"));
+        let pid_file = world.base.join("pid-h1");
+        until("the program to write its pid", || {
+            fs::read_to_string(&pid_file)
+                .map(|t| !t.trim().is_empty())
+                .unwrap_or(false)
+        });
+        kill(fs::read_to_string(&pid_file).unwrap().trim());
         holder.kill().unwrap();
         holder.wait().unwrap();
         until("a waiter to take the freed place", || {

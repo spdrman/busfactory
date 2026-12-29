@@ -10,89 +10,83 @@ fn tags(events: &[String], from: usize) -> Vec<String> {
         .collect()
 }
 
-fn lower_to_one(builds: &Builds, hooked: bool, by_command: bool) -> (usize, usize, usize, String) {
-    let world = World::new(
-        builds,
-        hooked,
-        "slots = 2\nreserve_gb = 0",
-        &["alpha", "beta"],
-    );
-    let release = world.base.join("release");
-    fs::create_dir_all(&release).unwrap();
-    let mut holders: Vec<Child> = Vec::new();
-    for tag in ["h1", "h2"] {
-        let gate = release.join(tag);
-        holders.push(
-            world
-                .prog("alpha", tag, "until", gate.to_str().unwrap())
-                .spawn()
-                .unwrap(),
-        );
-    }
-    until("both holders to run", || world.count("S h") == 2);
-    let mut waiters: Vec<Child> = Vec::new();
-    for n in 0..4 {
-        let project = if n % 2 == 0 { "alpha" } else { "beta" };
-        waiters.push(
-            world
-                .prog(project, &format!("w{n}"), "ms", "0.1")
-                .spawn()
-                .unwrap(),
-        );
-    }
-    settle(2);
-    assert_eq!(world.count("S w"), 0, "a waiter started beside two holders");
-    if by_command {
-        let out = world.outcome(world.wf("alpha", &["machine", "set", "--slots", "1"]));
-        assert_eq!(out.code, Some(0), "{}", out.said());
-    } else {
-        world.write_machine("slots = 1\nreserve_gb = 0", &["alpha", "beta"]);
-    }
-    settle(4);
-    let early = world.count("S w");
-    assert!(
-        !hooked || early == 0,
-        "rigyard let a waiter start after the limit went to one, with two running"
-    );
-    fs::write(release.join("h1"), "").unwrap();
-    until("the first holder to end", || world.count("E h1") == 1);
-    settle(4);
-    let one_running = world.count("S w") - early;
-    assert!(
-        !hooked || one_running == 0,
-        "rigyard let a waiter start with one running and the limit at one: {:?}",
-        world.events()
-    );
-    let mark = world.events().len();
-    fs::write(release.join("h2"), "").unwrap();
-    until("every waiter to end", || world.count("E w") == 4);
-    for child in holders.iter_mut().chain(waiters.iter_mut()) {
-        assert_eq!(child.wait().unwrap().code(), Some(0));
-    }
-    let events = world.events();
-    let after = &events[mark..];
-    let most = peak(
-        after
-            .iter()
-            .filter(|l| !l.contains(" h"))
-            .cloned()
-            .collect::<Vec<_>>()
-            .as_slice(),
-    );
-    (early, one_running, most, tags(&events, 0).join(","))
-}
-
 #[test]
 fn after_a_reduction_to_one_slot_nothing_starts_until_the_running_count_is_below_one_866() {
     let Some(builds) = builds() else { return };
     let mut seen = Vec::new();
     for hooked in [false, true] {
         for by_command in [true, false] {
-            seen.push((
-                hooked,
-                by_command,
-                lower_to_one(&builds, hooked, by_command),
-            ));
+            seen.push((hooked, by_command, {
+                let world = World::new(
+                    &builds,
+                    hooked,
+                    "slots = 2\nreserve_gb = 0",
+                    &["alpha", "beta"],
+                );
+                let release = world.base.join("release");
+                fs::create_dir_all(&release).unwrap();
+                let mut holders: Vec<Child> = Vec::new();
+                for tag in ["h1", "h2"] {
+                    let gate = release.join(tag);
+                    holders.push(
+                        world
+                            .prog("alpha", tag, "until", gate.to_str().unwrap())
+                            .spawn()
+                            .unwrap(),
+                    );
+                }
+                until("both holders to run", || world.count("S h") == 2);
+                let mut waiters: Vec<Child> = Vec::new();
+                for n in 0..4 {
+                    let project = if n % 2 == 0 { "alpha" } else { "beta" };
+                    waiters.push(
+                        world
+                            .prog(project, &format!("w{n}"), "ms", "0.1")
+                            .spawn()
+                            .unwrap(),
+                    );
+                }
+                settle(2);
+                assert_eq!(world.count("S w"), 0, "a waiter started beside two holders");
+                if by_command {
+                    let out = world.outcome(world.wf("alpha", &["machine", "set", "--slots", "1"]));
+                    assert_eq!(out.code, Some(0), "{}", out.said());
+                } else {
+                    world.write_machine("slots = 1\nreserve_gb = 0", &["alpha", "beta"]);
+                }
+                settle(4);
+                let early = world.count("S w");
+                assert!(
+                    !hooked || early == 0,
+                    "rigyard let a waiter start after the limit went to one, with two running"
+                );
+                fs::write(release.join("h1"), "").unwrap();
+                until("the first holder to end", || world.count("E h1") == 1);
+                settle(4);
+                let one_running = world.count("S w") - early;
+                assert!(
+                    !hooked || one_running == 0,
+                    "rigyard let a waiter start with one running and the limit at one: {:?}",
+                    world.events()
+                );
+                let mark = world.events().len();
+                fs::write(release.join("h2"), "").unwrap();
+                until("every waiter to end", || world.count("E w") == 4);
+                for child in holders.iter_mut().chain(waiters.iter_mut()) {
+                    assert_eq!(child.wait().unwrap().code(), Some(0));
+                }
+                let events = world.events();
+                let after = &events[mark..];
+                let most = peak(
+                    after
+                        .iter()
+                        .filter(|l| !l.contains(" h"))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .as_slice(),
+                );
+                (early, one_running, most, tags(&events, 0).join(","))
+            }));
         }
     }
     let said = |hooked: bool| {

@@ -13,17 +13,7 @@ use busfactory_rigyard_wf::install::{self, Record};
 use busfactory_rigyard_wf::switch;
 use tempfile::TempDir;
 
-pub const PROJECTS: [&str; 3] = ["alpha", "beta", "gamma"];
 pub const WAVE: &str = "001-parser";
-pub const EXTRA: &str = "factory: rigyard: ";
-pub const PATCH_FILE: &str = "../busfactory-rigyard-wf/patch/wave-factory-admit.patch";
-const PLAIN: &str = "[areas.core]\npaths = [\"src/\"]\n[areas.docs]\npaths = [\"docs/\"]\n[gate]\nmin_free_gb = 0\n[[gate.a]]\nname = \"tests\"\nrun = \"echo tested\"\n";
-const PROG: &str = "echo $$ > \"${0%/*}/pid-$1\"\nlog=\"$RY14_LOG\"\necho \"S $1\" >> \"$log\"\ncase \"$2\" in\n  ms) sleep \"$3\" ;;\n  until) while [ ! -e \"$3\" ]; do sleep 0.02; done ;;\nesac\necho \"E $1\" >> \"$log\"\n";
-const BUILD_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"B start\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_BUILD_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n}\n";
-const MAIN_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"U up\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n    println!(\"hello\");\n}\n";
-const LIB_RS: &str =
-    "/// ```\n/// assert_eq!(tiny::two(), 2);\n/// ```\npub fn two() -> u8 {\n    2\n}\n";
-const TESTS_RS: &str = "#[test]\nfn passes() {\n    assert_eq!(tiny::two(), 2);\n}\n#[test]\n#[ignore]\nfn fails() {\n    assert_eq!(1, 2);\n}\n";
 
 pub fn say_row(id: &str, item: &str, native: &str, rigyard: &str, verdict: &str, evidence: &str) {
     let clean = |text: &str| text.replace(['|', '\n'], " ");
@@ -254,12 +244,13 @@ impl World {
         ] {
             script(&world.base.join("bin").join(name), body);
         }
+        const PROG: &str = "echo $ > \"${0%/*}/pid-$1\"\nlog=\"$RY14_LOG\"\necho \"S $1\" >> \"$log\"\ncase \"$2\" in\n  ms) sleep \"$3\" ;;\n  until) while [ ! -e \"$3\" ]; do sleep 0.02; done ;;\nesac\necho \"E $1\" >> \"$log\"\n";
         script(&world.base.join("ry14-prog.sh"), PROG);
         script(
             &world.base.join("ry14-runner.sh"),
             "echo \"R\" >> \"$RY14_LOG\"\nexec \"$@\"\n",
         );
-        for name in PROJECTS {
+        for name in ["alpha", "beta", "gamma"] {
             world.project(name);
         }
         world.write_machine(settings, protected);
@@ -273,7 +264,8 @@ impl World {
             let record = Record {
                 pin: install::PIN.to_string(),
                 patch_sha: install::sha256_file(
-                    &Path::new(env!("CARGO_MANIFEST_DIR")).join(PATCH_FILE),
+                    &Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../busfactory-rigyard-wf/patch/wave-factory-admit.patch"),
                 )
                 .unwrap(),
                 patched_sha: install::sha256_file(&wf).unwrap(),
@@ -306,6 +298,12 @@ impl World {
         for folder in ["src", "tests", "withbuild/src"] {
             fs::create_dir_all(at.join(folder)).unwrap();
         }
+        const PLAIN: &str = "[areas.core]\npaths = [\"src/\"]\n[areas.docs]\npaths = [\"docs/\"]\n[gate]\nmin_free_gb = 0\n[[gate.a]]\nname = \"tests\"\nrun = \"echo tested\"\n";
+        const LIB_RS: &str =
+            "/// ```\n/// assert_eq!(tiny::two(), 2);\n/// ```\npub fn two() -> u8 {\n    2\n}\n";
+        const MAIN_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"U up\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n    println!(\"hello\");\n}\n";
+        const TESTS_RS: &str = "#[test]\nfn passes() {\n    assert_eq!(tiny::two(), 2);\n}\n#[test]\n#[ignore]\nfn fails() {\n    assert_eq!(1, 2);\n}\n";
+        const BUILD_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"B start\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_BUILD_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n}\n";
         let files = [
             ("wave-factory.toml", format!("[project]\nname = \"{name}\"\n{PLAIN}")),
             (
@@ -400,10 +398,6 @@ impl World {
             .iter()
             .filter(|l| l.starts_with(prefix))
             .count()
-    }
-
-    pub fn reset_log(&self) {
-        let _ = fs::remove_file(self.log());
     }
 
     pub fn write_machine(&self, settings: &str, protected: &[&str]) {
@@ -559,16 +553,6 @@ impl World {
         command
     }
 
-    pub fn pid_of(&self, tag: &str) -> String {
-        let file = self.base.join(format!("pid-{tag}"));
-        until("the program to write its pid", || {
-            fs::read_to_string(&file)
-                .map(|t| !t.trim().is_empty())
-                .unwrap_or(false)
-        });
-        fs::read_to_string(file).unwrap().trim().to_string()
-    }
-
     pub fn normal(&self, text: &str) -> String {
         let text = text.replace(self.base.to_str().unwrap(), "<W>");
         let mut lines = Vec::new();
@@ -584,22 +568,16 @@ impl World {
     pub fn outcome(&self, mut command: Command) -> Outcome {
         let out = command.output().unwrap();
         let err = self.normal(&String::from_utf8_lossy(&out.stderr));
-        let err: Vec<&str> = err.lines().filter(|l| !l.starts_with(EXTRA)).collect();
+        let err: Vec<&str> = err
+            .lines()
+            .filter(|l| !l.starts_with("factory: rigyard: "))
+            .collect();
         Outcome {
             code: out.status.code(),
             signal: out.status.signal(),
             out: self.normal(&String::from_utf8_lossy(&out.stdout)),
             err: err.join("\n"),
         }
-    }
-
-    pub fn host_triple(&self) -> String {
-        let out = Command::new("rustc").arg("-vV").output().unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .find_map(|l| l.strip_prefix("host: "))
-            .unwrap()
-            .to_string()
     }
 }
 
