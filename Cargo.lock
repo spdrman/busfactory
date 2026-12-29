@@ -866,11 +866,14 @@ dependencies = [
 name = "busfactory-rigyard-offrig"
 version = "0.4.2"
 dependencies = [
+ "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
+ "busfactory-rigyard-trust",
  "nix 0.31.3",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
