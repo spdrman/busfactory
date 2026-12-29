@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -26,10 +27,31 @@ pub struct RunRecord {
     pub steps: Vec<StepRecord>,
 }
 
-pub fn read(_folder: &Path) -> Result<RunRecord> {
-    todo!()
+pub fn read(folder: &Path) -> Result<RunRecord> {
+    let text = fs::read_to_string(folder.join("run.json"))?;
+    Ok(serde_json::from_str(&text)?)
 }
 
-pub fn latest(_wave_results: &Path, _part: &str) -> Result<Option<String>> {
-    todo!()
+pub fn latest(wave_results: &Path, part: &str) -> Result<Option<String>> {
+    let prefix = format!("gate-{part}");
+    let numbered = format!("{prefix}-");
+    let mut best: Option<(u64, String)> = None;
+    for entry in fs::read_dir(wave_results)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_part = name == prefix
+            || name
+                .strip_prefix(&numbered)
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !is_part {
+            continue;
+        }
+        let Ok(record) = read(&entry.path()) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(start, _)| record.start > *start) {
+            best = Some((record.start, name));
+        }
+    }
+    Ok(best.map(|(_, name)| name))
 }

@@ -67,10 +67,10 @@ fn the_toolchain_is_named_by_the_compiler_that_answers_864() {
 fn git(root: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(root)
-        .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
         .output()
         .unwrap();
     assert!(

@@ -1,9 +1,10 @@
+use busfactory_rigyard_journal::canon::{body_digest, read_record};
 use busfactory_rigyard_journal::schema::{Digest, SchemaVersion, Toolchain};
 use busfactory_rigyard_journal::Journal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
@@ -47,30 +48,55 @@ pub struct Bundle {
 
 impl StepEntry {
     pub fn from_latest(
-        _journal: &Journal,
-        _attempt_id: Uuid,
-        _name: &str,
-        _command: &str,
-        _warnings: u32,
+        journal: &Journal,
+        attempt_id: Uuid,
+        name: &str,
+        command: &str,
+        warnings: u32,
     ) -> Result<Self> {
-        todo!()
+        let receipts = journal.receipts(attempt_id)?;
+        let latest = receipts
+            .last()
+            .ok_or_else(|| Error::Refused(format!("attempt {attempt_id} has no receipt")))?;
+        let receipt_digest = latest
+            .digest
+            .clone()
+            .ok_or_else(|| Error::Refused(format!("a receipt of {attempt_id} is not sealed")))?;
+        Ok(Self {
+            name: name.into(),
+            command: command.into(),
+            job_id: latest.job_id,
+            attempt_id,
+            receipt_revision: latest.revision,
+            receipt_digest,
+            warnings,
+        })
     }
 }
 
 impl Bundle {
-    pub fn seal(self) -> Result<Self> {
-        todo!()
+    pub fn seal(mut self) -> Result<Self> {
+        self.digest = None;
+        self.digest = Some(body_digest(&serde_json::to_value(&self)?)?);
+        Ok(self)
     }
 
     pub fn verify(&self) -> Result<()> {
-        todo!()
+        let actual = body_digest(&serde_json::to_value(self)?)?;
+        if self.digest.as_ref() == Some(&actual) {
+            Ok(())
+        } else {
+            Err(Error::Refused(
+                "the bundle's digest does not match its content".into(),
+            ))
+        }
     }
 
-    pub fn read(_text: &str) -> Result<Self> {
-        todo!()
+    pub fn read(text: &str) -> Result<Self> {
+        Ok(read_record(text)?)
     }
 
     pub fn to_text(&self) -> Result<String> {
-        todo!()
+        Ok(format!("{}\n", serde_json::to_string_pretty(self)?))
     }
 }

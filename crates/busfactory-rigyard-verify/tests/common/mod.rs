@@ -75,6 +75,7 @@ pub fn toolchain() -> Toolchain {
 
 pub fn facts() -> Facts {
     Facts {
+        project: "fixture".into(),
         input: Digest::of(b"tree-1"),
         commit: COMMIT.into(),
         clean: true,
