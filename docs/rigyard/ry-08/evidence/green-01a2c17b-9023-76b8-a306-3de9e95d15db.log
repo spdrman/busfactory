@@ -1,0 +1,377 @@
+depot: packed 3162 files, 21907297 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3162 files, luggage a5c74d1ba4e643a97ad3cc9eb5d5cd8201141d83971dada715a2ed35baeb51c5
+depot: passenger 01a2c17b-9023-76b8-a306-3de9e95d15db
+depot: queued: number 15 in the queue, waiting for room on a bus; MARS: memory (wants 5GiB, free 3GiB); waits for disk on MARS (3/3 heavy, io pressure 3%); docker-desktop: cpu (wants 4, free 2); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 85% busy, pressure 9%)
+depot: queued: number 14 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 7%); docker-desktop: cpu (wants 4, free 2) (held back: colima cpu 88% busy, pressure 8%)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 2%); docker-desktop: cpu (wants 4, free 2)
+depot: queued: number 14 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 15%); docker-desktop: cpu (wants 4, free 0), memory (wants 5GiB, free 0GiB) (held back: colima cpu 84% busy, pressure 9%)
+depot: submitted
+info: downloading 2 components
+depot: running on macbook (arm64)
+== rustfmt
+== clippy
+    Updating crates.io index
+    Checking foldhash v0.2.0
+    Checking hashbrown v0.17.1
+    Checking typenum v1.20.1
+    Checking cfg-if v1.0.5
+    Checking bitflags v2.13.2
+    Checking block-buffer v0.10.4
+    Checking crypto-common v0.1.7
+    Checking itoa v1.0.18
+    Checking memchr v2.8.3
+    Checking utf8parse v0.2.2
+    Checking anstyle-parse v1.0.0
+    Checking digest v0.10.7
+    Checking hashlink v0.12.2
+    Checking cpufeatures v0.2.17
+    Checking is_terminal_polyfill v1.70.2
+    Checking smallvec v1.16.5
+    Checking colorchoice v1.0.5
+    Checking anstyle-query v1.1.5
+    Checking fallible-streaming-iterator v0.1.9
+    Checking dyn-clone v1.0.20
+    Checking anstyle v1.0.14
+    Checking equivalent v1.0.3
+    Checking fallible-iterator v0.3.0
+    Checking anstream v1.0.0
+    Checking schemars v1.2.3
+    Checking toml_datetime v0.6.11
+    Checking serde_spanned v0.6.9
+    Checking indexmap v2.14.2
+    Checking sha2 v0.10.9
+    Checking uuid v1.29.2
+    Checking errno v0.3.14
+    Checking strsim v0.11.1
+    Checking clap_lex v1.1.1
+    Checking winnow v0.7.15
+    Checking toml_write v0.1.2
+    Checking clap_builder v4.6.7
+    Checking toml_edit v0.22.27
+    Checking signal-hook-registry v1.4.8
+    Checking linux-raw-sys v0.12.1
+    Checking clap v4.6.7
+    Checking fastrand v2.5.0
+    Checking once_cell v1.21.4
+    Checking toml v0.8.23
+    Checking tempfile v3.27.0
+    Checking rusqlite v0.41.1
+    Checking busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/src/crates/busfactory-rigyard-journal)
+    Checking busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/src/crates/busfactory-rigyard-admission)
+    Checking busfactory-rigyard-wf v0.4.2 (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/src/crates/busfactory-rigyard-wf)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.69s
+== tests
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.89s
+     Running tests/closed_860.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/closed_860-19ad7c2e353a127e)
+
+running 4 tests
+test a_handle_from_an_older_generation_cannot_close_or_open_the_ledger_860 ... ok
+test closing_survives_a_new_handle_and_is_in_the_event_log_860 ... ok
+test a_closed_ledger_admits_nobody_and_keeps_the_queue_as_it_was_860 ... ok
+test reopening_lets_the_queue_through_in_the_order_it_came_860 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/ledger_857.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/ledger_857-149c605f89b4f0c6)
+
+running 41 tests
+test a_failed_probe_of_an_unknown_alias_is_its_reason_857 ... ok
+test a_failed_probe_is_a_reason_and_a_success_clears_it_857 ... ok
+test a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857 ... ok
+test a_busy_host_beats_an_impossible_one_for_the_reason_857 ... ok
+test a_job_becomes_a_submission_with_labels_devices_and_a_pinned_host_857 ... ok
+test a_missing_device_is_refused_by_name_857 ... ok
+test a_handle_that_was_fenced_changes_nothing_857 ... ok
+test a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857 ... ok
+test a_missing_label_is_refused_by_name_857 ... ok
+test a_probe_exactly_at_the_age_limit_is_still_fresh_857 ... ok
+test a_flapping_probe_admits_only_while_it_is_up_857 ... ok
+test a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857 ... ok
+test a_slot_limit_of_zero_pauses_instead_of_refusing_857 ... ok
+test a_wait_for_memory_reads_the_way_a_person_would_say_it_857 ... ok
+test a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857 ... ok
+test admission_fills_the_host_limit_counter_with_what_was_in_force_857 ... ok
+test an_alias_that_moves_to_another_machine_follows_it_857 ... ok
+test an_older_probe_does_not_replace_a_newer_one_857 ... ok
+test an_exclusive_device_is_held_by_one_job_at_a_time_857 ... ok
+test an_unrelated_alias_gets_its_own_entry_857 ... ok
+test cpu_busy_reads_as_a_count_857 ... ok
+test every_failed_constraint_is_named_not_just_the_first_857 ... ok
+test check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857 ... ok
+test exceeds_cpu_is_refused_857 ... ok
+test exceeds_gpus_is_refused_857 ... ok
+test exceeds_memory_is_refused_at_once_with_the_numbers_857 ... ok
+test exceeds_slots_is_refused_857 ... ok
+test fairness_settings_survive_a_reopen_857 ... ok
+test gpus_busy_reads_as_a_count_857 ... ok
+test lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857 ... ok
+test never_probed_alias_waits_with_its_name_857 ... ok
+test lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857 ... ok
+test no_host_at_all_waits_857 ... ok
+test releasing_frees_everything_and_twice_is_harmless_857 ... ok
+test slots_full_reads_as_a_count_857 ... ok
+test submitting_twice_is_the_same_ticket_857 ... ok
+test slots_over_limit_reads_as_a_count_857 ... ok
+test the_host_view_shows_the_headroom_and_the_probe_age_857 ... ok
+test two_aliases_of_one_machine_share_one_entry_857 ... ok
+test the_counter_goes_into_the_journal_attempt_intent_857 ... ok
+test with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857 ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.75s
+     Running tests/admit_859.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/admit_859-1c837d2ee784e04f)
+
+running 15 tests
+test a_holder_killed_for_good_frees_its_place_for_the_next_job_859 ... ok
+test a_job_with_room_is_granted_at_once_and_says_nothing_else_859 ... ok
+test a_ledger_that_cannot_be_opened_leaves_the_job_to_native_admission_and_says_so_859 ... ok
+test a_job_whose_slot_goes_away_while_it_waits_is_cancelled_859 ... ok
+test a_project_that_is_not_switched_on_is_granted_at_once_and_leaves_no_file_859 ... ok
+test a_term_signal_releases_what_the_job_holds_and_cancels_what_it_waits_for_859 ... ok
+test a_waiter_killed_for_good_does_not_block_those_behind_it_859 ... ok
+test a_waiting_job_says_why_once_and_the_ledger_shows_it_queued_859 ... ok
+test jobs_of_one_project_and_agent_are_granted_in_the_order_they_came_859 ... ok
+test lowering_slots_touches_nothing_running_and_holds_new_jobs_back_859 ... ok
+test raising_slots_while_a_job_waits_lets_it_in_without_anybody_leaving_859 ... ok
+test status_names_who_holds_and_who_waits_859 ... ok
+test the_registry_names_who_waits_and_who_holds_and_forgets_them_859 ... ok
+test zero_slots_means_one_slot_for_each_core_as_it_does_natively_859 ... ok
+test two_projects_share_one_limit_and_are_granted_in_the_order_they_came_859 ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+
+     Running tests/cutover_860.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/cutover_860-6b721f71bdbda47d)
+
+running 17 tests
+test a_cutover_to_the_owner_that_already_owns_is_refused_and_changes_nothing_860 ... ok
+test a_drain_that_runs_out_of_time_rolls_back_and_names_who_is_still_running_860 ... ok
+test a_lost_ledger_under_rigyard_ends_with_an_explicit_error_and_never_with_a_grant_860 ... ok
+test a_stale_generation_is_refused_by_number_and_the_current_one_is_admitted_860 ... ok
+test a_native_program_still_holding_a_slot_holds_up_a_cutover_to_rigyard_and_then_lets_it_through_860 ... ok
+EVIDENCE fenced waiter: generation 3 to 4, the stale reservation was released by the claim, the old ticket was cancelled, the new one was granted under the new generation, ledger active 0 queued 0
+test a_waiter_of_an_older_generation_is_fenced_and_asks_again_under_the_new_one_860 ... ok
+test a_stuck_queue_ends_with_an_explicit_error_after_the_stated_limit_and_never_with_a_bypass_860 ... ok
+EVIDENCE rigyard to native step 1: killed at 1: start | owner file Some(Custody { owner: Rigyard, generation: 3, draining: false }) | native can start false | rigyard can start true | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 9d3740e2350f | ledger active 0 | rollback kill points 0
+EVIDENCE rigyard to native step 2: killed at 2: journal written | owner file Some(Custody { owner: Rigyard, generation: 3, draining: false }) | native can start false | rigyard can start true | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine f29b5e0f8a05 | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 3: killed at 3: ledger closed to new starts | owner file Some(Custody { owner: Rigyard, generation: 3, draining: false }) | native can start false | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine b3846d3a6b4d | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 4: killed at 4: owner marked draining | owner file Some(Custody { owner: Rigyard, generation: 3, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 35a390b262e1 | ledger active 0 | rollback kill points 6
+test an_unreadable_owner_file_ends_with_an_explicit_error_and_status_says_so_860 ... ok
+EVIDENCE native to rigyard step 1: killed at 1: start | owner file Some(Custody { owner: Native, generation: 2, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine de2253a4e176 | ledger active 0 | rollback kill points 0
+EVIDENCE native to rigyard step 2: killed at 2: journal written | owner file Some(Custody { owner: Native, generation: 2, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine f39e0d3e5fb9 | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 5: killed at 5: drained | owner file Some(Custody { owner: Rigyard, generation: 3, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 4cc314f450a7 | ledger active 0 | rollback kill points 6
+EVIDENCE native to rigyard step 3: killed at 3: ledger closed to new starts | owner file Some(Custody { owner: Native, generation: 2, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine 8179ec9f241a | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 6: killed at 6: queued tickets cancelled | owner file Some(Custody { owner: Rigyard, generation: 3, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine a2315cc89567 | ledger active 0 | rollback kill points 6
+EVIDENCE native to rigyard step 4: killed at 4: owner marked draining | owner file Some(Custody { owner: Native, generation: 2, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine 19b7f9617f86 | ledger active 0 | rollback kill points 6
+EVIDENCE native to rigyard step 5: killed at 5: drained | owner file Some(Custody { owner: Native, generation: 2, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine d52b75286763 | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 7: killed at 7: generation claimed, stale reservations released | owner file Some(Custody { owner: Rigyard, generation: 3, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 21252da76182 | ledger active 0 | rollback kill points 6
+EVIDENCE native to rigyard step 6: killed at 6: settings switched on for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpsRx2iV/projects/alpha | owner file Some(Custody { owner: Native, generation: 2, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine 082131a36735 | ledger active 0 | rollback kill points 6
+EVIDENCE native to rigyard step 7: killed at 7: settings switched on for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpKk7ADI/projects/beta | owner file Some(Custody { owner: Native, generation: 2, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine db8f51a8fb4f | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 8: killed at 8: owner switched | owner file Some(Custody { owner: Native, generation: 4, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine f716c7072433 | ledger active 0 | rollback kill points 7
+EVIDENCE native to rigyard step 8: killed at 8: generation claimed, stale reservations released | owner file Some(Custody { owner: Native, generation: 2, draining: true }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine 2a66a6f2adf5 | ledger active 0 | rollback kill points 6
+EVIDENCE rigyard to native step 9: killed at 9: ledger opened or closed for the new owner | owner file Some(Custody { owner: Native, generation: 4, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 0056d6a2609a | ledger active 0 | rollback kill points 7
+EVIDENCE native to rigyard step 9: killed at 9: owner switched | owner file Some(Custody { owner: Rigyard, generation: 3, draining: false }) | native can start false | rigyard can start false | rollback ok | settings alpha 591738ae0b8e beta none machine fdc30e1cbaeb | ledger active 0 | rollback kill points 7
+EVIDENCE native to rigyard step 10: killed at 10: ledger opened or closed for the new owner | owner file Some(Custody { owner: Rigyard, generation: 3, draining: false }) | native can start false | rigyard can start true | rollback ok | settings alpha 591738ae0b8e beta none machine e2f31070b38c | ledger active 0 | rollback kill points 7
+EVIDENCE rigyard to native step 10: killed at 10: settings switched off for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmplQBBEr/projects/alpha | owner file Some(Custody { owner: Native, generation: 4, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 5dc421723e5b | ledger active 0 | rollback kill points 7
+EVIDENCE native to rigyard: 10 kill points, the 11th run finished
+test killed_at_every_step_of_a_cutover_to_rigyard_at_most_one_owner_can_start_work_and_rollback_restores_everything_860 ... ok
+test only_one_cutover_runs_at_a_time_860 ... ok
+EVIDENCE round trip: generations 2 3 4 | alpha 591738ae0b8e beta none machine 94c3370f49e9
+test settled_owners_each_admit_alone_and_a_round_trip_gives_every_file_back_860 ... ok
+test status_names_the_owner_the_generation_and_a_cutover_that_did_not_finish_860 ... ok
+EVIDENCE rigyard to native step 1: killed at 1: start | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE rigyard to native step 2: killed at 2: journal written | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE rigyard to native step 11: killed at 11: settings switched off for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpCLec54/projects/beta | owner file Some(Custody { owner: Native, generation: 4, draining: false }) | native can start true | rigyard can start false | rollback ok | settings alpha 1c791cbb440e beta b15fe5f5711b machine 137fda90549b | ledger active 0 | rollback kill points 7
+EVIDENCE rigyard to native: 11 kill points, the 12th run finished
+test killed_at_every_step_of_a_cutover_to_native_at_most_one_owner_can_start_work_and_rollback_restores_everything_860 ... ok
+EVIDENCE native to rigyard step 1: killed at 1: start | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE rigyard to native step 3: killed at 3: ledger closed to new starts | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE native to rigyard step 2: killed at 2: journal written | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE native to rigyard step 3: killed at 3: ledger closed to new starts | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE native to rigyard step 4: killed at 4: owner marked draining | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE native to rigyard step 5: killed at 5: drained | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE rigyard to native step 4: killed at 4: owner marked draining | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE native to rigyard step 6: killed at 6: settings switched on for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpxztyEi/projects/alpha | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE native to rigyard step 7: killed at 7: settings switched on for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpyRjZG3/projects/beta | the next job healed it to owner native generation 2 | granted granted
+EVIDENCE rigyard to native step 5: killed at 5: drained | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE native to rigyard step 8: killed at 8: generation claimed, stale reservations released | the next job healed it to owner native generation 3 | granted granted
+EVIDENCE rigyard to native step 6: killed at 6: queued tickets cancelled | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE native to rigyard step 9: killed at 9: owner switched | the next job healed it to owner rigyard generation 3 | granted granted
+EVIDENCE rigyard to native step 7: killed at 7: generation claimed, stale reservations released | the next job healed it to owner rigyard generation 4 | granted granted
+EVIDENCE native to rigyard step 10: killed at 10: ledger opened or closed for the new owner | the next job healed it to owner rigyard generation 3 | granted granted
+test the_next_job_heals_a_cutover_to_rigyard_that_died_at_any_step_860 ... ok
+EVIDENCE rigyard to native step 8: killed at 8: owner switched | the next job healed it to owner native generation 4 | granted granted
+EVIDENCE rigyard to native step 9: killed at 9: ledger opened or closed for the new owner | the next job healed it to owner native generation 4 | granted granted
+EVIDENCE rigyard to native step 10: killed at 10: settings switched off for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpl0ioQm/projects/alpha | the next job healed it to owner native generation 4 | granted granted
+EVIDENCE rigyard to native step 11: killed at 11: settings switched off for /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpPykZ50/projects/beta | the next job healed it to owner native generation 4 | granted granted
+test the_next_job_heals_a_cutover_to_native_that_died_at_any_step_860 ... ok
+test under_a_native_owner_a_switched_on_project_is_granted_without_touching_the_ledger_860 ... ok
+LEDGER DUMP before the cutover (20 clients, 2 admitted, 18 queued)
+1 1798542586 PROBE 216046a9ff40 via local, taken 1798542586
+2 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":0,"max_probe_age":3600}
+3 1798542586 CLOSE  
+4 1798542586 CLAIM 2 
+5 1798542586 CLOSE  
+6 1798542586 CLOSE  
+7 1798542586 CLAIM 3 
+8 1798542586 OPEN  
+9 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+10 1798542586 SUBMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 2
+11 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+12 1798542586 SUBMIT 01a2c17d-f435-754a-9b03-e237f851a44f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 4
+13 1798542586 SUBMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 19
+14 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+15 1798542586 SUBMIT 01a2c17d-f436-77be-96da-510df3e325c1/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 11
+16 1798542586 ADMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":0,"slots":1}
+17 1798542586 ADMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":1,"slots":1}
+18 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+19 1798542586 SUBMIT 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 7
+20 1798542586 SUBMIT 01a2c17d-f445-7146-b601-8571598a673a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 18
+21 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+22 1798542586 SUBMIT 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 14
+23 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+24 1798542586 SUBMIT 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 17
+25 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+26 1798542586 SUBMIT 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 0
+27 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+28 1798542587 SUBMIT 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 5
+29 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+30 1798542587 SUBMIT 01a2c17d-f438-76e0-a6f4-5a79955228da/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 16
+31 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+32 1798542587 SUBMIT 01a2c17d-f437-72db-a18b-945650c521ae/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 12
+33 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+34 1798542587 SUBMIT 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 3
+35 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+36 1798542587 SUBMIT 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 9
+37 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+38 1798542587 SUBMIT 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 1
+39 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+40 1798542587 SUBMIT 01a2c17d-f437-708b-8d3a-2bb33e509992/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 13
+41 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+42 1798542587 SUBMIT 01a2c17d-f436-7259-936f-4c7b00d99476/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 6
+43 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+44 1798542587 SUBMIT 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 10
+45 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+46 1798542587 SUBMIT 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 15
+47 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+48 1798542587 SUBMIT 01a2c17d-f436-74cd-9c83-7ef751582de7/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 8
+LEDGER DUMP after the cutover (every ticket ended, nothing held)
+1 1798542586 PROBE 216046a9ff40 via local, taken 1798542586
+2 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":0,"max_probe_age":3600}
+3 1798542586 CLOSE  
+4 1798542586 CLAIM 2 
+5 1798542586 CLOSE  
+6 1798542586 CLOSE  
+7 1798542586 CLAIM 3 
+8 1798542586 OPEN  
+9 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+10 1798542586 SUBMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 2
+11 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+12 1798542586 SUBMIT 01a2c17d-f435-754a-9b03-e237f851a44f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 4
+13 1798542586 SUBMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 19
+14 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+15 1798542586 SUBMIT 01a2c17d-f436-77be-96da-510df3e325c1/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 11
+16 1798542586 ADMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":0,"slots":1}
+17 1798542586 ADMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":1,"slots":1}
+18 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+19 1798542586 SUBMIT 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 7
+20 1798542586 SUBMIT 01a2c17d-f445-7146-b601-8571598a673a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 18
+21 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+22 1798542586 SUBMIT 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 14
+23 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+24 1798542586 SUBMIT 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 17
+25 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+26 1798542586 SUBMIT 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 0
+27 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+28 1798542587 SUBMIT 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 5
+29 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+30 1798542587 SUBMIT 01a2c17d-f438-76e0-a6f4-5a79955228da/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 16
+31 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+32 1798542587 SUBMIT 01a2c17d-f437-72db-a18b-945650c521ae/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 12
+33 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+34 1798542587 SUBMIT 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 3
+35 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+36 1798542587 SUBMIT 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 9
+37 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+38 1798542587 SUBMIT 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 1
+39 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+40 1798542587 SUBMIT 01a2c17d-f437-708b-8d3a-2bb33e509992/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 13
+41 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+42 1798542587 SUBMIT 01a2c17d-f436-7259-936f-4c7b00d99476/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 6
+43 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+44 1798542587 SUBMIT 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 10
+45 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+46 1798542587 SUBMIT 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 15
+47 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+48 1798542587 SUBMIT 01a2c17d-f436-74cd-9c83-7ef751582de7/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 8
+49 1798542587 CLOSE  
+50 1798542588 RELEASE 01a2c17d-f434-7073-a537-771d4255db2f/1 
+51 1798542588 RELEASE 01a2c17d-f43e-75f4-b341-d6a12273a357/1 
+52 1798542588 CANCEL 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 
+53 1798542588 CANCEL 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 
+54 1798542588 CANCEL 01a2c17d-f435-754a-9b03-e237f851a44f/1 
+55 1798542588 CANCEL 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 
+56 1798542588 CANCEL 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 
+57 1798542588 CANCEL 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 
+58 1798542588 CANCEL 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 
+59 1798542588 CANCEL 01a2c17d-f436-7259-936f-4c7b00d99476/1 
+60 1798542588 CANCEL 01a2c17d-f436-74cd-9c83-7ef751582de7/1 
+61 1798542588 CANCEL 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 
+62 1798542588 CANCEL 01a2c17d-f436-77be-96da-510df3e325c1/1 
+63 1798542588 CANCEL 01a2c17d-f437-708b-8d3a-2bb33e509992/1 
+64 1798542588 CANCEL 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 
+65 1798542588 CANCEL 01a2c17d-f437-72db-a18b-945650c521ae/1 
+66 1798542588 CANCEL 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 
+67 1798542588 CANCEL 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 
+68 1798542588 CANCEL 01a2c17d-f438-76e0-a6f4-5a79955228da/1 
+69 1798542588 CANCEL 01a2c17d-f445-7146-b601-8571598a673a/1 
+70 1798542588 CLAIM 4 
+71 1798542588 CLOSE  
+EVIDENCE 20 clients: 2 admitted before the cutover finished their jobs, 18 queued behind them were granted under the new owner, 0 stranded, ledger active 0 queued 0, owner native generation 4
+test twenty_clients_on_two_projects_lose_nothing_across_a_cutover_to_native_860 ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.04s
+
+     Running tests/install_859.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/install_859-191bced7535b3030)
+
+running 4 tests
+test a_folder_that_is_no_checkout_is_refused_859 ... ok
+test the_patch_carried_here_is_the_file_written_for_the_pin_859 ... ok
+test uninstall_with_nothing_installed_says_so_and_changes_nothing_859 ... ok
+test another_commit_is_refused_before_anything_is_built_or_written_859 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/settings_859.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/settings_859-88ef215bc1bbc090)
+
+running 6 tests
+test a_missing_reserve_is_two_gb_or_a_quarter_and_zero_is_zero_859 ... ok
+test a_broken_file_means_the_defaults_and_a_reason_and_a_missing_one_means_the_defaults_859 ... ok
+test the_protected_projects_are_read_as_wave_factory_reads_them_859 ... ok
+test what_wave_factory_refuses_is_refused_here_too_859 ... ok
+test zero_memory_is_seventy_percent_of_the_computer_and_a_number_is_that_many_gb_859 ... ok
+test zero_slots_is_the_number_of_cores_and_any_other_number_is_itself_859 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/switch_859.rs (/tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/target/debug/deps/switch_859-b215f4056a58f837)
+
+running 12 tests
+test a_file_of_other_settings_keeps_them_and_loses_the_env_it_never_had_859 ... ok
+test a_change_made_in_between_survives_and_is_reported_859 ... ok
+test a_missing_file_is_made_and_taken_away_again_with_its_folder_859 ... ok
+test a_line_that_was_edited_by_hand_is_not_guessed_at_859 ... ok
+test a_project_that_is_not_protected_is_refused_with_the_way_to_protect_it_859 ... ok
+test a_second_enable_is_refused_and_a_disable_without_enable_is_too_859 ... ok
+test a_protected_file_gains_exactly_one_line_and_gets_its_bytes_back_859 ... ok
+test tabs_are_used_where_the_file_uses_them_859 ... ok
+test the_copies_taken_when_switching_on_are_kept_until_switching_off_859 ... ok
+test an_empty_object_and_a_one_line_file_both_come_back_byte_for_byte_859 ... ok
+test what_cannot_be_changed_safely_is_refused_and_nothing_is_written_859 ... ok
+test two_projects_switch_on_and_off_on_their_own_859 ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+all status=0
+depot: succeeded

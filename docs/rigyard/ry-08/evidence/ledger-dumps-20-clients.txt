@@ -1,0 +1,122 @@
+LEDGER DUMP before the cutover (20 clients, 2 admitted, 18 queued)
+1 1798542586 PROBE 216046a9ff40 via local, taken 1798542586
+2 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":0,"max_probe_age":3600}
+3 1798542586 CLOSE  
+4 1798542586 CLAIM 2 
+5 1798542586 CLOSE  
+6 1798542586 CLOSE  
+7 1798542586 CLAIM 3 
+8 1798542586 OPEN  
+9 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+10 1798542586 SUBMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 2
+11 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+12 1798542586 SUBMIT 01a2c17d-f435-754a-9b03-e237f851a44f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 4
+13 1798542586 SUBMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 19
+14 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+15 1798542586 SUBMIT 01a2c17d-f436-77be-96da-510df3e325c1/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 11
+16 1798542586 ADMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":0,"slots":1}
+17 1798542586 ADMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":1,"slots":1}
+18 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+19 1798542586 SUBMIT 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 7
+20 1798542586 SUBMIT 01a2c17d-f445-7146-b601-8571598a673a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 18
+21 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+22 1798542586 SUBMIT 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 14
+23 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+24 1798542586 SUBMIT 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 17
+25 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+26 1798542586 SUBMIT 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 0
+27 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+28 1798542587 SUBMIT 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 5
+29 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+30 1798542587 SUBMIT 01a2c17d-f438-76e0-a6f4-5a79955228da/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 16
+31 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+32 1798542587 SUBMIT 01a2c17d-f437-72db-a18b-945650c521ae/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 12
+33 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+34 1798542587 SUBMIT 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 3
+35 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+36 1798542587 SUBMIT 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 9
+37 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+38 1798542587 SUBMIT 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 1
+39 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+40 1798542587 SUBMIT 01a2c17d-f437-708b-8d3a-2bb33e509992/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 13
+41 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+42 1798542587 SUBMIT 01a2c17d-f436-7259-936f-4c7b00d99476/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 6
+43 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+44 1798542587 SUBMIT 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 10
+45 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+46 1798542587 SUBMIT 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 15
+47 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+48 1798542587 SUBMIT 01a2c17d-f436-74cd-9c83-7ef751582de7/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 8
+
+LEDGER DUMP after the cutover (every ticket ended, nothing held)
+1 1798542586 PROBE 216046a9ff40 via local, taken 1798542586
+2 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":0,"max_probe_age":3600}
+3 1798542586 CLOSE  
+4 1798542586 CLAIM 2 
+5 1798542586 CLOSE  
+6 1798542586 CLOSE  
+7 1798542586 CLAIM 3 
+8 1798542586 OPEN  
+9 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+10 1798542586 SUBMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 2
+11 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+12 1798542586 SUBMIT 01a2c17d-f435-754a-9b03-e237f851a44f/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 4
+13 1798542586 SUBMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 19
+14 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+15 1798542586 SUBMIT 01a2c17d-f436-77be-96da-510df3e325c1/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 11
+16 1798542586 ADMIT 01a2c17d-f434-7073-a537-771d4255db2f/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":0,"slots":1}
+17 1798542586 ADMIT 01a2c17d-f43e-75f4-b341-d6a12273a357/1 {"gpus":0,"host":"216046a9ff40","limit_in_force":2,"memory_bytes":0,"nano_cpus":0,"running_before":1,"slots":1}
+18 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+19 1798542586 SUBMIT 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 7
+20 1798542586 SUBMIT 01a2c17d-f445-7146-b601-8571598a673a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 18
+21 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+22 1798542586 SUBMIT 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 14
+23 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+24 1798542586 SUBMIT 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 17
+25 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+26 1798542586 SUBMIT 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 0
+27 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+28 1798542587 SUBMIT 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 5
+29 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+30 1798542587 SUBMIT 01a2c17d-f438-76e0-a6f4-5a79955228da/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 16
+31 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+32 1798542587 SUBMIT 01a2c17d-f437-72db-a18b-945650c521ae/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 12
+33 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+34 1798542587 SUBMIT 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 3
+35 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+36 1798542587 SUBMIT 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 9
+37 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+38 1798542587 SUBMIT 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 1
+39 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+40 1798542587 SUBMIT 01a2c17d-f437-708b-8d3a-2bb33e509992/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 13
+41 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+42 1798542587 SUBMIT 01a2c17d-f436-7259-936f-4c7b00d99476/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 6
+43 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+44 1798542587 SUBMIT 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 10
+45 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+46 1798542587 SUBMIT 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/beta/tester/agent 15
+47 1798542586 LIMIT 216046a9ff40 {"slots":2,"headroom_nano_cpus":0,"headroom_memory_bytes":8813763424,"max_probe_age":60}
+48 1798542587 SUBMIT 01a2c17d-f436-74cd-9c83-7ef751582de7/1 /tmp/depot/01a2c17b-9023-76b8-a306-3dea699181ca/tmp/.tmpNn8wwP/projects/alpha/tester/agent 8
+49 1798542587 CLOSE  
+50 1798542588 RELEASE 01a2c17d-f434-7073-a537-771d4255db2f/1 
+51 1798542588 RELEASE 01a2c17d-f43e-75f4-b341-d6a12273a357/1 
+52 1798542588 CANCEL 01a2c17d-f434-746a-be4c-426b83fc6e5e/1 
+53 1798542588 CANCEL 01a2c17d-f435-73bf-9cf3-e31bb61ea1e0/1 
+54 1798542588 CANCEL 01a2c17d-f435-754a-9b03-e237f851a44f/1 
+55 1798542588 CANCEL 01a2c17d-f435-75e0-af90-5c81f0aa455a/1 
+56 1798542588 CANCEL 01a2c17d-f435-7606-b9d0-bbadae1f5ef2/1 
+57 1798542588 CANCEL 01a2c17d-f435-763d-8da1-3cbd9bb54fe6/1 
+58 1798542588 CANCEL 01a2c17d-f436-70bb-b12c-b2fa8ba63ba5/1 
+59 1798542588 CANCEL 01a2c17d-f436-7259-936f-4c7b00d99476/1 
+60 1798542588 CANCEL 01a2c17d-f436-74cd-9c83-7ef751582de7/1 
+61 1798542588 CANCEL 01a2c17d-f436-76f1-ae35-fd1c5edaf680/1 
+62 1798542588 CANCEL 01a2c17d-f436-77be-96da-510df3e325c1/1 
+63 1798542588 CANCEL 01a2c17d-f437-708b-8d3a-2bb33e509992/1 
+64 1798542588 CANCEL 01a2c17d-f437-7233-afdc-93ddc8b36f90/1 
+65 1798542588 CANCEL 01a2c17d-f437-72db-a18b-945650c521ae/1 
+66 1798542588 CANCEL 01a2c17d-f437-76fb-8d3f-24f75bcf1d9d/1 
+67 1798542588 CANCEL 01a2c17d-f438-74f5-ad03-810ba4f9a042/1 
+68 1798542588 CANCEL 01a2c17d-f438-76e0-a6f4-5a79955228da/1 
+69 1798542588 CANCEL 01a2c17d-f445-7146-b601-8571598a673a/1 
+70 1798542588 CLAIM 4 
+71 1798542588 CLOSE  
