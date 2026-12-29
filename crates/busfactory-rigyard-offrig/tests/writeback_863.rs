@@ -13,10 +13,6 @@ fn put(root: &Path, path: &str, text: &str) {
     fs::write(full, text).unwrap();
 }
 
-fn mtime(path: &Path) -> std::time::SystemTime {
-    fs::metadata(path).unwrap().modified().unwrap()
-}
-
 fn lab() -> Lab {
     Lab::new(&[("rig-a", Mode::Far, "m1")], 8)
 }
@@ -79,7 +75,9 @@ fn a_same_size_edit_inside_one_timestamp_tick_is_written_back_by_digest_863() {
 fn a_file_that_only_changed_its_timestamp_is_not_written_back_863() {
     let mut lab = lab();
     put(&lab.root, "a.txt", "AAAA\n");
-    let before = mtime(&lab.root.join("a.txt"));
+    let file = lab.root.join("a.txt");
+    let modified = || fs::metadata(&file).unwrap().modified().unwrap();
+    let before = modified();
     let job = lab.job(42, "rig-a", &["touch-only", "TOKEN-TOUCH", "50", "a.txt"]);
     let admitted = lab.admit(&job);
     let attempt = uid(4201);
@@ -90,7 +88,7 @@ fn a_file_that_only_changed_its_timestamp_is_not_written_back_863() {
         .write_back(&lab.redactor, attempt, &lab.root)
         .unwrap();
     assert!(applied.written.is_empty(), "{:?}", applied.written);
-    assert_eq!(mtime(&lab.root.join("a.txt")), before);
+    assert_eq!(modified(), before);
 }
 
 #[test]
