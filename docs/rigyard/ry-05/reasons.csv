@@ -1,0 +1,19 @@
+kind,code,text,test_file,test
+blocked,never_probed,no probe from {alias} yet so its capacity is unknown,ledger_857.rs,never_probed_alias_waits_with_its_name_857
+blocked,no_host,no host has reported a probe yet,ledger_857.rs,no_host_at_all_waits_857
+blocked,probe_stale,the last probe is {age} ticks old and the limit is {max} so nothing new starts until a fresh one arrives,ledger_857.rs,a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857
+blocked,probe_failed,the last probe failed at tick {tick} ({error}) so nothing new starts until one succeeds,ledger_857.rs,a_failed_probe_is_a_reason_and_a_success_clears_it_857
+wait,paused,the slot limit is 0 so the host is paused,ledger_857.rs,a_slot_limit_of_zero_pauses_instead_of_refusing_857
+wait,slots_full,waiting for a slot {in_use} of {limit} in use,ledger_857.rs,slots_full_reads_as_a_count_857
+wait,slots_over_limit,the limit is {limit} and {in_use} slots are in use so nothing new starts until fewer than {limit} run,ledger_857.rs,slots_over_limit_reads_as_a_count_857
+wait,cpu_busy,waiting for {need} CPUs and {free} CPUs free after headroom,ledger_857.rs,cpu_busy_reads_as_a_count_857
+wait,memory_busy,waiting for {need} and {free} free after headroom,ledger_857.rs,a_wait_for_memory_reads_the_way_a_person_would_say_it_857
+wait,gpus_busy,waiting for {need} GPUs and {free} free,ledger_857.rs,gpus_busy_reads_as_a_count_857
+wait,device_busy,waiting for device {name} held by {reservation},ledger_857.rs,an_exclusive_device_is_held_by_one_job_at_a_time_857
+wait,held_for_aged,holding for job {job} which has waited {age} ticks and takes the next free capacity,fairness_857.rs,an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857
+refusal,exceeds_slots,host {host}: needs {need} slots and the limit is {limit},ledger_857.rs,exceeds_slots_is_refused_857
+refusal,exceeds_cpu,host {host}: needs {need} and the host allows {allowed} after headroom,ledger_857.rs,exceeds_cpu_is_refused_857
+refusal,exceeds_memory,host {host}: needs {need} and the host allows {allowed} after headroom,ledger_857.rs,exceeds_memory_is_refused_at_once_with_the_numbers_857
+refusal,exceeds_gpus,host {host}: needs {need} GPUs and the host has {have},ledger_857.rs,exceeds_gpus_is_refused_857
+refusal,device_missing,host {host}: needs device {name} which the host does not have,ledger_857.rs,a_missing_device_is_refused_by_name_857
+refusal,label_missing,host {host}: needs the label {name} which the host does not carry,ledger_857.rs,a_missing_label_is_refused_by_name_857

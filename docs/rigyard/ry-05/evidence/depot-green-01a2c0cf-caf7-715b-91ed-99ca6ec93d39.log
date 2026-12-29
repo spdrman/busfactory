@@ -1,0 +1,1521 @@
+depot: packed 3101 files, 21353875 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3101 files, luggage 7236b70e64a6130f83f0d1fa21703eb14b223785a36101984533ed28a203aa5b
+depot: passenger 01a2c0cf-caf7-715b-91ed-99ca6ec93d39
+depot: queued: number 6 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded block-buffer v0.10.4
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded cpufeatures v0.2.17
+  Downloaded crypto-common v0.1.7
+  Downloaded itoa v1.0.18
+  Downloaded generic-array v0.14.7
+  Downloaded cfg-if v1.0.5
+  Downloaded dyn-clone v1.0.20
+  Downloaded ref-cast v1.0.27
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded version_check v0.9.5
+  Downloaded errno v0.3.14
+  Downloaded fallible-iterator v0.3.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded schemars_derive v1.2.3
+  Downloaded zmij v1.0.23
+  Downloaded digest v0.10.7
+  Downloaded sha2 v0.10.9
+  Downloaded quote v1.0.47
+  Downloaded shlex v2.0.1
+  Downloaded thiserror v2.0.21
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded foldhash v0.2.0
+  Downloaded fastrand v2.5.0
+  Downloaded smallvec v1.16.5
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded thiserror-impl v2.0.21
+  Downloaded tempfile v3.27.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded pkg-config v0.3.34
+  Downloaded bitflags v2.13.2
+  Downloaded serde_core v1.0.230
+  Downloaded proc-macro2 v1.0.107
+  Downloaded getrandom v0.4.3
+  Downloaded uuid v1.29.2
+  Downloaded serde_derive v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded serde v1.0.230
+  Downloaded cc v1.11.1
+  Downloaded hashbrown v0.17.1
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling syn v3.0.9
+   Compiling serde_core v1.0.230
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling cc v1.11.1
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling pkg-config v0.3.34
+   Compiling cfg-if v1.0.5
+   Compiling vcpkg v0.2.15
+   Compiling foldhash v0.2.0
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling libsqlite3-sys v0.39.1
+   Compiling bitflags v2.13.2
+   Compiling serde v1.0.230
+   Compiling hashbrown v0.17.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling rustix v1.1.6
+   Compiling smallvec v1.16.5
+   Compiling dyn-clone v1.0.20
+   Compiling schemars v1.2.3
+   Compiling rusqlite v0.41.1
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/src/crates/busfactory-rigyard-admission)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.28s
+     Running unittests src/lib.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/busfactory_rigyard_admission-af423b5f2c13d0f0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fairness_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/fairness_857-62da9e1bac084171)
+
+running 11 tests
+test a_key_that_comes_back_does_not_bank_credit_857 ... ok
+test a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857 ... ok
+test a_project_is_charged_for_the_size_of_what_it_ran_857 ... ok
+test a_short_check_goes_before_a_large_job_that_has_not_aged_857 ... ok
+test agents_of_one_principal_take_turns_857 ... ok
+test an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857 ... ok
+test an_aged_large_job_goes_first_whatever_its_priority_857 ... ok
+test principals_inside_a_project_take_turns_857 ... ok
+test priority_goes_before_the_size_class_and_the_turn_857 ... ok
+test projects_take_turns_whatever_the_submission_order_857 ... ok
+test the_status_of_a_job_that_will_start_next_round_is_ready_857 ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/ledger_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/ledger_857-d28bc3564d9df650)
+
+running 41 tests
+test a_busy_host_beats_an_impossible_one_for_the_reason_857 ... ok
+test a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857 ... ok
+test a_failed_probe_is_a_reason_and_a_success_clears_it_857 ... ok
+test a_failed_probe_of_an_unknown_alias_is_its_reason_857 ... ok
+test a_flapping_probe_admits_only_while_it_is_up_857 ... ok
+test a_handle_that_was_fenced_changes_nothing_857 ... ok
+test a_job_becomes_a_submission_with_labels_devices_and_a_pinned_host_857 ... ok
+test a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857 ... ok
+test a_missing_device_is_refused_by_name_857 ... ok
+test a_missing_label_is_refused_by_name_857 ... ok
+test a_probe_exactly_at_the_age_limit_is_still_fresh_857 ... ok
+test a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857 ... ok
+test a_slot_limit_of_zero_pauses_instead_of_refusing_857 ... ok
+test a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857 ... ok
+test a_wait_for_memory_reads_the_way_a_person_would_say_it_857 ... ok
+test admission_fills_the_host_limit_counter_with_what_was_in_force_857 ... ok
+test an_alias_that_moves_to_another_machine_follows_it_857 ... ok
+test an_exclusive_device_is_held_by_one_job_at_a_time_857 ... ok
+test an_older_probe_does_not_replace_a_newer_one_857 ... ok
+test an_unrelated_alias_gets_its_own_entry_857 ... ok
+test check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857 ... ok
+test cpu_busy_reads_as_a_count_857 ... ok
+test every_failed_constraint_is_named_not_just_the_first_857 ... ok
+test exceeds_cpu_is_refused_857 ... ok
+test exceeds_gpus_is_refused_857 ... ok
+test exceeds_memory_is_refused_at_once_with_the_numbers_857 ... ok
+test exceeds_slots_is_refused_857 ... ok
+test fairness_settings_survive_a_reopen_857 ... ok
+test gpus_busy_reads_as_a_count_857 ... ok
+test lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857 ... ok
+test lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857 ... ok
+test never_probed_alias_waits_with_its_name_857 ... ok
+test no_host_at_all_waits_857 ... ok
+test releasing_frees_everything_and_twice_is_harmless_857 ... ok
+test slots_full_reads_as_a_count_857 ... ok
+test slots_over_limit_reads_as_a_count_857 ... ok
+test submitting_twice_is_the_same_ticket_857 ... ok
+test the_counter_goes_into_the_journal_attempt_intent_857 ... ok
+test the_host_view_shows_the_headroom_and_the_probe_age_857 ... ok
+test two_aliases_of_one_machine_share_one_entry_857 ... ok
+test with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857 ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests/procs_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/procs_857-5e73b7d24f31b534)
+
+running 5 tests
+test a_client_killed_at_any_moment_leaves_a_consistent_ledger_857 ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 12 kills, 5 of them with a reservation still held
+ok
+test four_processes_never_exceed_a_limit_of_three_slots_857 ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+
+running 1 test
+test worker_entry ... test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.24s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.25s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.28s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.31s
+
+ok
+test four_processes_never_exceed_the_memory_that_allows_two_857 ... 
+running 1 test
+
+running 1 test
+test worker_entry ... test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.34s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.34s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.37s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.40s
+
+ok
+test two_processes_never_exceed_a_limit_of_one_slot_857 ... 
+running 1 test
+
+running 1 test
+test worker_entry ... test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.38s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.38s
+
+ok
+test worker_entry ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+     Running tests/props_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/props_857-e980b48440948c94)
+
+running 3 tests
+test random_operations_never_break_the_ledger_and_everything_is_released_857 ... seed 1: submitted 46, admitted during the run 18, refused 4
+seed 2: submitted 55, admitted during the run 17, refused 5
+seed 3: submitted 44, admitted during the run 23, refused 5
+seed 5: submitted 44, admitted during the run 16, refused 9
+seed 8: submitted 47, admitted during the run 16, refused 6
+seed 13: submitted 52, admitted during the run 19, refused 9
+seed 21: submitted 51, admitted during the run 23, refused 4
+seed 34: submitted 55, admitted during the run 26, refused 5
+seed 55: submitted 49, admitted during the run 23, refused 5
+seed 89: submitted 44, admitted during the run 13, refused 5
+seed 144: submitted 57, admitted during the run 15, refused 6
+seed 233: submitted 55, admitted during the run 15, refused 6
+seed 377: submitted 61, admitted during the run 19, refused 5
+seed 610: submitted 46, admitted during the run 16, refused 6
+seed 987: submitted 60, admitted during the run 20, refused 9
+seed 1597: submitted 49, admitted during the run 17, refused 9
+seed 2584: submitted 59, admitted during the run 20, refused 4
+seed 4181: submitted 54, admitted during the run 16, refused 10
+seed 6765: submitted 47, admitted during the run 17, refused 8
+seed 10946: submitted 53, admitted during the run 21, refused 7
+seed 17711: submitted 64, admitted during the run 7, refused 12
+seed 28657: submitted 54, admitted during the run 23, refused 12
+seed 46368: submitted 45, admitted during the run 23, refused 6
+seed 20261228: submitted 40, admitted during the run 17, refused 6
+seeds 24: submitted 1231, admitted 440, refused 163
+ok
+test random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857 ... seed 1: slots 4 aging 33 makespan 106 longest wait 44
+seed 2: slots 3 aging 39 makespan 102 longest wait 41
+seed 3: slots 2 aging 16 makespan 138 longest wait 71
+seed 5: slots 3 aging 21 makespan 109 longest wait 48
+seed 8: slots 4 aging 10 makespan 94 longest wait 29
+seed 13: slots 3 aging 35 makespan 107 longest wait 43
+seed 21: slots 2 aging 12 makespan 114 longest wait 44
+seed 34: slots 4 aging 13 makespan 100 longest wait 31
+seed 55: slots 2 aging 21 makespan 145 longest wait 77
+seed 89: slots 2 aging 38 makespan 141 longest wait 76
+seed 144: slots 3 aging 33 makespan 79 longest wait 36
+seed 233: slots 3 aging 14 makespan 98 longest wait 33
+seed 377: slots 1 aging 21 makespan 240 longest wait 173
+seed 610: slots 4 aging 10 makespan 106 longest wait 42
+seed 987: slots 4 aging 27 makespan 84 longest wait 33
+seed 1597: slots 3 aging 10 makespan 102 longest wait 38
+seed 2584: slots 3 aging 11 makespan 78 longest wait 16
+seed 4181: slots 2 aging 18 makespan 158 longest wait 92
+seed 6765: slots 4 aging 25 makespan 105 longest wait 47
+seed 10946: slots 4 aging 16 makespan 87 longest wait 19
+seed 17711: slots 3 aging 15 makespan 118 longest wait 57
+seed 28657: slots 3 aging 28 makespan 95 longest wait 39
+seed 46368: slots 1 aging 17 makespan 264 longest wait 202
+seed 20261228: slots 2 aging 35 makespan 132 longest wait 67
+ok
+test the_same_operations_give_the_same_ledger_857 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.34s
+
+     Running tests/reasons_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/reasons_857-6e87e8550d4db5ac)
+
+running 1 test
+test the_reason_table_lists_every_wait_and_refusal_with_a_test_that_produces_it_857 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sim_857.rs (/tmp/depot/01a2c0cf-caf7-715b-91ed-99cbc3051baf/target/debug/deps/sim_857-78f09726b2383dbf)
+
+running 7 tests
+test a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857 ... === sim large_among_small begin ===
+tick 0 submit s000
+tick 0 admit s000 project=p running=1 limit=4
+tick 1 submit s001
+tick 1 admit s001 project=p running=2 limit=4
+tick 2 submit s002
+tick 2 admit s002 project=p running=3 limit=4
+tick 3 submit s003
+tick 3 admit s003 project=p running=4 limit=4
+tick 4 release s000
+tick 4 submit s004
+tick 4 admit s004 project=p running=4 limit=4
+tick 5 release s001
+tick 5 submit s005
+tick 5 admit s005 project=p running=4 limit=4
+tick 6 release s002
+tick 6 submit s006
+tick 6 admit s006 project=p running=4 limit=4
+tick 7 release s003
+tick 7 submit s007
+tick 7 admit s007 project=p running=4 limit=4
+tick 8 release s004
+tick 8 submit s008
+tick 8 admit s008 project=p running=4 limit=4
+tick 9 release s005
+tick 9 submit s009
+tick 9 admit s009 project=p running=4 limit=4
+tick 10 release s006
+tick 10 submit s010
+tick 10 submit large
+tick 10 admit s010 project=p running=4 limit=4
+tick 11 release s007
+tick 11 submit s011
+tick 11 admit s011 project=p running=4 limit=4
+tick 12 release s008
+tick 12 submit s012
+tick 12 admit s012 project=p running=4 limit=4
+tick 13 release s009
+tick 13 submit s013
+tick 13 admit s013 project=p running=4 limit=4
+tick 14 release s010
+tick 14 submit s014
+tick 14 admit s014 project=p running=4 limit=4
+tick 15 release s011
+tick 15 submit s015
+tick 15 admit s015 project=p running=4 limit=4
+tick 16 release s012
+tick 16 submit s016
+tick 16 admit s016 project=p running=4 limit=4
+tick 17 release s013
+tick 17 submit s017
+tick 17 admit s017 project=p running=4 limit=4
+tick 18 release s014
+tick 18 submit s018
+tick 18 admit s018 project=p running=4 limit=4
+tick 19 release s015
+tick 19 submit s019
+tick 19 admit s019 project=p running=4 limit=4
+tick 20 release s016
+tick 20 submit s020
+tick 20 admit s020 project=p running=4 limit=4
+tick 21 release s017
+tick 21 submit s021
+tick 21 admit s021 project=p running=4 limit=4
+tick 22 release s018
+tick 22 submit s022
+tick 22 admit s022 project=p running=4 limit=4
+tick 23 release s019
+tick 23 submit s023
+tick 23 admit s023 project=p running=4 limit=4
+tick 24 release s020
+tick 24 submit s024
+tick 24 admit s024 project=p running=4 limit=4
+tick 25 release s021
+tick 25 submit s025
+tick 25 admit s025 project=p running=4 limit=4
+tick 26 release s022
+tick 26 submit s026
+tick 26 admit s026 project=p running=4 limit=4
+tick 27 release s023
+tick 27 submit s027
+tick 27 admit s027 project=p running=4 limit=4
+tick 28 release s024
+tick 28 submit s028
+tick 28 admit s028 project=p running=4 limit=4
+tick 29 release s025
+tick 29 submit s029
+tick 29 admit s029 project=p running=4 limit=4
+tick 30 release s026
+tick 30 submit s030
+tick 31 release s027
+tick 31 submit s031
+tick 31 admit large project=p running=3 limit=4
+tick 32 release s028
+tick 32 submit s032
+tick 32 admit s030 project=p running=3 limit=4
+tick 33 release s029
+tick 33 submit s033
+tick 33 admit s031 project=p running=3 limit=4
+tick 34 submit s034
+tick 35 submit s035
+tick 36 release s030
+tick 36 submit s036
+tick 36 admit s032 project=p running=3 limit=4
+tick 37 release s031
+tick 37 submit s037
+tick 37 admit s033 project=p running=3 limit=4
+tick 38 submit s038
+tick 39 submit s039
+tick 40 release s032
+tick 40 submit s040
+tick 40 admit s034 project=p running=3 limit=4
+tick 41 release s033
+tick 41 release large
+tick 41 submit s041
+tick 41 admit s035 project=p running=2 limit=4
+tick 41 admit s036 project=p running=3 limit=4
+tick 41 admit s037 project=p running=4 limit=4
+tick 42 submit s042
+tick 43 submit s043
+tick 44 release s034
+tick 44 submit s044
+tick 44 admit s038 project=p running=4 limit=4
+tick 45 release s035
+tick 45 release s036
+tick 45 release s037
+tick 45 submit s045
+tick 45 admit s039 project=p running=2 limit=4
+tick 45 admit s040 project=p running=3 limit=4
+tick 45 admit s041 project=p running=4 limit=4
+tick 46 submit s046
+tick 47 submit s047
+tick 48 release s038
+tick 48 submit s048
+tick 48 admit s042 project=p running=4 limit=4
+tick 49 release s039
+tick 49 release s040
+tick 49 release s041
+tick 49 submit s049
+tick 49 admit s043 project=p running=2 limit=4
+tick 49 admit s044 project=p running=3 limit=4
+tick 49 admit s045 project=p running=4 limit=4
+tick 50 submit s050
+tick 51 submit s051
+tick 52 release s042
+tick 52 submit s052
+tick 52 admit s046 project=p running=4 limit=4
+tick 53 release s043
+tick 53 release s044
+tick 53 release s045
+tick 53 submit s053
+tick 53 admit s047 project=p running=2 limit=4
+tick 53 admit s048 project=p running=3 limit=4
+tick 53 admit s049 project=p running=4 limit=4
+tick 54 submit s054
+tick 55 submit s055
+tick 56 release s046
+tick 56 submit s056
+tick 56 admit s050 project=p running=4 limit=4
+tick 57 release s047
+tick 57 release s048
+tick 57 release s049
+tick 57 submit s057
+tick 57 admit s051 project=p running=2 limit=4
+tick 57 admit s052 project=p running=3 limit=4
+tick 57 admit s053 project=p running=4 limit=4
+tick 58 submit s058
+tick 59 submit s059
+tick 60 release s050
+tick 60 submit s060
+tick 60 admit s054 project=p running=4 limit=4
+tick 61 release s051
+tick 61 release s052
+tick 61 release s053
+tick 61 submit s061
+tick 61 admit s055 project=p running=2 limit=4
+tick 61 admit s056 project=p running=3 limit=4
+tick 61 admit s057 project=p running=4 limit=4
+tick 62 submit s062
+tick 63 submit s063
+tick 64 release s054
+tick 64 submit s064
+tick 64 admit s058 project=p running=4 limit=4
+tick 65 release s055
+tick 65 release s056
+tick 65 release s057
+tick 65 submit s065
+tick 65 admit s059 project=p running=2 limit=4
+tick 65 admit s060 project=p running=3 limit=4
+tick 65 admit s061 project=p running=4 limit=4
+tick 66 submit s066
+tick 67 submit s067
+tick 68 release s058
+tick 68 submit s068
+tick 68 admit s062 project=p running=4 limit=4
+tick 69 release s059
+tick 69 release s060
+tick 69 release s061
+tick 69 submit s069
+tick 69 admit s063 project=p running=2 limit=4
+tick 69 admit s064 project=p running=3 limit=4
+tick 69 admit s065 project=p running=4 limit=4
+tick 70 submit s070
+tick 71 submit s071
+tick 72 release s062
+tick 72 submit s072
+tick 72 admit s066 project=p running=4 limit=4
+tick 73 release s063
+tick 73 release s064
+tick 73 release s065
+tick 73 submit s073
+tick 73 admit s067 project=p running=2 limit=4
+tick 73 admit s068 project=p running=3 limit=4
+tick 73 admit s069 project=p running=4 limit=4
+tick 74 submit s074
+tick 75 submit s075
+tick 76 release s066
+tick 76 submit s076
+tick 76 admit s070 project=p running=4 limit=4
+tick 77 release s067
+tick 77 release s068
+tick 77 release s069
+tick 77 submit s077
+tick 77 admit s071 project=p running=2 limit=4
+tick 77 admit s072 project=p running=3 limit=4
+tick 77 admit s073 project=p running=4 limit=4
+tick 78 submit s078
+tick 79 submit s079
+tick 80 release s070
+tick 80 submit s080
+tick 80 admit s074 project=p running=4 limit=4
+tick 81 release s071
+tick 81 release s072
+tick 81 release s073
+tick 81 submit s081
+tick 81 admit s075 project=p running=2 limit=4
+tick 81 admit s076 project=p running=3 limit=4
+tick 81 admit s077 project=p running=4 limit=4
+tick 82 submit s082
+tick 83 submit s083
+tick 84 release s074
+tick 84 submit s084
+tick 84 admit s078 project=p running=4 limit=4
+tick 85 release s075
+tick 85 release s076
+tick 85 release s077
+tick 85 submit s085
+tick 85 admit s079 project=p running=2 limit=4
+tick 85 admit s080 project=p running=3 limit=4
+tick 85 admit s081 project=p running=4 limit=4
+tick 86 submit s086
+tick 87 submit s087
+tick 88 release s078
+tick 88 submit s088
+tick 88 admit s082 project=p running=4 limit=4
+tick 89 release s079
+tick 89 release s080
+tick 89 release s081
+tick 89 submit s089
+tick 89 admit s083 project=p running=2 limit=4
+tick 89 admit s084 project=p running=3 limit=4
+tick 89 admit s085 project=p running=4 limit=4
+tick 90 submit s090
+tick 91 submit s091
+tick 92 release s082
+tick 92 submit s092
+tick 92 admit s086 project=p running=4 limit=4
+tick 93 release s083
+tick 93 release s084
+tick 93 release s085
+tick 93 submit s093
+tick 93 admit s087 project=p running=2 limit=4
+tick 93 admit s088 project=p running=3 limit=4
+tick 93 admit s089 project=p running=4 limit=4
+tick 94 submit s094
+tick 95 submit s095
+tick 96 release s086
+tick 96 submit s096
+tick 96 admit s090 project=p running=4 limit=4
+tick 97 release s087
+tick 97 release s088
+tick 97 release s089
+tick 97 submit s097
+tick 97 admit s091 project=p running=2 limit=4
+tick 97 admit s092 project=p running=3 limit=4
+tick 97 admit s093 project=p running=4 limit=4
+tick 98 submit s098
+tick 99 submit s099
+tick 100 release s090
+tick 100 submit s100
+tick 100 admit s094 project=p running=4 limit=4
+tick 101 release s091
+tick 101 release s092
+tick 101 release s093
+tick 101 submit s101
+tick 101 admit s095 project=p running=2 limit=4
+tick 101 admit s096 project=p running=3 limit=4
+tick 101 admit s097 project=p running=4 limit=4
+tick 102 submit s102
+tick 103 submit s103
+tick 104 release s094
+tick 104 submit s104
+tick 104 admit s098 project=p running=4 limit=4
+tick 105 release s095
+tick 105 release s096
+tick 105 release s097
+tick 105 submit s105
+tick 105 admit s099 project=p running=2 limit=4
+tick 105 admit s100 project=p running=3 limit=4
+tick 105 admit s101 project=p running=4 limit=4
+tick 106 submit s106
+tick 107 submit s107
+tick 108 release s098
+tick 108 submit s108
+tick 108 admit s102 project=p running=4 limit=4
+tick 109 release s099
+tick 109 release s100
+tick 109 release s101
+tick 109 submit s109
+tick 109 admit s103 project=p running=2 limit=4
+tick 109 admit s104 project=p running=3 limit=4
+tick 109 admit s105 project=p running=4 limit=4
+tick 110 submit s110
+tick 111 submit s111
+tick 112 release s102
+tick 112 submit s112
+tick 112 admit s106 project=p running=4 limit=4
+tick 113 release s103
+tick 113 release s104
+tick 113 release s105
+tick 113 submit s113
+tick 113 admit s107 project=p running=2 limit=4
+tick 113 admit s108 project=p running=3 limit=4
+tick 113 admit s109 project=p running=4 limit=4
+tick 114 submit s114
+tick 115 submit s115
+tick 116 release s106
+tick 116 submit s116
+tick 116 admit s110 project=p running=4 limit=4
+tick 117 release s107
+tick 117 release s108
+tick 117 release s109
+tick 117 submit s117
+tick 117 admit s111 project=p running=2 limit=4
+tick 117 admit s112 project=p running=3 limit=4
+tick 117 admit s113 project=p running=4 limit=4
+tick 118 submit s118
+tick 119 submit s119
+tick 120 release s110
+tick 120 submit s120
+tick 120 admit s114 project=p running=4 limit=4
+tick 121 release s111
+tick 121 release s112
+tick 121 release s113
+tick 121 submit s121
+tick 121 admit s115 project=p running=2 limit=4
+tick 121 admit s116 project=p running=3 limit=4
+tick 121 admit s117 project=p running=4 limit=4
+tick 122 submit s122
+tick 123 submit s123
+tick 124 release s114
+tick 124 submit s124
+tick 124 admit s118 project=p running=4 limit=4
+tick 125 release s115
+tick 125 release s116
+tick 125 release s117
+tick 125 submit s125
+tick 125 admit s119 project=p running=2 limit=4
+tick 125 admit s120 project=p running=3 limit=4
+tick 125 admit s121 project=p running=4 limit=4
+tick 126 submit s126
+tick 127 submit s127
+tick 128 release s118
+tick 128 submit s128
+tick 128 admit s122 project=p running=4 limit=4
+tick 129 release s119
+tick 129 release s120
+tick 129 release s121
+tick 129 submit s129
+tick 129 admit s123 project=p running=2 limit=4
+tick 129 admit s124 project=p running=3 limit=4
+tick 129 admit s125 project=p running=4 limit=4
+tick 130 submit s130
+tick 131 submit s131
+tick 132 release s122
+tick 132 submit s132
+tick 132 admit s126 project=p running=4 limit=4
+tick 133 release s123
+tick 133 release s124
+tick 133 release s125
+tick 133 submit s133
+tick 133 admit s127 project=p running=2 limit=4
+tick 133 admit s128 project=p running=3 limit=4
+tick 133 admit s129 project=p running=4 limit=4
+tick 134 submit s134
+tick 135 submit s135
+tick 136 release s126
+tick 136 submit s136
+tick 136 admit s130 project=p running=4 limit=4
+tick 137 release s127
+tick 137 release s128
+tick 137 release s129
+tick 137 submit s137
+tick 137 admit s131 project=p running=2 limit=4
+tick 137 admit s132 project=p running=3 limit=4
+tick 137 admit s133 project=p running=4 limit=4
+tick 138 submit s138
+tick 139 submit s139
+tick 140 release s130
+tick 140 submit s140
+tick 140 admit s134 project=p running=4 limit=4
+tick 141 release s131
+tick 141 release s132
+tick 141 release s133
+tick 141 submit s141
+tick 141 admit s135 project=p running=2 limit=4
+tick 141 admit s136 project=p running=3 limit=4
+tick 141 admit s137 project=p running=4 limit=4
+tick 142 submit s142
+tick 143 submit s143
+tick 144 release s134
+tick 144 submit s144
+tick 144 admit s138 project=p running=4 limit=4
+tick 145 release s135
+tick 145 release s136
+tick 145 release s137
+tick 145 submit s145
+tick 145 admit s139 project=p running=2 limit=4
+tick 145 admit s140 project=p running=3 limit=4
+tick 145 admit s141 project=p running=4 limit=4
+tick 146 submit s146
+tick 147 submit s147
+tick 148 release s138
+tick 148 submit s148
+tick 148 admit s142 project=p running=4 limit=4
+tick 149 release s139
+tick 149 release s140
+tick 149 release s141
+tick 149 submit s149
+tick 149 admit s143 project=p running=2 limit=4
+tick 149 admit s144 project=p running=3 limit=4
+tick 149 admit s145 project=p running=4 limit=4
+tick 150 submit s150
+tick 151 submit s151
+tick 152 release s142
+tick 152 submit s152
+tick 152 admit s146 project=p running=4 limit=4
+tick 153 release s143
+tick 153 release s144
+tick 153 release s145
+tick 153 submit s153
+tick 153 admit s147 project=p running=2 limit=4
+tick 153 admit s148 project=p running=3 limit=4
+tick 153 admit s149 project=p running=4 limit=4
+tick 154 submit s154
+tick 155 submit s155
+tick 156 release s146
+tick 156 submit s156
+tick 156 admit s150 project=p running=4 limit=4
+tick 157 release s147
+tick 157 release s148
+tick 157 release s149
+tick 157 submit s157
+tick 157 admit s151 project=p running=2 limit=4
+tick 157 admit s152 project=p running=3 limit=4
+tick 157 admit s153 project=p running=4 limit=4
+tick 158 submit s158
+tick 159 submit s159
+tick 160 release s150
+tick 160 submit s160
+tick 160 admit s154 project=p running=4 limit=4
+tick 161 release s151
+tick 161 release s152
+tick 161 release s153
+tick 161 submit s161
+tick 161 admit s155 project=p running=2 limit=4
+tick 161 admit s156 project=p running=3 limit=4
+tick 161 admit s157 project=p running=4 limit=4
+tick 162 submit s162
+tick 163 submit s163
+tick 164 release s154
+tick 164 submit s164
+tick 164 admit s158 project=p running=4 limit=4
+tick 165 release s155
+tick 165 release s156
+tick 165 release s157
+tick 165 submit s165
+tick 165 admit s159 project=p running=2 limit=4
+tick 165 admit s160 project=p running=3 limit=4
+tick 165 admit s161 project=p running=4 limit=4
+tick 166 submit s166
+tick 167 submit s167
+tick 168 release s158
+tick 168 submit s168
+tick 168 admit s162 project=p running=4 limit=4
+tick 169 release s159
+tick 169 release s160
+tick 169 release s161
+tick 169 submit s169
+tick 169 admit s163 project=p running=2 limit=4
+tick 169 admit s164 project=p running=3 limit=4
+tick 169 admit s165 project=p running=4 limit=4
+tick 170 submit s170
+tick 171 submit s171
+tick 172 release s162
+tick 172 submit s172
+tick 172 admit s166 project=p running=4 limit=4
+tick 173 release s163
+tick 173 release s164
+tick 173 release s165
+tick 173 submit s173
+tick 173 admit s167 project=p running=2 limit=4
+tick 173 admit s168 project=p running=3 limit=4
+tick 173 admit s169 project=p running=4 limit=4
+tick 174 submit s174
+tick 175 submit s175
+tick 176 release s166
+tick 176 submit s176
+tick 176 admit s170 project=p running=4 limit=4
+tick 177 release s167
+tick 177 release s168
+tick 177 release s169
+tick 177 submit s177
+tick 177 admit s171 project=p running=2 limit=4
+tick 177 admit s172 project=p running=3 limit=4
+tick 177 admit s173 project=p running=4 limit=4
+tick 178 submit s178
+tick 179 submit s179
+tick 180 release s170
+tick 180 submit s180
+tick 180 admit s174 project=p running=4 limit=4
+tick 181 release s171
+tick 181 release s172
+tick 181 release s173
+tick 181 submit s181
+tick 181 admit s175 project=p running=2 limit=4
+tick 181 admit s176 project=p running=3 limit=4
+tick 181 admit s177 project=p running=4 limit=4
+tick 182 submit s182
+tick 183 submit s183
+tick 184 release s174
+tick 184 submit s184
+tick 184 admit s178 project=p running=4 limit=4
+tick 185 release s175
+tick 185 release s176
+tick 185 release s177
+tick 185 submit s185
+tick 185 admit s179 project=p running=2 limit=4
+tick 185 admit s180 project=p running=3 limit=4
+tick 185 admit s181 project=p running=4 limit=4
+tick 186 submit s186
+tick 187 submit s187
+tick 188 release s178
+tick 188 submit s188
+tick 188 admit s182 project=p running=4 limit=4
+tick 189 release s179
+tick 189 release s180
+tick 189 release s181
+tick 189 submit s189
+tick 189 admit s183 project=p running=2 limit=4
+tick 189 admit s184 project=p running=3 limit=4
+tick 189 admit s185 project=p running=4 limit=4
+tick 190 submit s190
+tick 191 submit s191
+tick 192 release s182
+tick 192 submit s192
+tick 192 admit s186 project=p running=4 limit=4
+tick 193 release s183
+tick 193 release s184
+tick 193 release s185
+tick 193 submit s193
+tick 193 admit s187 project=p running=2 limit=4
+tick 193 admit s188 project=p running=3 limit=4
+tick 193 admit s189 project=p running=4 limit=4
+tick 194 submit s194
+tick 195 submit s195
+tick 196 release s186
+tick 196 submit s196
+tick 196 admit s190 project=p running=4 limit=4
+tick 197 release s187
+tick 197 release s188
+tick 197 release s189
+tick 197 submit s197
+tick 197 admit s191 project=p running=2 limit=4
+tick 197 admit s192 project=p running=3 limit=4
+tick 197 admit s193 project=p running=4 limit=4
+tick 198 submit s198
+tick 199 submit s199
+tick 200 release s190
+tick 200 admit s194 project=p running=4 limit=4
+tick 201 release s191
+tick 201 release s192
+tick 201 release s193
+tick 201 admit s195 project=p running=2 limit=4
+tick 201 admit s196 project=p running=3 limit=4
+tick 201 admit s197 project=p running=4 limit=4
+tick 204 release s194
+tick 204 admit s198 project=p running=4 limit=4
+tick 205 release s195
+tick 205 release s196
+tick 205 release s197
+tick 205 admit s199 project=p running=2 limit=4
+tick 208 release s198
+tick 209 release s199
+=== sim large_among_small end: makespan=209 max_running=4 starts_over_limit=0 resource_violations=0 started=201 ended=201 ===
+large job waited 21 ticks, stated bound 30, aging 20
+ok
+test lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857 ... === sim reduce begin ===
+tick 0 submit c01-1
+tick 0 submit c02-1
+tick 0 submit c03-1
+tick 0 submit c04-1
+tick 0 submit c05-1
+tick 0 submit c06-1
+tick 0 submit c07-1
+tick 0 submit c08-1
+tick 0 submit c09-1
+tick 0 submit c10-1
+tick 0 submit c11-1
+tick 0 submit c12-1
+tick 0 submit c13-1
+tick 0 submit c14-1
+tick 0 submit c15-1
+tick 0 submit c16-1
+tick 0 submit c17-1
+tick 0 submit c18-1
+tick 0 submit c19-1
+tick 0 submit c20-1
+tick 0 admit c01-1 project=A running=1 limit=2
+tick 0 admit c03-1 project=A running=2 limit=2
+tick 4 release c01-1
+tick 4 submit c01-2
+tick 4 release c03-1
+tick 4 submit c03-2
+tick 4 admit c05-1 project=A running=1 limit=2
+tick 4 admit c07-1 project=A running=2 limit=2
+tick 7 release c05-1
+tick 7 submit c05-2
+tick 7 release c07-1
+tick 7 submit c07-2
+tick 7 admit c09-1 project=A running=1 limit=2
+tick 7 admit c11-1 project=A running=2 limit=2
+tick 11 release c09-1
+tick 11 submit c09-2
+tick 11 release c11-1
+tick 11 submit c11-2
+tick 11 limit 1 running=0
+tick 11 admit c13-1 project=A running=1 limit=1
+tick 13 release c13-1
+tick 13 submit c13-2
+tick 13 admit c15-1 project=A running=1 limit=1
+tick 17 release c15-1
+tick 17 submit c15-2
+tick 17 admit c17-1 project=A running=1 limit=1
+tick 20 release c17-1
+tick 20 submit c17-2
+tick 20 admit c19-1 project=A running=1 limit=1
+tick 24 release c19-1
+tick 24 submit c19-2
+tick 24 admit c01-2 project=A running=1 limit=1
+tick 28 release c01-2
+tick 28 submit c01-3
+tick 28 admit c03-2 project=A running=1 limit=1
+tick 30 release c03-2
+tick 30 submit c03-3
+tick 30 admit c05-2 project=A running=1 limit=1
+tick 33 release c05-2
+tick 33 submit c05-3
+tick 33 admit c07-2 project=A running=1 limit=1
+tick 36 release c07-2
+tick 36 submit c07-3
+tick 36 admit c09-2 project=A running=1 limit=1
+tick 40 release c09-2
+tick 40 submit c09-3
+tick 40 admit c11-2 project=A running=1 limit=1
+tick 43 release c11-2
+tick 43 submit c11-3
+tick 43 admit c13-2 project=A running=1 limit=1
+tick 46 release c13-2
+tick 46 submit c13-3
+tick 46 admit c15-2 project=A running=1 limit=1
+tick 48 release c15-2
+tick 48 submit c15-3
+tick 48 admit c17-2 project=A running=1 limit=1
+tick 50 release c17-2
+tick 50 submit c17-3
+tick 50 admit c19-2 project=A running=1 limit=1
+tick 52 release c19-2
+tick 52 submit c19-3
+tick 52 admit c01-3 project=A running=1 limit=1
+tick 56 release c01-3
+tick 56 admit c03-3 project=A running=1 limit=1
+tick 60 release c03-3
+tick 60 admit c05-3 project=A running=1 limit=1
+tick 63 release c05-3
+tick 63 admit c07-3 project=A running=1 limit=1
+tick 65 release c07-3
+tick 65 admit c09-3 project=A running=1 limit=1
+tick 68 release c09-3
+tick 68 admit c11-3 project=A running=1 limit=1
+tick 72 release c11-3
+tick 72 admit c13-3 project=A running=1 limit=1
+tick 74 release c13-3
+tick 74 admit c15-3 project=A running=1 limit=1
+tick 78 release c15-3
+tick 78 admit c17-3 project=A running=1 limit=1
+tick 82 release c17-3
+tick 82 admit c19-3 project=A running=1 limit=1
+tick 85 release c19-3
+tick 85 admit c02-1 project=B running=1 limit=1
+tick 94 release c02-1
+tick 94 submit c02-2
+tick 94 admit c04-1 project=B running=1 limit=1
+tick 106 release c04-1
+tick 106 submit c04-2
+tick 106 admit c06-1 project=B running=1 limit=1
+tick 118 release c06-1
+tick 118 submit c06-2
+tick 118 admit c08-1 project=B running=1 limit=1
+tick 124 release c08-1
+tick 124 submit c08-2
+tick 124 admit c10-1 project=B running=1 limit=1
+tick 130 release c10-1
+tick 130 submit c10-2
+tick 130 admit c12-1 project=B running=1 limit=1
+tick 139 release c12-1
+tick 139 submit c12-2
+tick 139 admit c14-1 project=B running=1 limit=1
+tick 145 release c14-1
+tick 145 submit c14-2
+tick 145 admit c16-1 project=B running=1 limit=1
+tick 154 release c16-1
+tick 154 submit c16-2
+tick 154 admit c18-1 project=B running=1 limit=1
+tick 166 release c18-1
+tick 166 submit c18-2
+tick 166 admit c20-1 project=B running=1 limit=1
+tick 178 release c20-1
+tick 178 submit c20-2
+tick 178 admit c02-2 project=B running=1 limit=1
+tick 187 release c02-2
+tick 187 submit c02-3
+tick 187 admit c04-2 project=B running=1 limit=1
+tick 196 release c04-2
+tick 196 submit c04-3
+tick 196 admit c06-2 project=B running=1 limit=1
+tick 208 release c06-2
+tick 208 submit c06-3
+tick 208 admit c08-2 project=B running=1 limit=1
+tick 220 release c08-2
+tick 220 submit c08-3
+tick 220 admit c10-2 project=B running=1 limit=1
+tick 226 release c10-2
+tick 226 submit c10-3
+tick 226 admit c12-2 project=B running=1 limit=1
+tick 235 release c12-2
+tick 235 submit c12-3
+tick 235 admit c14-2 project=B running=1 limit=1
+tick 247 release c14-2
+tick 247 submit c14-3
+tick 247 admit c16-2 project=B running=1 limit=1
+tick 253 release c16-2
+tick 253 submit c16-3
+tick 253 admit c18-2 project=B running=1 limit=1
+tick 259 release c18-2
+tick 259 submit c18-3
+tick 259 admit c20-2 project=B running=1 limit=1
+tick 271 release c20-2
+tick 271 submit c20-3
+tick 271 admit c02-3 project=B running=1 limit=1
+tick 280 release c02-3
+tick 280 admit c04-3 project=B running=1 limit=1
+tick 292 release c04-3
+tick 292 admit c06-3 project=B running=1 limit=1
+tick 301 release c06-3
+tick 301 admit c08-3 project=B running=1 limit=1
+tick 310 release c08-3
+tick 310 admit c10-3 project=B running=1 limit=1
+tick 316 release c10-3
+tick 316 admit c12-3 project=B running=1 limit=1
+tick 322 release c12-3
+tick 322 admit c14-3 project=B running=1 limit=1
+tick 331 release c14-3
+tick 331 admit c16-3 project=B running=1 limit=1
+tick 343 release c16-3
+tick 343 admit c18-3 project=B running=1 limit=1
+tick 352 release c18-3
+tick 352 admit c20-3 project=B running=1 limit=1
+tick 361 release c20-3
+=== sim reduce end: makespan=361 max_running=2 starts_over_limit=0 resource_violations=0 started=60 ended=60 ===
+reduce longest wait by project: A=30 B=166
+ok
+test the_workload_is_the_ry01_trace_of_20_clients_857 ... ok
+test twenty_clients_on_one_slot_never_exceed_one_857 ... === sim one_slot begin ===
+tick 0 submit c01-1
+tick 0 submit c02-1
+tick 0 submit c03-1
+tick 0 submit c04-1
+tick 0 submit c05-1
+tick 0 submit c06-1
+tick 0 submit c07-1
+tick 0 submit c08-1
+tick 0 submit c09-1
+tick 0 submit c10-1
+tick 0 submit c11-1
+tick 0 submit c12-1
+tick 0 submit c13-1
+tick 0 submit c14-1
+tick 0 submit c15-1
+tick 0 submit c16-1
+tick 0 submit c17-1
+tick 0 submit c18-1
+tick 0 submit c19-1
+tick 0 submit c20-1
+tick 0 admit c01-1 project=A running=1 limit=1
+tick 4 release c01-1
+tick 4 submit c01-2
+tick 4 admit c03-1 project=A running=1 limit=1
+tick 8 release c03-1
+tick 8 submit c03-2
+tick 8 admit c05-1 project=A running=1 limit=1
+tick 11 release c05-1
+tick 11 submit c05-2
+tick 11 admit c07-1 project=A running=1 limit=1
+tick 14 release c07-1
+tick 14 submit c07-2
+tick 14 admit c09-1 project=A running=1 limit=1
+tick 18 release c09-1
+tick 18 submit c09-2
+tick 18 admit c11-1 project=A running=1 limit=1
+tick 22 release c11-1
+tick 22 submit c11-2
+tick 22 admit c13-1 project=A running=1 limit=1
+tick 24 release c13-1
+tick 24 submit c13-2
+tick 24 admit c15-1 project=A running=1 limit=1
+tick 28 release c15-1
+tick 28 submit c15-2
+tick 28 admit c17-1 project=A running=1 limit=1
+tick 31 release c17-1
+tick 31 submit c17-2
+tick 31 admit c19-1 project=A running=1 limit=1
+tick 35 release c19-1
+tick 35 submit c19-2
+tick 35 admit c01-2 project=A running=1 limit=1
+tick 39 release c01-2
+tick 39 submit c01-3
+tick 39 admit c03-2 project=A running=1 limit=1
+tick 41 release c03-2
+tick 41 submit c03-3
+tick 41 admit c05-2 project=A running=1 limit=1
+tick 44 release c05-2
+tick 44 submit c05-3
+tick 44 admit c07-2 project=A running=1 limit=1
+tick 47 release c07-2
+tick 47 submit c07-3
+tick 47 admit c09-2 project=A running=1 limit=1
+tick 51 release c09-2
+tick 51 submit c09-3
+tick 51 admit c11-2 project=A running=1 limit=1
+tick 54 release c11-2
+tick 54 submit c11-3
+tick 54 admit c13-2 project=A running=1 limit=1
+tick 57 release c13-2
+tick 57 submit c13-3
+tick 57 admit c15-2 project=A running=1 limit=1
+tick 59 release c15-2
+tick 59 submit c15-3
+tick 59 admit c17-2 project=A running=1 limit=1
+tick 61 release c17-2
+tick 61 submit c17-3
+tick 61 admit c19-2 project=A running=1 limit=1
+tick 63 release c19-2
+tick 63 submit c19-3
+tick 63 admit c01-3 project=A running=1 limit=1
+tick 67 release c01-3
+tick 67 admit c03-3 project=A running=1 limit=1
+tick 71 release c03-3
+tick 71 admit c05-3 project=A running=1 limit=1
+tick 74 release c05-3
+tick 74 admit c07-3 project=A running=1 limit=1
+tick 76 release c07-3
+tick 76 admit c09-3 project=A running=1 limit=1
+tick 79 release c09-3
+tick 79 admit c11-3 project=A running=1 limit=1
+tick 83 release c11-3
+tick 83 admit c13-3 project=A running=1 limit=1
+tick 85 release c13-3
+tick 85 admit c15-3 project=A running=1 limit=1
+tick 89 release c15-3
+tick 89 admit c17-3 project=A running=1 limit=1
+tick 93 release c17-3
+tick 93 admit c19-3 project=A running=1 limit=1
+tick 96 release c19-3
+tick 96 admit c02-1 project=B running=1 limit=1
+tick 105 release c02-1
+tick 105 submit c02-2
+tick 105 admit c04-1 project=B running=1 limit=1
+tick 117 release c04-1
+tick 117 submit c04-2
+tick 117 admit c06-1 project=B running=1 limit=1
+tick 129 release c06-1
+tick 129 submit c06-2
+tick 129 admit c08-1 project=B running=1 limit=1
+tick 135 release c08-1
+tick 135 submit c08-2
+tick 135 admit c10-1 project=B running=1 limit=1
+tick 141 release c10-1
+tick 141 submit c10-2
+tick 141 admit c12-1 project=B running=1 limit=1
+tick 150 release c12-1
+tick 150 submit c12-2
+tick 150 admit c14-1 project=B running=1 limit=1
+tick 156 release c14-1
+tick 156 submit c14-2
+tick 156 admit c16-1 project=B running=1 limit=1
+tick 165 release c16-1
+tick 165 submit c16-2
+tick 165 admit c18-1 project=B running=1 limit=1
+tick 177 release c18-1
+tick 177 submit c18-2
+tick 177 admit c20-1 project=B running=1 limit=1
+tick 189 release c20-1
+tick 189 submit c20-2
+tick 189 admit c02-2 project=B running=1 limit=1
+tick 198 release c02-2
+tick 198 submit c02-3
+tick 198 admit c04-2 project=B running=1 limit=1
+tick 207 release c04-2
+tick 207 submit c04-3
+tick 207 admit c06-2 project=B running=1 limit=1
+tick 219 release c06-2
+tick 219 submit c06-3
+tick 219 admit c08-2 project=B running=1 limit=1
+tick 231 release c08-2
+tick 231 submit c08-3
+tick 231 admit c10-2 project=B running=1 limit=1
+tick 237 release c10-2
+tick 237 submit c10-3
+tick 237 admit c12-2 project=B running=1 limit=1
+tick 246 release c12-2
+tick 246 submit c12-3
+tick 246 admit c14-2 project=B running=1 limit=1
+tick 258 release c14-2
+tick 258 submit c14-3
+tick 258 admit c16-2 project=B running=1 limit=1
+tick 264 release c16-2
+tick 264 submit c16-3
+tick 264 admit c18-2 project=B running=1 limit=1
+tick 270 release c18-2
+tick 270 submit c18-3
+tick 270 admit c20-2 project=B running=1 limit=1
+tick 282 release c20-2
+tick 282 submit c20-3
+tick 282 admit c02-3 project=B running=1 limit=1
+tick 291 release c02-3
+tick 291 admit c04-3 project=B running=1 limit=1
+tick 303 release c04-3
+tick 303 admit c06-3 project=B running=1 limit=1
+tick 312 release c06-3
+tick 312 admit c08-3 project=B running=1 limit=1
+tick 321 release c08-3
+tick 321 admit c10-3 project=B running=1 limit=1
+tick 327 release c10-3
+tick 327 admit c12-3 project=B running=1 limit=1
+tick 333 release c12-3
+tick 333 admit c14-3 project=B running=1 limit=1
+tick 342 release c14-3
+tick 342 admit c16-3 project=B running=1 limit=1
+tick 354 release c16-3
+tick 354 admit c18-3 project=B running=1 limit=1
+tick 363 release c18-3
+tick 363 admit c20-3 project=B running=1 limit=1
+tick 372 release c20-3
+=== sim one_slot end: makespan=372 max_running=1 starts_over_limit=0 resource_violations=0 started=60 ended=60 ===
+one_slot longest wait by project: A=31 B=177
+ok
+test twenty_clients_on_two_slots_never_exceed_two_857 ... === sim two_slots begin ===
+tick 0 submit c01-1
+tick 0 submit c02-1
+tick 0 submit c03-1
+tick 0 submit c04-1
+tick 0 submit c05-1
+tick 0 submit c06-1
+tick 0 submit c07-1
+tick 0 submit c08-1
+tick 0 submit c09-1
+tick 0 submit c10-1
+tick 0 submit c11-1
+tick 0 submit c12-1
+tick 0 submit c13-1
+tick 0 submit c14-1
+tick 0 submit c15-1
+tick 0 submit c16-1
+tick 0 submit c17-1
+tick 0 submit c18-1
+tick 0 submit c19-1
+tick 0 submit c20-1
+tick 0 admit c01-1 project=A running=1 limit=2
+tick 0 admit c03-1 project=A running=2 limit=2
+tick 4 release c01-1
+tick 4 submit c01-2
+tick 4 release c03-1
+tick 4 submit c03-2
+tick 4 admit c05-1 project=A running=1 limit=2
+tick 4 admit c07-1 project=A running=2 limit=2
+tick 7 release c05-1
+tick 7 submit c05-2
+tick 7 release c07-1
+tick 7 submit c07-2
+tick 7 admit c09-1 project=A running=1 limit=2
+tick 7 admit c11-1 project=A running=2 limit=2
+tick 11 release c09-1
+tick 11 submit c09-2
+tick 11 release c11-1
+tick 11 submit c11-2
+tick 11 admit c13-1 project=A running=1 limit=2
+tick 11 admit c15-1 project=A running=2 limit=2
+tick 13 release c13-1
+tick 13 submit c13-2
+tick 13 admit c17-1 project=A running=2 limit=2
+tick 15 release c15-1
+tick 15 submit c15-2
+tick 15 admit c19-1 project=A running=2 limit=2
+tick 16 release c17-1
+tick 16 submit c17-2
+tick 16 admit c01-2 project=A running=2 limit=2
+tick 19 release c19-1
+tick 19 submit c19-2
+tick 19 admit c03-2 project=A running=2 limit=2
+tick 20 release c01-2
+tick 20 submit c01-3
+tick 20 admit c05-2 project=A running=2 limit=2
+tick 21 release c03-2
+tick 21 submit c03-3
+tick 21 admit c07-2 project=A running=2 limit=2
+tick 23 release c05-2
+tick 23 submit c05-3
+tick 23 admit c09-2 project=A running=2 limit=2
+tick 24 release c07-2
+tick 24 submit c07-3
+tick 24 admit c11-2 project=A running=2 limit=2
+tick 27 release c09-2
+tick 27 submit c09-3
+tick 27 release c11-2
+tick 27 submit c11-3
+tick 27 admit c13-2 project=A running=1 limit=2
+tick 27 admit c15-2 project=A running=2 limit=2
+tick 29 release c15-2
+tick 29 submit c15-3
+tick 29 admit c17-2 project=A running=2 limit=2
+tick 30 release c13-2
+tick 30 submit c13-3
+tick 30 admit c19-2 project=A running=2 limit=2
+tick 31 release c17-2
+tick 31 submit c17-3
+tick 31 admit c01-3 project=A running=2 limit=2
+tick 32 release c19-2
+tick 32 submit c19-3
+tick 32 admit c03-3 project=A running=2 limit=2
+tick 35 release c01-3
+tick 35 admit c05-3 project=A running=2 limit=2
+tick 36 release c03-3
+tick 36 admit c07-3 project=A running=2 limit=2
+tick 38 release c05-3
+tick 38 release c07-3
+tick 38 admit c09-3 project=A running=1 limit=2
+tick 38 admit c11-3 project=A running=2 limit=2
+tick 41 release c09-3
+tick 41 admit c15-3 project=A running=2 limit=2
+tick 42 release c11-3
+tick 42 admit c13-3 project=A running=2 limit=2
+tick 44 release c13-3
+tick 44 admit c17-3 project=A running=2 limit=2
+tick 45 release c15-3
+tick 45 admit c19-3 project=A running=2 limit=2
+tick 48 release c17-3
+tick 48 release c19-3
+tick 48 admit c02-1 project=B running=1 limit=2
+tick 48 admit c04-1 project=B running=2 limit=2
+tick 57 release c02-1
+tick 57 submit c02-2
+tick 57 admit c06-1 project=B running=2 limit=2
+tick 60 release c04-1
+tick 60 submit c04-2
+tick 60 admit c08-1 project=B running=2 limit=2
+tick 66 release c08-1
+tick 66 submit c08-2
+tick 66 admit c10-1 project=B running=2 limit=2
+tick 69 release c06-1
+tick 69 submit c06-2
+tick 69 admit c12-1 project=B running=2 limit=2
+tick 72 release c10-1
+tick 72 submit c10-2
+tick 72 admit c14-1 project=B running=2 limit=2
+tick 78 release c12-1
+tick 78 submit c12-2
+tick 78 release c14-1
+tick 78 submit c14-2
+tick 78 admit c16-1 project=B running=1 limit=2
+tick 78 admit c18-1 project=B running=2 limit=2
+tick 87 release c16-1
+tick 87 submit c16-2
+tick 87 admit c20-1 project=B running=2 limit=2
+tick 90 release c18-1
+tick 90 submit c18-2
+tick 90 admit c02-2 project=B running=2 limit=2
+tick 99 release c02-2
+tick 99 submit c02-3
+tick 99 release c20-1
+tick 99 submit c20-2
+tick 99 admit c04-2 project=B running=1 limit=2
+tick 99 admit c08-2 project=B running=2 limit=2
+tick 108 release c04-2
+tick 108 submit c04-3
+tick 108 admit c06-2 project=B running=2 limit=2
+tick 111 release c08-2
+tick 111 submit c08-3
+tick 111 admit c10-2 project=B running=2 limit=2
+tick 117 release c10-2
+tick 117 submit c10-3
+tick 117 admit c12-2 project=B running=2 limit=2
+tick 120 release c06-2
+tick 120 submit c06-3
+tick 120 admit c14-2 project=B running=2 limit=2
+tick 126 release c12-2
+tick 126 submit c12-3
+tick 126 admit c16-2 project=B running=2 limit=2
+tick 132 release c14-2
+tick 132 submit c14-3
+tick 132 release c16-2
+tick 132 submit c16-3
+tick 132 admit c18-2 project=B running=1 limit=2
+tick 132 admit c20-2 project=B running=2 limit=2
+tick 138 release c18-2
+tick 138 submit c18-3
+tick 138 admit c02-3 project=B running=2 limit=2
+tick 144 release c20-2
+tick 144 submit c20-3
+tick 144 admit c04-3 project=B running=2 limit=2
+tick 147 release c02-3
+tick 147 admit c08-3 project=B running=2 limit=2
+tick 156 release c04-3
+tick 156 release c08-3
+tick 156 admit c10-3 project=B running=1 limit=2
+tick 156 admit c06-3 project=B running=2 limit=2
+tick 162 release c10-3
+tick 162 admit c12-3 project=B running=2 limit=2
+tick 165 release c06-3
+tick 165 admit c14-3 project=B running=2 limit=2
+tick 168 release c12-3
+tick 168 admit c16-3 project=B running=2 limit=2
+tick 174 release c14-3
+tick 174 admit c18-3 project=B running=2 limit=2
+tick 180 release c16-3
+tick 180 admit c20-3 project=B running=2 limit=2
+tick 183 release c18-3
+tick 189 release c20-3
+=== sim two_slots end: makespan=189 max_running=2 starts_over_limit=0 resource_violations=0 started=60 ended=60 ===
+two_slots longest wait by project: A=15 B=87
+ok
+test two_projects_with_equal_demand_get_equal_turns_857 ... ok
+test with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857 ... negative control, aging off: the large job started at tick 201, the stream ended at tick 199
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.39s
+
+   Doc-tests busfactory_rigyard_admission
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+depot: succeeded
