@@ -1,0 +1,146 @@
+depot: packed 3296 files, 22745999 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3296 files, luggage a2c0caeaab7a457f5f8a322488dc7f4137a8c5615945fab592180269462d7f55 (already there)
+depot: passenger 01a2c221-5edb-7605-aff5-7cc68b2b8946
+depot: submitted
+depot: running on macbook (arm64)
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded crypto-common v0.1.7
+  Downloaded errno v0.3.14
+  Downloaded cfg_aliases v0.2.2
+  Downloaded cpufeatures v0.2.17
+  Downloaded cfg-if v1.0.5
+  Downloaded bitflags v2.13.2
+  Downloaded dyn-clone v1.0.20
+  Downloaded block-buffer v0.10.4
+  Downloaded digest v0.10.7
+  Downloaded cc v1.11.1
+  Downloaded thiserror-impl v2.0.21
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded itoa v1.0.18
+  Downloaded version_check v0.9.5
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded generic-array v0.14.7
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded pkg-config v0.3.34
+  Downloaded sha2 v0.10.9
+  Downloaded fallible-iterator v0.3.0
+  Downloaded thiserror v2.0.21
+  Downloaded tempfile v3.27.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded proc-macro2 v1.0.107
+  Downloaded getrandom v0.4.3
+  Downloaded zmij v1.0.23
+  Downloaded signal-hook v0.3.18
+  Downloaded serde_core v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded fastrand v2.5.0
+  Downloaded smallvec v1.16.5
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded foldhash v0.2.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded shlex v2.0.1
+  Downloaded schemars_derive v1.2.3
+  Downloaded ref-cast v1.0.27
+  Downloaded quote v1.0.47
+  Downloaded uuid v1.29.2
+  Downloaded serde v1.0.230
+  Downloaded typenum v1.20.1
+  Downloaded schemars v1.2.3
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded hashbrown v0.17.1
+  Downloaded memchr v2.8.3
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded nix v0.31.3
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cfg-if v1.0.5
+   Compiling cc v1.11.1
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling bitflags v2.13.2
+   Compiling getrandom v0.4.3
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde v1.0.230
+   Compiling ref-cast v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.30.0
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling cfg_aliases v0.2.2
+   Compiling memchr v2.8.3
+   Compiling nix v0.31.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling errno v0.3.14
+   Compiling cpufeatures v0.2.17
+   Compiling signal-hook v0.3.18
+   Compiling dyn-clone v1.0.20
+   Compiling smallvec v1.16.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling rustix v1.1.6
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.8
+   Compiling uuid v1.29.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c221-5edc-75a5-ac47-b6b90ce443ee/src/crates/busfactory-rigyard-journal)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c221-5edc-75a5-ac47-b6b90ce443ee/src/crates/busfactory-rigyard-offrig)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.22s
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c221-5edc-75a5-ac47-b6b90ce443ee/src/crates/busfactory-rigyard-offrig)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+     Running tests/settle_order_861.rs (/tmp/depot/01a2c221-5edc-75a5-ac47-b6b90ce443ee/target/debug/deps/settle_order_861-1728691a547179c4)
+
+running 1 test
+test the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861 ... FAILED
+
+failures:
+
+---- the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861 stdout ----
+
+thread 'the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861' panicked at crates/busfactory-rigyard-offrig/tests/settle_order_861.rs:200:5:
+the handle said Finished before the receipt existed in runs [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] of 24
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 6.81s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test settle_order_861`
+depot: collecting: the command ended; waiting for its container to stop
+depot: failed
+depot: passenger 01a2c221-5edb-7605-aff5-7cc68b2b8946 ended failed 
