@@ -1,0 +1,41 @@
+{
+  "source": "depot:local",
+  "depot_journal_version": 100,
+  "passengers_in": 7,
+  "trips_in": 7,
+  "trips_with_report_in": 0,
+  "trips_by_state": {
+    "cancel_requested": 1,
+    "cancelled": 1,
+    "failed": 1,
+    "outcome_unknown": 1,
+    "queued": 1,
+    "running": 1,
+    "succeeded": 1
+  },
+  "jobs_out": 7,
+  "attempts_out": 6,
+  "receipts_out": 6,
+  "already_imported": 0,
+  "downgraded_to_unknown": 0,
+  "receipts_by_class": {
+    "cancelled": 1,
+    "command_failed": 1,
+    "succeeded": 1,
+    "unknown": 3
+  },
+  "not_imported_rows": {
+    "audit": 1,
+    "buses": 3,
+    "cache_destroyed": 0,
+    "cache_forgotten_buses": 0,
+    "cache_key_buses": 0,
+    "cache_keys": 0,
+    "cooling": 0,
+    "events": 23,
+    "logs": 0,
+    "luggage": 0,
+    "roster": 0
+  },
+  "refused": []
+}

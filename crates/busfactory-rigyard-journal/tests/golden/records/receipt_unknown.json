@@ -1,0 +1,47 @@
+{
+  "artifacts": {
+    "files": [],
+    "left_out": [],
+    "missing": [],
+    "write_back": "not_applicable"
+  },
+  "attempt_id": "01900000-0000-7000-8000-00000000006b",
+  "created_ms": 9500,
+  "digest": "sha256:3de7f293663702f9c97714bf82538520bd128e1390218a3e64dc099b8dd56aed",
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "launch": null,
+  "logs": [],
+  "outcome": {
+    "class": "unknown",
+    "command_exit_code": null,
+    "end_evidence": "none",
+    "error_code": null,
+    "message": null,
+    "oom": "none",
+    "raw_exit": null,
+    "signal": null,
+    "unknown_reason": "crash_recovery"
+  },
+  "previous_digest": null,
+  "revision": 1,
+  "schema_version": "1.0",
+  "signature": null,
+  "target": {
+    "arch": "amd64",
+    "id": null,
+    "kind": "local",
+    "name": "this-host"
+  },
+  "timings": {
+    "cancel_requested_ms": null,
+    "ended_ms": null,
+    "intent_ms": 2000,
+    "launched_ms": null,
+    "started_ms": null,
+    "submitted_ms": 1000
+  },
+  "usage": {
+    "cpu_usec": 12000000,
+    "peak_memory_bytes": 1073741824
+  }
+}

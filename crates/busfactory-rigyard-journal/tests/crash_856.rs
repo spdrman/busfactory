@@ -283,3 +283,14 @@ fn extra_revisions(journal: &Journal) -> usize {
     }
     extra
 }
+
+#[test]
+#[ignore]
+fn print_points() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run_child(dir.path(), None).success());
+    print!(
+        "=== kill-points.txt\n{}=== end\n",
+        std::fs::read_to_string(dir.path().join("points.txt")).unwrap()
+    );
+}

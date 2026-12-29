@@ -158,7 +158,10 @@ async fn a_journal_filled_through_the_fake_backend_imports_with_counts_in_and_ou
     );
     assert_eq!(
         pretty(&report),
-        std::fs::read_to_string(golden).unwrap_or_else(|_| panic!("golden file missing: {golden}")),
+        std::fs::read_to_string(golden).unwrap_or_else(|_| panic!(
+            "golden file missing: {golden}\n=== report\n{}=== end",
+            pretty(&report)
+        )),
         "{}",
         pretty(&report)
     );

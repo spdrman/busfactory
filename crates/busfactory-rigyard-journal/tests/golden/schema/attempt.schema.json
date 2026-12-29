@@ -1,0 +1,256 @@
+{
+  "$defs": {
+    "AppliedLimits": {
+      "properties": {
+        "cpu_period_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_quota_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_max_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_swap_max_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pids_max": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Arch": {
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "AttemptPhase": {
+      "enum": [
+        "intent_written",
+        "launch_confirmed",
+        "closed"
+      ],
+      "type": "string"
+    },
+    "DispatchIntent": {
+      "properties": {
+        "host_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recorded_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reservation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "recorded_ms",
+        "target"
+      ],
+      "type": "object"
+    },
+    "HostLimit": {
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit_in_force": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running_before": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "generation",
+        "limit_in_force",
+        "running_before"
+      ],
+      "type": "object"
+    },
+    "LaunchFacts": {
+      "properties": {
+        "applied_limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppliedLimits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "launched_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "launched_ms"
+      ],
+      "type": "object"
+    },
+    "Target": {
+      "properties": {
+        "arch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "enum": [
+        "local",
+        "offrig",
+        "depot_bus",
+        "unplaced"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "attempt_id": {
+      "type": "string"
+    },
+    "closed_ms": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "held": {
+      "type": "boolean"
+    },
+    "intent": {
+      "$ref": "#/$defs/DispatchIntent"
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "launch": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LaunchFacts"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "number": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "phase": {
+      "$ref": "#/$defs/AttemptPhase"
+    },
+    "schema_version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "attempt_id",
+    "job_id",
+    "number",
+    "phase",
+    "intent",
+    "held"
+  ],
+  "title": "Attempt",
+  "type": "object"
+}

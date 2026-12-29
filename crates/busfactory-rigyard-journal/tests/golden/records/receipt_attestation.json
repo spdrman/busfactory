@@ -1,0 +1,78 @@
+{
+  "artifacts": {
+    "files": [
+      {
+        "digest": "sha256:845e91831319e89c4d656bdb80c278ac09a7230d61e5dfd2e1b1fbb436ac8917",
+        "name": "target/report.json",
+        "size": 2048
+      }
+    ],
+    "left_out": [
+      "target/debug",
+      "node_modules"
+    ],
+    "missing": [],
+    "write_back": "applied"
+  },
+  "attempt_id": "01900000-0000-7000-8000-00000000006d",
+  "created_ms": 9500,
+  "digest": "sha256:f2c31086ded0506569bea13ec2f103e00b24e504acc778a3f253a36e00aa3291",
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "launch": {
+    "applied_limits": {
+      "cpu_period_us": 100000,
+      "cpu_quota_us": 300000,
+      "memory_max_bytes": 6442450944,
+      "memory_swap_max_bytes": 0,
+      "pids_max": 4096
+    },
+    "handle": "wrapper-4242",
+    "image_digest": "sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d",
+    "launched_ms": 2500
+  },
+  "logs": [
+    {
+      "bytes": 4096,
+      "digest": "sha256:836ff184e7b41b1e13cb5fd89fa1de98dbbab99e9d2918913ff43b86a5c7c213",
+      "stream": "combined",
+      "truncated": false
+    }
+  ],
+  "outcome": {
+    "class": "succeeded",
+    "command_exit_code": 0,
+    "end_evidence": "runtime_report",
+    "error_code": null,
+    "message": null,
+    "oom": "none",
+    "raw_exit": null,
+    "signal": null,
+    "unknown_reason": null
+  },
+  "previous_digest": null,
+  "revision": 1,
+  "schema_version": "1.0",
+  "signature": {
+    "alg": "ed25519",
+    "key_id": "coordinator-1",
+    "value": "c2lnbmF0dXJlLXBsYWNlaG9sZGVyLW5vdC1hLXJlYWwtc2lnbmF0dXJl"
+  },
+  "target": {
+    "arch": "arm64",
+    "id": "0b7e4f1e-0000-4000-8000-000000000001",
+    "kind": "depot_bus",
+    "name": "bus-arm-1"
+  },
+  "timings": {
+    "cancel_requested_ms": null,
+    "ended_ms": 9000,
+    "intent_ms": 2000,
+    "launched_ms": 2500,
+    "started_ms": 3000,
+    "submitted_ms": 1000
+  },
+  "usage": {
+    "cpu_usec": 12000000,
+    "peak_memory_bytes": 1073741824
+  }
+}
