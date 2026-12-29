@@ -29,6 +29,6 @@ Lines 2 to 4 are unchanged (PASS, as in README.md).
 
 ## WRAPPER-CHECK
 
-In `cutover_860.rs`, all test support: `real_patched` (reuse, two tests), `Probed` (grouping of the five values one probe returns), `Host::real` (reuse, two starts), `Host::real_slot` (reuse, 4 starts per probe), `Host::probe_both_doors` (one caller, `real_door_matrix`: it is the probe the line asks for and it needs `real_slot`; kept as the single named action, inline it if you prefer), `real_native_start` and `real_rigyard_start` (reuse, passed as the two starts), `real_door_matrix` (reuse, two callers). Clippy was not run on this change.
+In `cutover_860.rs`, all test support: `real_patched` (reuse, two tests), `real_patched` (reuse, two tests), `Host::real` (reuse, two starts), `Host::real_slot` (called for both doors, one fn for what differs only by the hook), `real_native_start` and `real_rigyard_start` (reuse, passed as the two starts), `real_door_matrix` (reuse, two callers). I inlined the one-caller `Probed` and `probe_both_doors` into `real_door_matrix`. Clippy was not run on this change.
 
 No UI, so no contrast figures.

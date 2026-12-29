@@ -928,14 +928,6 @@ fn real_patched() -> Option<PathBuf> {
     .map(|(_, bin)| bin.clone())
 }
 
-struct Probed {
-    native_exit: Option<i32>,
-    hooked_exits: Vec<Option<i32>>,
-    admits: usize,
-    most_running: usize,
-    started: Vec<String>,
-}
-
 impl Host {
     fn real(self, patched: &Path) -> Host {
         let bin = self.rig.dir.path().join("bin/wave-factory");
@@ -978,42 +970,6 @@ impl Host {
         }
         command.spawn().unwrap()
     }
-
-    fn probe_both_doors(&self) -> Probed {
-        let log = self.rig.dir.path().join("probe.log");
-        let before = self.rig.events("ADMIT");
-        let mut native = self.real_slot(false, "native", &log);
-        let mut hooked: Vec<Child> = (1..=3)
-            .map(|n| self.real_slot(true, &format!("hooked{n}"), &log))
-            .collect();
-        let code = |child: &mut Child| child.wait().unwrap().code();
-        let native_exit = code(&mut native);
-        let hooked_exits = hooked.iter_mut().map(code).collect();
-        let lines: Vec<String> = fs::read_to_string(&log)
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect();
-        let (mut running, mut most_running) = (0usize, 0usize);
-        for line in &lines {
-            match line.chars().next() {
-                Some('S') => running += 1,
-                Some('E') => running = running.saturating_sub(1),
-                _ => {}
-            }
-            most_running = most_running.max(running);
-        }
-        Probed {
-            native_exit,
-            hooked_exits,
-            admits: self.rig.events("ADMIT") - before,
-            most_running,
-            started: lines
-                .iter()
-                .filter_map(|line| line.strip_prefix("S ").map(String::from))
-                .collect(),
-        }
-    }
 }
 
 fn real_native_start(patched: &Path) -> Host {
@@ -1044,27 +1000,44 @@ fn real_door_matrix(start: fn(&Path) -> Host, to: &str, name: &str, patched: &Pa
         let label = killed_label(&out);
         let owner_then = host.custody();
         let closed_then = host.closed();
-        let probed = host.probe_both_doors();
+        let log = host.rig.dir.path().join("probe.log");
+        let admits_before = host.rig.events("ADMIT");
+        let mut native = host.real_slot(false, "native", &log);
+        let mut hooked: Vec<Child> = (1..=3)
+            .map(|k| host.real_slot(true, &format!("hooked{k}"), &log))
+            .collect();
+        let code = |child: &mut Child| child.wait().unwrap().code();
+        let native_exit = code(&mut native);
+        let hooked_exits: Vec<Option<i32>> = hooked.iter_mut().map(code).collect();
+        let lines: Vec<String> = fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect();
+        let (mut running, mut most_running) = (0usize, 0usize);
+        for line in &lines {
+            match line.chars().next() {
+                Some('S') => running += 1,
+                Some('E') => running = running.saturating_sub(1),
+                _ => {}
+            }
+            most_running = most_running.max(running);
+        }
+        let admits = host.rig.events("ADMIT") - admits_before;
+        let native_started = lines.iter().any(|line| line == "S native");
         let owner_after = host.custody().expect("owner recorded");
         let switched_on = switch::is_on(&host.rig.state(), &host.alpha.to_string_lossy());
         let at = format!("{name} at {n} ({label})");
 
-        assert_eq!(probed.native_exit, Some(0), "{at}: the native door");
-        assert!(probed.started.contains(&"native".to_string()), "{at}");
+        assert_eq!(native_exit, Some(0), "{at}: the native door");
+        assert!(native_started, "{at}");
         assert!(
-            probed
-                .hooked_exits
-                .iter()
-                .all(|c| matches!(c, Some(0) | Some(75))),
+            hooked_exits.iter().all(|c| matches!(c, Some(0) | Some(75))),
             "{at}: {:?}",
-            probed.hooked_exits
+            hooked_exits
         );
-        assert!(
-            probed.most_running <= 2,
-            "{at}: {} ran at once",
-            probed.most_running
-        );
-        if probed.admits > 0 {
+        assert!(most_running <= 2, "{at}: {} ran at once", most_running);
+        if admits > 0 {
             assert_eq!(
                 owner_after.owner,
                 Owner::Rigyard,
@@ -1072,19 +1045,12 @@ fn real_door_matrix(start: fn(&Path) -> Host, to: &str, name: &str, patched: &Pa
             );
         }
         if owner_after.owner == Owner::Native {
-            assert_eq!(
-                probed.admits, 0,
-                "{at}: the ledger admitted under a native owner"
-            );
+            assert_eq!(admits, 0, "{at}: the ledger admitted under a native owner");
         }
         if owner_after.owner == Owner::Rigyard && switched_on {
-            let ran = probed
-                .hooked_exits
-                .iter()
-                .filter(|c| **c == Some(0))
-                .count();
+            let ran = hooked_exits.iter().filter(|c| **c == Some(0)).count();
             assert_eq!(
-                probed.admits, ran,
+                admits, ran,
                 "{at}: every hooked start went through the ledger"
             );
         }
@@ -1097,13 +1063,13 @@ fn real_door_matrix(start: fn(&Path) -> Host, to: &str, name: &str, patched: &Pa
         );
         println!(
             "EVIDENCE real {name} step {n}: killed at {label} | owner file then {owner_then:?} closed {closed_then} | native door exit {:?} started {} | hooked exits {:?} | ledger admits {} | owner after {} generation {} | most running at once {} | ledger active 0, replay empty",
-            probed.native_exit,
-            probed.started.contains(&"native".to_string()),
-            probed.hooked_exits,
-            probed.admits,
+            native_exit,
+            native_started,
+            hooked_exits,
+            admits,
             owner_after.owner,
             owner_after.generation,
-            probed.most_running,
+            most_running,
         );
         rows += 1;
     }
