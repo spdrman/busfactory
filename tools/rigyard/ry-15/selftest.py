@@ -25,8 +25,9 @@ GATE_CASES = [("fresh", "holds", "holds"), ("input_changed_after_exit_zero", "re
               ("policy_changed", "rejected", "rejected"), ("step_missing", "rejected", "rejected")]
 
 
-def lines(arms, reps=5, change=None, rung="3", control=1, sha=SHA, gate_unchecked=0, gate=True, gate_cases=None):
-    out = ["PILOT|protocol|-|0|sha256|" + sha, "PILOT|control|gate|0|always_holds_caught|" + str(control)]
+def lines(arms, reps=5, change=None, rung="3", control=1, sha=SHA, gate_unchecked=0, gate=True, gate_cases=None, overload_control=1):
+    out = ["PILOT|protocol|-|0|sha256|" + sha, "PILOT|control|gate|0|always_holds_caught|" + str(control),
+           "PILOT|control|overload|0|overload_seen|" + str(overload_control)]
     for arm, phases in arms.items():
         out.append("PILOT|%s|meta|0|rung|%s" % (arm, rung))
         for phase in phases:
@@ -124,6 +125,9 @@ check("a gate result that skipped the recheck blocks rollout", blocked_by(result
 
 result = judge(lines(everything(), control=0))
 check("a recheck that cannot be told from always-holds blocks rollout", blocked_by(result, "negative_control"), result["causes"])
+
+result = judge(lines(everything(), overload_control=0))
+check("a count that cannot see an overload blocks rollout", blocked_by(result, "negative_control"), result["causes"])
 
 result = judge(lines(everything(), sha="0" * 64))
 check("a log run against another protocol blocks rollout", blocked_by(result, "protocol_sha256"), result["causes"])
