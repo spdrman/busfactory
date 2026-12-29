@@ -1,0 +1,15 @@
+[package]
+name = "busfactory-rigyard-compat"
+description = "Rigyard's local drop-in compatibility suite: the same inputs through native Wave Factory and through Rigyard, with one verdict for every line of gate L"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+busfactory-rigyard-admission = { path = "../busfactory-rigyard-admission" }
+busfactory-rigyard-wf = { path = "../busfactory-rigyard-wf" }
+serde_json = "1"
+tempfile = "3"
