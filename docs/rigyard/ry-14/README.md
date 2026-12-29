@@ -8,7 +8,7 @@ Builds on #897, so it merges together with #897, #898, #896 and the others you r
 
 | Line | Verdict | Evidence |
 |---|---|---|
-| Every L item has a native result, a Rigyard result and a verdict | PASS (the matrix is complete: 29 PASS, 2 GAP named, 5 UNPROVEN named) | `matrix.csv`, depot passenger 01a2c1c0-0b6b-723f-88e2-2517e53304ee (`evidence/depot-run-5.log`): 27 tests ok, 2 docs tests ok |
+| Every L item has a native result, a Rigyard result and a verdict | PASS (the matrix is complete: 31 PASS, 5 UNPROVEN named; the two GAP rows G01 and G02 are closed as L26 and L27) | `matrix.csv`, depot passenger 01a2c1c0-0b6b-723f-88e2-2517e53304ee (`evidence/depot-run-5.log`): 27 tests ok, 2 docs tests ok |
 | 20 clients: admitted concurrency never above the limit; after a reduction to one slot no new start until running is below one | PASS | L02 (peak 2 by log and by /proc sampling, both worlds, 20 of 20 ended, ledger check empty), L03 (machine set and hand edit; Rigyard 0 starts while one ran, native started 1, recorded as G06) |
 | Timed lines listed under B2 and UNPROVEN | PASS (listed, not run) | T01, T02 in `matrix.csv`; MERCURY ask below |
 | OOM counters zero for admitted work or attributed to the right job | PASS for zero, UNPROVEN for attribution | L05: host wide `oom_kill` moved by 0 in both worlds; attribution needs hard limits (L06b, #882) |
@@ -38,7 +38,7 @@ The `rigyard` CLI and the Wave Factory adapter, pointed at one ledger, see one h
 They made two hosts (G13): the CLI took its host id from /etc/machine-id or boot_id, the adapter from machine-id, dbus machine-id or the host name, so a CLI job did not see the Wave Factory clients. By default they also open two different ledgers (G01).
 
 ## Proposed solution
-G13 is fixed in this PR (`state.rs`, three lines, L24 passes with one host in the ledger). For G01 I propose the CLI default home becomes the adapter state folder, or the other way round; I left it as a named gap with the supported setting `RIGYARD_HOME`. G02 (the installer applies only the admission patch) stays open as RY-12 named it.
+G13 is fixed in this PR (`state.rs`, three lines, L24 passes with one host in the ledger). G01 and G02 are closed in the follow-up PR for #864, #865 and #866: the adapter's folder and the CLI's default are now one folder (`busfactory_rigyard_admission::host::state_home`), the host id comes from one function in the same place, and the installer applies both patches (L26, L27).
 
 ## Alternatives
 For G01, keep two ledgers and have the CLI refuse to start a job while the adapter ledger shows full slots. That keeps the folders apart but needs the CLI to read the adapter ledger. For G13, ask the adapter to use the CLI list; I chose the CLI side because the adapter list matches what Wave Factory itself reads.

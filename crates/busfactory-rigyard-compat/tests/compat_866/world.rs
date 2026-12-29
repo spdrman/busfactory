@@ -268,6 +268,11 @@ impl World {
                         .join("../busfactory-rigyard-wf/patch/wave-factory-admit.patch"),
                 )
                 .unwrap(),
+                feed_patch_sha: install::sha256_file(
+                    &Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../busfactory-rigyard-wf/patch/wave-factory-queue-feed.patch"),
+                )
+                .unwrap(),
                 patched_sha: install::sha256_file(&wf).unwrap(),
                 unpatched_sha: Some(
                     install::sha256_file(&world.base.join("bin/wave-factory.unpatched")).unwrap(),
@@ -355,9 +360,9 @@ impl World {
 
     pub fn state(&self) -> PathBuf {
         if self.xdg {
-            self.base.join("state/rigyard/wf")
+            self.base.join("state/rigyard")
         } else {
-            self.home().join(".local/state/rigyard/wf")
+            self.home().join(".local/state/rigyard")
         }
     }
 

@@ -1,0 +1,62 @@
+depot: packed 3493 files, 24825954 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3493 files, luggage a465a0106f03197ccd327a4ee039a9e8e6680a401e58dfffb7f4be73526b6890
+depot: passenger 01a2c376-c71b-71b3-8614-cab903cca798
+depot: queued: number 13 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 2%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 13 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 86% busy, pressure 9%)
+depot: queued: number 11 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 84% busy, pressure 9%)
+depot: queued: number 10 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 1%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 10 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 9 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1) (held back: colima cpu 82% busy, pressure 9%)
+depot: submitted
+depot: running on macbook (arm64)
+=== verify, wf suites, workspace guard
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.47s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.85s
+=== cli and admission crates, wf cutover
+/tmp/cli.log:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+/tmp/cli.log:test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+/tmp/cli.log:test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.24s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.32s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.40s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.43s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.51s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.54s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.55s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.57s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.51s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.51s
+/tmp/cli.log:test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.34s
+/tmp/cli.log:test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.94s
+/tmp/cli.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.91s
+/tmp/cli.log:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+/tmp/cli.log:test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+/tmp/cli.log:test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+/tmp/cli.log:test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+/tmp/cli.log:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cli.log:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+/tmp/cutover.log:test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.63s
+=== clippy
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.91s
+status 0
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+done 0

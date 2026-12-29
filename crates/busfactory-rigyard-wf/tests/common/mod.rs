@@ -39,7 +39,7 @@ impl Rig {
     }
 
     pub fn state(&self) -> PathBuf {
-        self.dir.path().join("state/rigyard/wf")
+        self.dir.path().join("state/rigyard")
     }
 
     pub fn machine_toml(&self) -> PathBuf {

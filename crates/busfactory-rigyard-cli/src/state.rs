@@ -19,13 +19,7 @@ pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("RIGYARD_HOME").filter(|v| !v.is_empty()) {
         return dir.into();
     }
-    if let Some(dir) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir).join("rigyard");
-    }
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".local/state/rigyard")
+    busfactory_rigyard_admission::host::state_home()
 }
 
 fn fixed_tick() -> Option<Tick> {
@@ -86,21 +80,11 @@ impl State {
                     "cannot read the memory of this machine; set RIGYARD_MEMORY_BYTES",
                 )
             })?;
-        let machine_id = [
-            "/etc/machine-id",
-            "/var/lib/dbus/machine-id",
-            "/proc/sys/kernel/hostname",
-        ]
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .map(|s| s.trim().to_owned())
-        .find(|s| !s.is_empty())
-        .unwrap_or_else(|| LOCAL.to_owned());
         let tick = tick();
         self.ledger.record_probe(
             LOCAL,
             &ProbeResult::Reported(Probe {
-                machine_id,
+                machine_id: busfactory_rigyard_admission::host::machine_id(),
                 taken: tick,
                 nano_cpus: (cpus * 1_000_000_000.0) as u64,
                 memory_bytes,

@@ -1,0 +1,94 @@
+depot: packed 3491 files, 24823300 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3491 files, luggage 0fea1557a543cb5cf1b3a9bb8d918b20dbb78b701fe0ee518b0dc7b58e3dbcda (already there)
+depot: passenger 01a2c35a-64a1-7067-990b-ed5f5923f16b
+depot: queued: number 16 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 13 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 1%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 12 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 1%); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 10 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+depot: running on macbook (arm64)
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+    Finished `release` profile [optimized] target(s) in 25.69s
+native build: cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.29s
+     Running unittests src/lib.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/busfactory_rigyard_wf-34cac0188035457f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-wf.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/rigyard_wf-781eacebd22f0070)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-wf-admit.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/rigyard_wf_admit-c031df340e2b56d3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/admit_859.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/admit_859-421deebaed4b3edc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+     Running tests/cutover_860.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/cutover_860-f8170a6000b98d03)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/device_864.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/device_864-90080c256a227d7c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/install_859.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/install_859-b8f61bb4de9b1e82)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/settings_859.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/settings_859-52b1947dda991134)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/switch_859.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/switch_859-5efdd57f0d8ff8fe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/wf_859.rs (/tmp/depot/01a2c35a-64a1-7067-990b-ed60c4ab34db/target/debug/deps/wf_859-eaa76a048d9c0020)
+
+running 1 test
+test the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866 ... 
+thread 'the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866' panicked at crates/busfactory-rigyard-wf/tests/wf_859.rs:1308:5:
+limit: 19.2 GB for all protected projects together, from their next command on; none has run one since the login
+used: nothing
+computer: <free> free of 27.4 GB; below 0 MB free nothing new starts beside what runs
+slots: 1, 0 held, 0 waiting
+project: alpha, protected, <W>/alpha
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 29.72s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-wf --test wf_859`
+error: 1 target failed:
+    `-p busfactory-rigyard-wf --test wf_859`
+depot: failed
+depot: passenger 01a2c35a-64a1-7067-990b-ed5f5923f16b ended failed 
+done 101

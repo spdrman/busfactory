@@ -43,7 +43,7 @@ impl Setup {
             user => user,
         };
         Setup {
-            state: paths::state_dir(),
+            state: busfactory_rigyard_admission::host::state_home(),
             machine_toml: paths::machine_toml(),
             project,
             principal,
@@ -441,16 +441,7 @@ fn refresh(ledger: &mut Ledger, setup: &Setup) -> Result<(), Stop> {
     let cores = machine::cores();
     let effective = machine.effective(cores, total);
     let tick = now();
-    let id = [
-        "/etc/machine-id",
-        "/var/lib/dbus/machine-id",
-        "/proc/sys/kernel/hostname",
-    ]
-    .iter()
-    .filter_map(|file| std::fs::read_to_string(file).ok())
-    .map(|text| text.trim().to_string())
-    .find(|text| !text.is_empty())
-    .unwrap_or_else(|| HOST.to_string());
+    let id = busfactory_rigyard_admission::host::machine_id();
     let hosts = patiently(|| ledger.hosts(tick))?;
     let known = hosts.iter().find(|host| host.host_id == id);
     let mut devices: Vec<String> = machine

@@ -13,12 +13,15 @@ pub const PIN: &str = "709816c7d34da9d44b962ac74896719bfb0a7aa1";
 
 pub const PATCH: &str = include_str!("../patch/wave-factory-admit.patch");
 
+pub const FEED_PATCH: &str = include_str!("../patch/wave-factory-queue-feed.patch");
+
 const MARK: &str = ".rigyard-prepared";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub pin: String,
     pub patch_sha: String,
+    pub feed_patch_sha: String,
     pub patched_sha: String,
     pub unpatched_sha: Option<String>,
     pub bin: PathBuf,
@@ -112,7 +115,8 @@ fn check_source(source: &Path) -> Result<(), String> {
 pub fn prepare(source: &Path, build: &Path) -> Result<(), String> {
     check_source(source)?;
     let patch_sha = format!("{:x}", Sha256::digest(PATCH.as_bytes()));
-    let mark = format!("{PIN} {patch_sha}\n");
+    let feed_patch_sha = format!("{:x}", Sha256::digest(FEED_PATCH.as_bytes()));
+    let mark = format!("{PIN} {patch_sha} {feed_patch_sha}\n");
     if fs::read_to_string(build.join(MARK)).is_ok_and(|text| text == mark) {
         return Ok(());
     }
@@ -141,28 +145,30 @@ pub fn prepare(source: &Path, build: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&unpacked.stderr)
         ));
     }
-    let mut apply = Command::new("git")
-        .current_dir(build)
-        .args(["apply", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot start git apply: {e}"))?;
-    apply
-        .stdin
-        .take()
-        .ok_or("git apply has no input")?
-        .write_all(PATCH.as_bytes())
-        .map_err(|e| format!("cannot give the patch to git apply: {e}"))?;
-    let applied = apply
-        .wait_with_output()
-        .map_err(|e| format!("cannot wait for git apply: {e}"))?;
-    if !applied.status.success() {
-        return Err(format!(
-            "the patch does not apply to {PIN}: {}",
-            String::from_utf8_lossy(&applied.stderr)
-        ));
+    for patch in [PATCH, FEED_PATCH] {
+        let mut apply = Command::new("git")
+            .current_dir(build)
+            .args(["apply", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start git apply: {e}"))?;
+        apply
+            .stdin
+            .take()
+            .ok_or("git apply has no input")?
+            .write_all(patch.as_bytes())
+            .map_err(|e| format!("cannot give the patch to git apply: {e}"))?;
+        let applied = apply
+            .wait_with_output()
+            .map_err(|e| format!("cannot wait for git apply: {e}"))?;
+        if !applied.status.success() {
+            return Err(format!(
+                "a patch does not apply to {PIN}: {}",
+                String::from_utf8_lossy(&applied.stderr)
+            ));
+        }
     }
     write_atomic(&build.join(MARK), mark.as_bytes())
 }
@@ -268,6 +274,7 @@ pub fn install(
     let record = Record {
         pin: PIN.to_string(),
         patch_sha: format!("{:x}", Sha256::digest(PATCH.as_bytes())),
+        feed_patch_sha: format!("{:x}", Sha256::digest(FEED_PATCH.as_bytes())),
         patched_sha: sha256_file(bin)?,
         unpatched_sha,
         bin: bin.to_path_buf(),

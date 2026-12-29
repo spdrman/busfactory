@@ -9,8 +9,8 @@ I list here what the L suite ran against, and what it did not. A row is a fact a
 | Wave Factory | pin 709816c7d34da9d44b962ac74896719bfb0a7aa1 (github.com/georgwinter89-cloud/wave-factory), native build sha256 cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da | TESTED | `evidence/depot-run-5.log`, `versions` block (the same hashes in runs 3 and 4) |
 | Wave Factory, patched | sha256 f0e38af9632b12e03837f6bfb53891045b066be80aa36623a497cef339a39f56, built from the pin with both patches | TESTED | same |
 | admission patch | wave-factory-admit.patch sha256 88fdd02c1cc447b7b9df1a3028b7bc25ce3a3249b0892cfc155b4b15cc88889b | TESTED | same |
-| queue feed patch | wave-factory-queue-feed.patch sha256 3bc52e4ee0e9a95ae1bd579e4742fe82fbc24a8b77b2944dc5566c270086d607 | TESTED | same |
-| Rigyard | the code of commit 87179963 of this branch (the passenger gets a copy without .git, so the run could not print it) | TESTED | depot run 5 |
+| queue feed patch | wave-factory-queue-feed.patch sha256 f06bfca362ef9121114f5be252d8bf01f07fc0e3203224fed79db2d254f1251a | TESTED | same |
+| Rigyard | this PR, after the merge of #899 (main e52deb1e0456de38cd324c68a4cb2be01e01d111) | TESTED | depot jobs 01a2c366-4dd2-757a-ae81-94b7aff8baae and 01a2c376-c71b-71b3-8614-cab903cca798 (`ry-12/evidence/gaps-*.log`) |
 | Kernel | Linux 7.0.14-linuxkit aarch64 | TESTED | same |
 | systemd | none (no /run/systemd/system) | TESTED | same |
 | cgroup | cgroup2 mounted read only at /sys/fs/cgroup, uid 10001 | TESTED | same |
@@ -21,12 +21,12 @@ I list here what the L suite ran against, and what it did not. A row is a fact a
 
 ## What the suite proves
 
-29 lines PASS, 2 are named gaps (G01, G02), 5 are UNPROVEN (L06b, T01, T02, S01, S02). `matrix.csv` has the native result, the Rigyard result, the verdict and the evidence of each of the 36 lines.
+31 lines PASS, none is a named gap, 5 are UNPROVEN (L06b, T01, T02, S01, S02). `matrix.csv` has the native result, the Rigyard result, the verdict and the evidence of each of the 36 lines.
 
 ## Gaps
 
-- G01: with no `RIGYARD_HOME` the `rigyard` CLI opens `$XDG_STATE_HOME/rigyard` and the Wave Factory adapter `$XDG_STATE_HOME/rigyard/wf`, two ledgers. A CLI job then runs beside a full set of Wave Factory slots. Supported setting: `RIGYARD_HOME` pointing at the adapter state folder (L24).
-- G02: `rigyard-wf install` applies only the admission patch. An installed build has no viewer feed for Rigyard waiters; the queue feed patch is applied by the run script only (first named by RY-12, #897).
+- G01 (closed): the CLI and the adapter used two state folders by default. Both now take the folder from `busfactory_rigyard_admission::host::state_home` (`$XDG_STATE_HOME/rigyard`), and L26 shows one ledger (the adapter's holder registry and the viewer feed moved to the same folder).
+- G02 (closed): `rigyard-wf install` now applies the admission patch and then the queue feed patch, so an installed build shows Rigyard waiters (L27, and `wf_859` `the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866`).
 - G03: admission is per compiler or test program, never per command. A plain command in a protected shell is not queued, in either world (L22).
 - G04: build script programs are not slotted, in either world (L16; U03 of RY-02).
 - G05: native Wave Factory starts a waiter beside a holder after a standstill without CPU use; under a Rigyard owner the waiter ends with exit 75 after `RIGYARD_WF_WAIT_SECS` (900 by default) and nothing starts (L20). This is a deliberate difference.
@@ -38,6 +38,7 @@ I list here what the L suite ran against, and what it did not. A row is a fact a
 - G11: the sessions of L24 are scripted (a JSON-RPC session written by hand). A real Claude Code or Codex session is UNPROVEN (S01, S02).
 - G12: the timed lines, latency of a start and memory pressure under load, are UNPROVEN until the B2 phase (T01, T02).
 - G13: the CLI took its host id from /etc/machine-id or boot_id, the adapter from machine-id, dbus machine-id or the host name. Pointed at one ledger they made two hosts, and a CLI job did not see the Wave Factory clients. I changed the CLI to the adapter's list in `crates/busfactory-rigyard-cli/src/state.rs` (a file of #896) and L24 passes with one host in the ledger.
+- G14: a device hold takes one slot in the ledger (the admission crate refuses a request with zero slots), so with `slots = 1` a command inside a hold waits behind it (RY-12, pinned by a test). Native holds no slot for a device. Not changed here.
 
 ## Not claimed
 

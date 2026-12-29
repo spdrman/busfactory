@@ -44,7 +44,7 @@ fn install_into(
     let bin = dir.join("bin/wave-factory");
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     fs::copy(native, &bin).unwrap();
-    let state = dir.join("state/rigyard/wf");
+    let state = dir.join("state/rigyard");
     let record = install::install(src, &bin, target, &state).unwrap();
     (bin, state, record)
 }
@@ -255,7 +255,7 @@ impl World {
     }
 
     pub fn state(&self) -> PathBuf {
-        self.root.join("state/rigyard/wf")
+        self.root.join("state/rigyard")
     }
 
     pub fn runtime(&self) -> PathBuf {

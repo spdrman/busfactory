@@ -106,7 +106,7 @@ struct Which {
 
 fn main() {
     let cli = Cli::parse();
-    let state = paths::state_dir();
+    let state = busfactory_rigyard_admission::host::state_home();
     let machine_toml = paths::machine_toml();
     let result = match cli {
         Cli::Install {
