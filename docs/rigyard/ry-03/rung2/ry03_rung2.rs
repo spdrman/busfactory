@@ -882,9 +882,11 @@ async fn ry03_r2_two_lanes() {
     let provider = provider_in(&base.path);
     let script_a = "sleep 0.3; cat a.txt; echo; ls; echo cwd=$PWD; echo made-by-a > made-by-a.txt";
     let script_b = "sleep 0.3; cat a.txt; echo; ls; echo cwd=$PWD; echo made-by-b > made-by-b.txt";
+    let cmd_a = ["sh", "-c", script_a];
+    let cmd_b = ["sh", "-c", script_b];
     let (ra, rb) = tokio::join!(
-        drive(&provider, &repo_a, &["sh", "-c", script_a]),
-        drive(&provider, &repo_b, &["sh", "-c", script_b])
+        drive(&provider, &repo_a, &cmd_a),
+        drive(&provider, &repo_b, &cmd_b)
     );
     let ta = String::from_utf8_lossy(&streams(&ra).0).to_string();
     let tb = String::from_utf8_lossy(&streams(&rb).0).to_string();
