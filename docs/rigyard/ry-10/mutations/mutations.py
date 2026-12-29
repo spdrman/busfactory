@@ -9,7 +9,7 @@ SRC = ROOT / "crates" / "busfactory-rigyard-trust" / "src"
 
 MUTATIONS = [
     ("M01", "a link that leaves the tree is accepted in sync", "stage.rs", "if escapes(self.root, dir, &target) {", "if false {", ["symlink_862"]),
-    ("M02", "a new link that leaves the tree is accepted in write-back", "writeback.rs", "if escapes(&root, &parent, target) {", "if false {", ["symlink_862"]),
+    ("M02", "a new link that leaves the tree is accepted in write-back", "writeback.rs", "if crosses_new_link || escapes(&root, &parent, target) {", "if crosses_new_link || false {", ["symlink_862"]),
     ("M03", "a write goes through a link and onto a link", "writeback.rs", "if through_new_link || (is_link && (!last || matches!(change, Change::Write { .. }))) {", "if false {", ["symlink_862"]),
     ("M04", "a write-back path in a secret location is accepted", "writeback.rs", "Verdict::Denied => return Err(Refusal::DeniedPath(path.into())),", "Verdict::Denied => work.push(change),", ["symlink_862"]),
     ("M05", "known secret values are not looked for in files", "redact.rs", "if self.exact.iter().any(|form| text.contains(form.as_str())) {", "if false {", ["canary_862"]),
@@ -18,7 +18,7 @@ MUTATIONS = [
     ("M08", "file contents are not scanned before sending", "stage.rs", "self.scan(&relative, &String::from_utf8_lossy(&bytes))?;", "let _ = &bytes;", ["canary_862"]),
     ("M09", "credential-named variables on the allow-list are forwarded", "gate.rs", "if credential_name(name) || !self.redactor.findings(value).is_empty() {", "if false {", ["canary_862"]),
     ("M10", "the stored log is not redacted", "gate.rs", "writeln!(file, \"{stream}: {}\", self.redactor.redact(text))?;", "writeln!(file, \"{stream}: {}\", text)?;", ["canary_862"]),
-    ("M11", "the receipt message is not redacted", "gate.rs", ".map(|message| self.redactor.redact(&message));", ".map(|message| message);", ["canary_862"]),
+    ("M11", "the receipt message is not redacted", "gate.rs", "evidence.outcome.message = evidence.outcome.message.as_ref().map(clean);", "evidence.outcome.message = evidence.outcome.message.as_ref().map(|m| m.clone());", ["canary_862"]),
     ("M12", "the grant seal is not checked", "authority.rs", "if !same(&self.seal(grant), &sealed.mac) {", "if false {", ["identity_862"]),
     ("M13", "an expired grant still works", "authority.rs", "if now_ms >= grant.expires_ms {", "if false {", ["identity_862"]),
     ("M14", "a job may name any principal", "gate.rs", "if job.principal.name != caller.name {", "if false {", ["identity_862"]),
@@ -28,6 +28,13 @@ MUTATIONS = [
     ("M18", "a write-back over a changed path goes through", "writeback.rs", "if current != synced && current != remote {", "if false {", ["lanes_862"]),
     ("M19", "a second claim of a live lane is accepted", "lanes.rs", "if live.contains_key(&key) {", "if false {", ["lanes_862"]),
     ("M20", "two write-backs may run at once", "writeback.rs", "Err(TryLockError::WouldBlock) => return Err(Refusal::WriteBackBusy),", "Err(TryLockError::WouldBlock) => {}", ["lanes_862"]),
+    ("M21", "a link that runs through a link of the same batch is accepted", "writeback.rs", "if crosses_new_link || escapes(&root, &parent, target) {", "if escapes(&root, &parent, target) {", ["symlink_862"]),
+    ("M22", "a lane of another project is accepted", "gate.rs", " || lane.project != job.trust.project", " || false", ["lanes_862"]),
+    ("M23", "a worker nonce can be replayed", "authority.rs", "self.issued_nonces.remove(nonce)", "self.issued_nonces.contains(nonce)", ["identity_862"]),
+    ("M24", "secret locations are matched case sensitively", "policy.rs", ".any(|pattern| matches(pattern, &folded))", ".any(|pattern| matches(pattern, &path))", ["canary_862","policy_862","symlink_862"]),
+    ("M25", "dot segments in write-back paths are accepted", "writeback.rs", ".all(|part| !matches!(part, \"\" | \".\" | \"..\"))", ".all(|part| !matches!(part, \"..\"))", ["symlink_862"]),
+    ("M26", "the write-back lock is keyed on the preserve directory again", "writeback.rs", "let lock = File::open(&root)?;", "let lock = { std::fs::create_dir_all(preserve)?; OpenOptions::new().create(true).write(true).truncate(false).open(preserve.join(\".lock\"))? };", ["lanes_862"]),
+    ("M27", "base64 at other alignments is not looked for", "redact.rs", "for offset in 0..3usize {", "for offset in 0..1usize {", ["canary_862"]),
 ]
 
 
