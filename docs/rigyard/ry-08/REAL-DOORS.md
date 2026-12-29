@@ -1,0 +1,34 @@
+# RY-08 line 1: real Wave Factory work through both doors at every cutover step
+
+Ref spdrman/busfactory#860. Kinds as in the EPIC (INSPECTED, TESTED, PROPOSED, UNKNOWN). No benchmark or timed measurement: the only numbers are counts and a bounded wait.
+
+RY-08 left line 1 UNPROVEN because the probe's native voice was a read of the owner file. The write-up named the fix as its first alternative: start a real native program. That is this change. Two tests in `crates/busfactory-rigyard-wf/tests/cutover_860.rs` use the real patched Wave Factory at the pin (709816c, built in the passenger by `run-wf.sh`). For every one of the 21 kill points of the cutover (10 to Rigyard, 11 to native) they kill the cutover there, then start at the same time through the real binary: one program without the hook (the native door, a session that never heard of Rigyard) and three with the hook set (the Rigyard door). Each program writes a start and an end line, so overlap is counted from the order of the lines.
+
+Run: `sh docs/rigyard/ry-08/run-real.sh all` (red then green), depot project busfactory, cache key ry08real.
+
+- Red: both tests fail because no Wave Factory binary is given (RIGYARD_WF_REQUIRE set), job 01a2c359-ec7e-72f3-9bff-ba5d349b49f5. Its green stage failed twice on faults of mine in the probe (see below), kept as `evidence/real-doors-first-...log`.
+- Green: 2 passed, 0 failed, 38 s, job 01a2c386-e92b-768d-ba3c-13f860fb8592, all 21 rows in `real-doors.csv` (log in `evidence/`).
+
+## What the 21 rows show
+
+- At no point did the ledger admit anything while the owner was native (ledger admits 0 on every row where the owner after the probe is native), and at every point where the owner was Rigyard after the probe, each of the three hooked starts went through the ledger (admits 3). The probe itself settles a half done cutover (the next job heals it), so the owner after the probe is the settled one: rows at steps 7 of the cutover to native and 8 of the cutover to Rigyard show the healing going back to the previous owner.
+- The most programs running at once was 2 on every row, which is the slot limit. The native queue stays behind the grant, so it bounds everything whoever owns admission.
+- Every hooked start ended 0 (none refused, none stuck), the ledger was back to no active reservation after the hook gave its reservation back, and the ledger replay check was empty.
+- The native door started its program with exit 0 on all 21 rows, whoever owned admission. That is the named gap, now shown with a real start: a native session without the hook, or started before the switch, is not fenced by an owner change. It is still bound by the native slots.
+
+## Verdict for line 1
+
+The probe the line asks for (start work under both owners, at every interruption point) now ran with real starts: PASS for hooked work. Work that never calls the hook is outside what the owner generation can fence, so "one owner" holds for the ledger and the native queue stays the floor under it. I keep that as the named gap and do not call it fenced.
+
+Lines 2 to 4 are unchanged (PASS, as in README.md).
+
+## What I got wrong before the green run
+
+- The first run had 4 programs at once: the test's run folder did not exist, so the native queue could not start and failed open. The fix is the folder (mode 0700). It is a reminder that the hook's fail-open path (RY-07 gap) is quiet.
+- The second run counted one reservation too many right after the programs ended: the hook gives it back a moment later. The test now waits for the ledger to reach zero (bounded by 30 s) instead of reading it once.
+
+## WRAPPER-CHECK
+
+In `cutover_860.rs`, all test support: `real_patched` (reuse, two tests), `Probed` (grouping of the five values one probe returns), `Host::real` (reuse, two starts), `Host::real_slot` (reuse, 4 starts per probe), `Host::probe_both_doors` (one caller, `real_door_matrix`: it is the probe the line asks for and it needs `real_slot`; kept as the single named action, inline it if you prefer), `real_native_start` and `real_rigyard_start` (reuse, passed as the two starts), `real_door_matrix` (reuse, two callers). Clippy was not run on this change.
+
+No UI, so no contrast figures.
