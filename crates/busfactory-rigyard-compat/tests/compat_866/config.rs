@@ -385,3 +385,53 @@ fn unrelated_settings_of_the_agent_survive_protect_enable_disable_and_unprotect_
         "tests/compat_866/config.rs unrelated_settings_of_the_agent_survive_protect_enable_disable_and_unprotect_866",
     );
 }
+
+#[test]
+fn the_installer_refuses_a_wave_factory_that_is_not_the_pin_and_applies_only_the_first_patch_866() {
+    let Some(builds) = builds() else { return };
+    let world = World::new(&builds, true, "", &[]);
+    let source = world.base.join("other-wf");
+    fs::create_dir_all(&source).unwrap();
+    world.git(&source, &["init", "--quiet"]);
+    fs::write(source.join("file"), "x").unwrap();
+    world.git(&source, &["add", "--all"]);
+    world.git(&source, &["commit", "--quiet", "-m", "other"]);
+    let target = world.base.join("bin2/wave-factory");
+    let out = world.outcome(world.tool(
+        "rigyard-wf",
+        &[
+            "install",
+            "--source",
+            source.to_str().unwrap(),
+            "--bin",
+            target.to_str().unwrap(),
+        ],
+    ));
+    assert_ne!(out.code, Some(0), "{}", out.said());
+    assert!(
+        !target.exists(),
+        "a binary was installed from another commit"
+    );
+    row(
+        "S03",
+        "parity is claimed for the patched build at the pin only: the installer refuses any other commit",
+        "not applicable",
+        &format!("install from a checkout that is not {}: exit {:?}, nothing installed, said {:?}", install::PIN, out.code, out.err),
+        "PASS",
+        "tests/compat_866/config.rs; RY-07 tests the same refusal and the dirty-tree refusal in install_859",
+    );
+    let patches =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../busfactory-rigyard-wf/patch");
+    let first = fs::read_to_string(patches.join("wave-factory-admit.patch")).unwrap();
+    let second = fs::read_to_string(patches.join("wave-factory-queue-feed.patch")).unwrap();
+    assert_eq!(install::PATCH, first);
+    assert_ne!(install::PATCH, second);
+    row(
+        "G02",
+        "named gap: rigyard-wf install applies the admission patch only, so an installed build has no viewer feed for Rigyard waiters",
+        "not applicable",
+        "install::PATCH is the admission patch; wave-factory-queue-feed.patch is applied by the run script of RY-12 and by this suite's script, not by the installer",
+        "GAP",
+        "tests/compat_866/config.rs; first named by RY-12 (#897) as its gap 1",
+    );
+}

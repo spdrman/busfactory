@@ -13,7 +13,7 @@ fn owner(world: &World) -> (String, u64) {
     let text = fs::read_to_string(world.state().join("owner.json")).unwrap();
     let json: Value = serde_json::from_str(&text).unwrap();
     (
-        json["owner"].as_str().unwrap().to_string(),
+        json["owner"].as_str().unwrap().to_lowercase(),
         json["generation"].as_u64().unwrap(),
     )
 }

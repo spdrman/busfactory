@@ -103,7 +103,7 @@ fn killed_holders_and_killed_clients_give_their_places_back_866() {
             1,
             "two waiters started on one freed place"
         );
-        let first = (0..3)
+        let first = (0..3usize)
             .find(|n| world.events().contains(&format!("S w{n}")))
             .unwrap();
         let (a, b) = match first {

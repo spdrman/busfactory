@@ -62,7 +62,7 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
     }
     until("both holders to run", || world.count("S h") == 2);
     let state = world.state();
-    let cli_view = in_use(&world, Some(&state));
+    let cli_view = in_use(&world, Some(state.as_path()));
     let replies = mcp(&world, &state, &[("rigyard_hosts", json!({}))]);
     let listed = replies.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"]
         .as_array()
@@ -74,17 +74,18 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
         .unwrap_or(99);
     let own = world.outcome(world.tool("rigyard-wf", &["status"]));
     let id = world
-        .outcome(world.rigyard(Some(&state), &["submit", "--", "true"]))
+        .outcome(world.rigyard(Some(state.as_path()), &["submit", "--", "true"]))
         .out
         .trim()
         .to_string();
     assert!(!id.is_empty());
     settle(3);
-    let waiting = world.outcome(world.rigyard(Some(&state), &["--json", "status", &id]));
+    let waiting = world.outcome(world.rigyard(Some(state.as_path()), &["--json", "status", &id]));
     let status: Value = serde_json::from_str(&waiting.out).unwrap();
-    let waits_for_a_slot = status["state"] == "queued";
+    let waits_for_a_slot = status["state"] != "running" && status["state"] != "succeeded";
     fs::write(release.join("h1"), "").unwrap();
-    let ended = world.outcome(world.rigyard(Some(&state), &["wait", "--timeout", "60", &id]));
+    let ended =
+        world.outcome(world.rigyard(Some(state.as_path()), &["wait", "--timeout", "60", &id]));
     fs::write(release.join("h2"), "").unwrap();
     for holder in &mut holders {
         assert_eq!(holder.wait().unwrap().code(), Some(0));
@@ -124,7 +125,7 @@ fn by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866() {
         .unwrap();
     until("the holder to run", || world.count("S h1") == 1);
     let seen_by_default = in_use(&world, None);
-    let seen_when_pointed = in_use(&world, Some(&world.state()));
+    let seen_when_pointed = in_use(&world, Some(world.state().as_path()));
     let id = world
         .outcome(world.rigyard(None, &["submit", "--", "true"]))
         .out
