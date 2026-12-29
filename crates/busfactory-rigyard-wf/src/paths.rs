@@ -13,6 +13,12 @@ pub fn state_dir() -> PathBuf {
     xdg("XDG_STATE_HOME", ".local/state").join("rigyard/wf")
 }
 
+pub fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(|dir| PathBuf::from(dir).join("wave-factory"))
+}
+
 pub fn machine_toml() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config").join("wave-factory/machine.toml")
 }

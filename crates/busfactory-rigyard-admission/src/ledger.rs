@@ -410,6 +410,14 @@ impl Ledger {
         Ok(next)
     }
 
+    pub fn is_closed(&self) -> Result<bool> {
+        Ok(false)
+    }
+
+    pub fn set_closed(&mut self, _closed: bool, _now: Tick) -> Result<()> {
+        Err(Error::State("not implemented".into()))
+    }
+
     pub fn fairness(&self) -> Result<Fairness> {
         fairness_of(&self.db)
     }

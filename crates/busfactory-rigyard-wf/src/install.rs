@@ -33,6 +33,24 @@ pub fn record(state: &Path) -> Option<Record> {
     serde_json::from_str(&fs::read_to_string(record_file(state)).ok()?).ok()
 }
 
+pub fn admit_program(state: &Path) -> Result<PathBuf, String> {
+    let installed = record(state)
+        .ok_or("the patched wave-factory is not installed: run `rigyard-wf install` first")?;
+    if sha256_file(&installed.bin)? != installed.patched_sha {
+        return Err(format!(
+            "{} is not the patched build that was installed (an older binary ignores the hook and runs natively without a word): run `rigyard-wf install` again",
+            installed.bin.display()
+        ));
+    }
+    let admit = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("rigyard-wf-admit");
+    if !admit.is_file() {
+        return Err(format!("{} is missing", admit.display()));
+    }
+    Ok(admit)
+}
+
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     Ok(format!("{:x}", Sha256::digest(&bytes)))
