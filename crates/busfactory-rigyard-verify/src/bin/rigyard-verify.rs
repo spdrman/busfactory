@@ -58,73 +58,72 @@ fn toolchain(common: &Common) -> Toolchain {
     }
 }
 
-fn go(cli: Cli) -> Result<bool> {
-    match cli.command {
-        Command::Bind {
-            common,
-            run: folder,
-        } => {
-            let record = run::read(&folder)?;
-            let name = folder
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .ok_or_else(|| Error::Refused("the run folder has no name".into()))?;
-            let facts = facts::read(&common.root, &record.part, toolchain(&common))?;
-            let mut journal = Journal::open(&common.journal)?;
-            let principal = std::env::var("USER").unwrap_or_else(|_| "unknown".into());
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
-            let bundle = bind(&mut journal, &record, &name, &facts, &principal, now)?;
-            let file = folder.join("rigyard-evidence.json");
-            fs::write(&file, bundle.to_text()?)?;
-            println!("bound {} steps: {}", bundle.steps.len(), file.display());
-            Ok(true)
-        }
-        Command::Recheck {
-            common,
-            bundle: file,
-        } => {
-            let text = fs::read_to_string(&file)?;
-            let verdict = match Bundle::read(&text) {
-                Err(Error::Journal(JournalError::UnsupportedSchema { found, .. })) => {
-                    Verdict::Rejected(vec![Rejection::UnsupportedSchema { found }])
-                }
-                Err(other) => return Err(other),
-                Ok(bundle) => {
-                    let facts = facts::read(&common.root, &bundle.part, toolchain(&common))?;
-                    let journal = Journal::open(&common.journal)?;
-                    let wave_results = file
-                        .parent()
-                        .and_then(|folder| folder.parent())
-                        .ok_or_else(|| {
-                            Error::Refused("the bundle is not inside a run folder".into())
-                        })?;
-                    let latest = run::latest(wave_results, &bundle.part)?;
-                    recheck(&journal, &bundle, &facts, latest.as_deref())
-                }
-            };
-            match verdict {
-                Verdict::Holds => {
-                    println!(
+fn main() -> ExitCode {
+    let outcome = (|| -> Result<bool> {
+        match Cli::parse().command {
+            Command::Bind {
+                common,
+                run: folder,
+            } => {
+                let record = run::read(&folder)?;
+                let name = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .ok_or_else(|| Error::Refused("the run folder has no name".into()))?;
+                let facts = facts::read(&common.root, &record.part, toolchain(&common))?;
+                let mut journal = Journal::open(&common.journal)?;
+                let principal = std::env::var("USER").unwrap_or_else(|_| "unknown".into());
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+                let bundle = bind(&mut journal, &record, &name, &facts, &principal, now)?;
+                let file = folder.join("rigyard-evidence.json");
+                fs::write(&file, bundle.to_text()?)?;
+                println!("bound {} steps: {}", bundle.steps.len(), file.display());
+                Ok(true)
+            }
+            Command::Recheck {
+                common,
+                bundle: file,
+            } => {
+                let text = fs::read_to_string(&file)?;
+                let verdict = match Bundle::read(&text) {
+                    Err(Error::Journal(JournalError::UnsupportedSchema { found, .. })) => {
+                        Verdict::Rejected(vec![Rejection::UnsupportedSchema { found }])
+                    }
+                    Err(other) => return Err(other),
+                    Ok(bundle) => {
+                        let facts = facts::read(&common.root, &bundle.part, toolchain(&common))?;
+                        let journal = Journal::open(&common.journal)?;
+                        let wave_results = file
+                            .parent()
+                            .and_then(|folder| folder.parent())
+                            .ok_or_else(|| {
+                                Error::Refused("the bundle is not inside a run folder".into())
+                            })?;
+                        let latest = run::latest(wave_results, &bundle.part)?;
+                        recheck(&journal, &bundle, &facts, latest.as_deref())
+                    }
+                };
+                match verdict {
+                    Verdict::Holds => {
+                        println!(
                         "holds: the receipts match what is checked out, Wave Factory still decides"
                     );
-                    Ok(true)
-                }
-                Verdict::Rejected(reasons) => {
-                    for reason in &reasons {
-                        println!("reject {}: {}", reason.code(), reason.text());
+                        Ok(true)
                     }
-                    println!("rejected: {} reasons", reasons.len());
-                    Ok(false)
+                    Verdict::Rejected(reasons) => {
+                        for reason in &reasons {
+                            println!("reject {}: {}", reason.code(), reason.text());
+                        }
+                        println!("rejected: {} reasons", reasons.len());
+                        Ok(false)
+                    }
                 }
             }
         }
-    }
-}
-
-fn main() -> ExitCode {
-    match go(Cli::parse()) {
+    })();
+    match outcome {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e) => {

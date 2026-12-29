@@ -79,6 +79,6 @@ RY-07 (#859) can start commands through `rigyard-launch` after `Ledger::admit`. 
 * `Level`, `Ending`, `Peaks`, `Oom`, `Report`: contract, the report is the evidence format. `Peaks::observe`: grouping.
 * `Host`: grouping (mount and proc dir vary together, tests point it at a fake tree). `Detection`, `Events`, `Cgroup`: grouping and contract. `detect`: conversion (what the host gives to a level).
 * `bound_env`, `bound_args`, `pool_size`: conversion; `cut` and `is_build_tool`: reuse (2+ callers). `Jobserver`: invariant (the fifo is created and removed by one owner).
-* `Proc`, `descendants`: conversion (`/proc` to a typed tree), reuse (supervisor and tests). `connections`: conversion. `stop_all`, `live`, `reap`: reuse (3 or more callers). `check_admitted`: invariant (nothing starts without an admitted reservation). `code_of`: conversion. `blank_report`: one caller, kept apart because it is the whole default `Report`; flag it if you want it inlined.
+* `Proc`, `descendants`: conversion (`/proc` to a typed tree), reuse (supervisor and tests). `connections`: conversion. `stop_all`, `live`, `reap`: reuse (3 or more callers). `code_of`: conversion. The reservation check, the default `Report` and the job run sit inside `supervise`, and every const sits inside the one fn that reads it (`bound_env`, `is_build_tool`, `Cgroup::create`, `stop_all`, `supervise`, `LaunchSpec::jobs`, `LaunchSpec::pids_limit`), because each had one caller.
 * `enter`, `supervise`, `client::run`: the three subcommands of one binary, contract.
 * Test helpers live under `tests/`.
