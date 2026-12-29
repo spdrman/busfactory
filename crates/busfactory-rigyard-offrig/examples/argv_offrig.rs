@@ -27,7 +27,7 @@ fn record(entry: Value) {
         .append(true)
         .open(here().join("invocations.ndjson"))
         .unwrap();
-    writeln!(file, "{entry}").unwrap();
+    file.write_all(format!("{entry}\n").as_bytes()).unwrap();
 }
 
 fn emit(event: Value) {
@@ -99,7 +99,8 @@ fn remote(far: &Path, attempt: &str, rig: &str, token: &str, run_ms: u64) -> ! {
                 .append(true)
                 .open(far.join("side-effects.txt"))
                 .unwrap();
-            writeln!(file, "attempt={attempt} rig={rig} token={token}").unwrap();
+            file.write_all(format!("attempt={attempt} rig={rig} token={token}\n").as_bytes())
+                .unwrap();
             let _ = fs::remove_file(far.join("procs").join(attempt));
             fs::write(far.join("done").join(attempt), "ran").unwrap();
             process::exit(0);
