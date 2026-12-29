@@ -41,7 +41,7 @@ A remote edit comes back after the run, whatever the exit code. Upstream's own t
 The worker decides a file is unchanged when size and mtime (seconds and nanoseconds) equal the recorded sync state, and only then skips hashing (INSPECTED, `crates/offrigd/src/sync.rs:736-742` at the pin). A file rewritten with the same number of bytes inside one kernel timestamp tick of the sync keeps the old mtime and the edit is not written back, with no error. TESTED on kernel 6.12 in six passes over two jobs: my probe lost 3 of 120 same-size immediate edits on overlayfs and 4 of 60 on tmpfs, and 0 of 180 for each of the other two variants (the edit 50 ms later, or one byte longer). Upstream's own test, run alone ten times per batch at the pin, failed 3 of 10 (job 01a2c357-53e3-7604-be32-aad8a8debd4f) and 8 of 10 (job 01a2c368-dd11-75c9-bf8d-bd44c587ab9a), and passed 20 of 20 when I made the edited content one byte longer (the same test file with `a-v2` replaced by `a-v22`, job 01a2c368-dd11-75c9-bf8d-bd44c587ab9a). Two things I wrote earlier were wrong: the failure is not about overlayfs (tmpfs loses edits too), and the earlier `TMPDIR` on tmpfs run proved nothing, because that test makes its directory with `SocketTempDir`, which uses `/tmp` and ignores `TMPDIR` (INSPECTED, `tests/common/mod.rs:226`).
 
 #### Proposed solution
-Rigyard must not treat write-back as proof that a remote edit arrived. A receipt has to list the outputs by digest from the rig side and compare them with what came back (RY-11, RY-12). The test stays in my harness as the detector, and the note for upstream (a courtesy, not sent) says: compare size, mtime and ctime or always hash small files.
+Rigyard must not treat write-back as proof that a remote edit arrived. A receipt has to list the outputs by digest from the rig side and compare them with what came back. Neither RY-11 nor RY-12 built that, so it is still open. The test stays in my harness as the detector, and the note for upstream (a courtesy, not sent) says: compare size, mtime and ctime or always hash small files.
 
 #### Alternatives
 Skip the upstream test (rejected, it found a real loss). Wait for upstream (the EPIC says nothing waits for it).
@@ -55,7 +55,7 @@ No canary on the rig (RY-10 line 1).
 A `.env` with a canary, untracked and not in `.gitignore`, was synced and read by the remote command. The ssh key and the netrc in the home directory did not move, and the token in the `.git/config` remote URL was removed on the way. TESTED, rung 2.
 
 #### Proposed solution
-Hand Offrig a per-lane staging directory with only the staged entries and run the secret location deny list first (built in #890, not yet wired to a real worker, that is RY-11).
+Hand Offrig a per-lane staging directory with only the staged entries and run the secret location deny list first (built in #890; Rigyard's dispatch does not use it yet and hands Offrig the worktree itself, so this is still open after RY-11).
 
 #### Alternatives
 Ask users to ignore their `.env` (rejected, an agent will not remember).
