@@ -1,0 +1,49 @@
+depot: packed 3130 files, 21587721 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3130 files, luggage 5ce0fe83f8fe5c32c91e46a9d9ed7e9bf950552a8261e9bf41972668b640cf38
+depot: passenger 01a2c0fd-4b9a-7346-a7b5-62c604e4c233
+depot: queued: number 5 in the queue, waiting for room on a bus; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 1) (held back: colima cpu 85% busy, pressure 9%)
+depot: queued: number 5 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 4 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 0), memory (wants 3GiB, free 2GiB)
+depot: queued: number 4 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); waits for disk on docker-desktop (disk below the free-space floor: 18634948KiB free of 81986968KiB (floor 10% or 20496742KiB))
+depot: submitted
+uid=10001(depot) gid=10001(depot) groups=10001(depot)
+aarch64
+--toolchains
+1.89-aarch64-unknown-linux-gnu (active)
+1.99-aarch64-unknown-linux-gnu
+1.99.1-aarch64-unknown-linux-gnu (default)
+rustc 1.89.0 (29483883e 2025-08-04)
+cargo 1.89.0 (c24e10642 2025-06-23)
+[toolchain]
+channel = "1.89"
+components = ["clippy", "rustfmt"]
+--git
+git version 2.39.5
+--net
+depot: running on macbook (arm64)
+4dc40e0e09ffde38737b28f85579a4e1e764b344	HEAD
+HTTP/2 200 
+bin
+git
+registry
+CARGO_HOME=/home/depot/.cargo HOME=/tmp/depot/01a2c0fd-4b9a-7346-a7b5-62c7c83d31bb
+--systemd
+ls: cannot access '/run/systemd': No such file or directory
+--cg
+cgroup on /sys/fs/cgroup type cgroup2 (ro,nosuid,nodev,noexec,relatime)
+--tools
+/usr/bin/bash
+/usr/bin/sh
+/usr/bin/python3
+/usr/bin/flock
+/usr/bin/gcc
+/usr/bin/cc
+/usr/bin/make
+8
+               total        used        free      shared  buff/cache   available
+Mem:           28018        2863       18082          31        7449       25154
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+
+[exited with code 0]
