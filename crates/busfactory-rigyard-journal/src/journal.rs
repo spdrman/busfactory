@@ -82,6 +82,7 @@ pub struct Submitted {
 
 pub struct Journal {
     pub(crate) db: Connection,
+    #[allow(clippy::type_complexity)]
     hook: Option<Box<dyn Fn(&str) + Send>>,
     op: &'static str,
 }
