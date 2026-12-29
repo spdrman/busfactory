@@ -1,0 +1,7 @@
+line,acceptance,status,evidence
+1,No canary on the rig / in logs / in receipts / in snapshots,UNPROVEN for the rig; PASS for my own logs receipts journal cache and preserve files on the simulator,canary-matrix.csv C rows (job 01a2c0be-c613-70d2-9a5b-2273fad887a9); rig part needs a real Offrig worker (RY-03 rung 1 or 2)
+2,Every symlink escape refused in sync and write-back,PASS for the Rigyard sync and write-back code (not for Offrig's own jail),canary-matrix.csv S rows (job 01a2c0be-c613-70d2-9a5b-2273fad887a9); mutations M01 M02 M03 M21 M25
+3,Spoofed grant or identity rejected; cross-user cancel and log read fail,PASS at library level (Gate and Authority); no CLI or MCP surface calls them yet,canary-matrix.csv I rows (job 01a2c0be-c613-70d2-9a5b-2273fad887a9); mutations M12 M13 M14 M15 M23
+4,Cache entry of project A never used by B; tampered entry detected,PASS for the new Rigyard cache; the Depot volumes are not covered (INSPECTED gap),canary-matrix.csv K rows (job 01a2c0be-c613-70d2-9a5b-2273fad887a9); mutations M16 M17
+5,Two dirty lanes never see each other; conflicting write-back refused with both versions kept,PASS on the simulator and fixtures; not run on a real rig,canary-matrix.csv L rows (job 01a2c0be-c613-70d2-9a5b-2273fad887a9); mutations M18 M19 M20 M22 M26
+6,Threat model lists residual risks,PASS (document written; its claims are only as strong as the rows above),threat-model.md

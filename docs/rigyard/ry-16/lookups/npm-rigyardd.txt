@@ -1,0 +1,9 @@
+# npm-rigyardd
+# queried 2026-12-29T05:09Z (UTC), read-only GET, user agent "name-availability-check/1.0"
+$ curl -sS -A "name-availability-check/1.0" -D - 'https://registry.npmjs.org/rigyardd'
+HTTP/2 404 
+date: Tue, 29 Dec 2026 05:09:51 GMT
+content-type: application/json
+server: cloudflare
+
+{"error":"Not found"}

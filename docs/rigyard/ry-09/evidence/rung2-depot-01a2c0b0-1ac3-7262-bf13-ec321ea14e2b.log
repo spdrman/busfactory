@@ -1,0 +1,62 @@
+depot: passenger 01a2c0b0-1ac3-7262-bf13-ec321ea14e2b
+depot: submitted
+STAGE pin begin
+depot: running on a depot bus (arm64)
+head=37fc3e412b4085fe1c1d673aaec9d5f329b06637
+STAGE pin rc=0
+STAGE build begin
+    Finished `release` profile [optimized] target(s) in 1m 41s
+9d75abe303063fcfb3fe12c3fa25b095d90e467e8dfab613da4e584e9a8984ed  /tmp/depot/JOB/target/release/offrig
+a0ba2aa7362866c9f6729f3d2f141292c1fb032a92e7a1a729bf7137d024d2b9  /tmp/depot/JOB/target/release/offrigd
+STAGE build rc=0
+STAGE experiments begin
+offrig 0.11.3 (protocol v1)
+Telemetry: disabled (do_not_track)
+  Usage analytics (PostHog): disabled
+  Error reporting (Sentry):  disabled
+  Anonymous ID:              (not initialized)
+  State file:                /tmp/ry09-rung2.X/home/.state/offrig/telemetry.json
+  Spool file:                /tmp/ry09-rung2.X/home/.cache/offrig/telemetry-queue.jsonl (0 pending)
+  Compile-time keys:         posthog=false, sentry=false
+uid=10001
+EXPERIMENT a begin
+R2|A|client SIGKILLed while the command ran; processes with the marker before=1
+R2|A|after +1s more: marked processes=0
+R2|A|after +2s more: marked processes=0
+R2|A|after +5s more: marked processes=0
+RIGYARD-PROBE-COMPLETE
+EXPERIMENT a end
+EXPERIMENT b begin
+R2|B|client SIGKILLed right after the command wrote its token; tokens=1
+R2|B|after 5 s: marked processes=0 tokens=1
+RIGYARD-PROBE-COMPLETE
+EXPERIMENT b end
+EXPERIMENT c begin
+R2|C|client SIGTERMed while the command ran; client exit=143 marked processes right after=0
+R2|C|after 3 s: marked processes=0
+RIGYARD-PROBE-COMPLETE
+EXPERIMENT c end
+EXPERIMENT d begin
+R2|D|after SIGTERM to the client and 2 s: client alive=no marked processes=0
+R2|D|client SIGKILLed after the command ignored the stop: marked processes=0
+R2|D|after 8 s: marked processes=0 tokens=0
+RIGYARD-PROBE-COMPLETE
+EXPERIMENT d end
+EXPERIMENT e begin
+R2|E|worker frozen for 4 s while the command runs
+R2|E|worker resumed; client exit=0 tokens=1
+EXPERIMENT e end
+EXPERIMENT f begin
+R2|F|worker SIGKILLed while the command ran; client exit=125 marked processes right after=2
+R2|F|after 8 s: marked processes=0 tokens=1
+RIGYARD-PROBE-COMPLETE
+EXPERIMENT f end
+EXPERIMENT g begin
+R2|G|client SIGTERMed, command takes 3 s to wind down; client exit=143 tokens right after=0
+R2|G|after 4 s: marked processes=0 tokens=0
+EXPERIMENT g end
+token lines=3 distinct=3
+STAGE experiments rc=0
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+DONE 0

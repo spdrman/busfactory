@@ -1,0 +1,4 @@
+Job 01a2c043-f89a-71b5-a923-36f73f815598 (first Offrig job): pin, release checksums and release contents stages passed; the build stage failed because the image default rustc 1.89 is below the MSRV 1.95.
+Job 01a2c059-c76a-7238-a27a-d9364d26edc4 (toolchain pinned to 1.99.1): build and upstream unit tests passed; the integration target had 13 passed and 1 failed (write-back after exit 7); my probe stages could not find the binaries because the passenger sets CARGO_TARGET_DIR.
+Job 01a2c060-b498-772b-a556-98f45d9eade4: probes, real worker stage and unit tests ran; integration target 13 passed and 1 failed; two isolated reruns of the failing test failed.
+Job 01a2c06d-aac7-71d3-bb02-a7750c2b3ff7: integration target 14 of 14 passed; two isolated reruns failed on overlayfs; one run with TMPDIR on tmpfs passed. The full log is depot-offrig-job-01a2c06d-aac7-71d3-bb02-a7750c2b3ff7.log, with STAGE capability_probe for the passenger limits.

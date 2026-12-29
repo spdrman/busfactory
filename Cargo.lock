@@ -897,6 +897,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "busfactory-rigyard-offrig"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-journal",
+ "nix 0.31.3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-trust"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "busfactory-rigyard-journal",
+ "hmac 0.12.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "busfactory-supervisor"
 version = "0.4.2"
 dependencies = [
