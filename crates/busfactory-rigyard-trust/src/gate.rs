@@ -29,6 +29,7 @@ pub struct Sent {
 }
 
 impl Gate {
+    #[allow(clippy::too_many_arguments)]
     pub fn submit(
         &mut self,
         token: &str,

@@ -22,7 +22,8 @@ fn untouched(dir: &Path) -> bool {
 
 #[test]
 fn s01_every_symlink_that_leaves_the_workspace_is_refused_in_sync() {
-    let cases: Vec<(&str, Box<dyn Fn(&Path, &Path)>)> = vec![
+    type Plant = Box<dyn Fn(&Path, &Path)>;
+    let cases: Vec<(&str, Plant)> = vec![
         (
             "absolute",
             Box::new(|root: &Path, _: &Path| {
@@ -217,7 +218,7 @@ fn s10_write_back_refuses_links_that_leave_and_writes_through_links() {
         ),
     ];
     for (name, changes, expected) in cases {
-        let refusal = try_apply(&world, &sent, &changes).err().expect("refused");
+        let refusal = try_apply(&world, &sent, &changes).expect_err("refused");
         record(
             &format!("S10 write-back refuses {name}"),
             refusal == expected,
@@ -289,7 +290,7 @@ fn s20_write_back_refuses_paths_that_are_not_plain_or_are_denied_and_applies_not
         ),
     ] {
         let batch = vec![write("src/ok.rs"), write(path)];
-        let refusal = try_apply(&world, &sent, &batch).err().expect("refused");
+        let refusal = try_apply(&world, &sent, &batch).expect_err("refused");
         record(
             &format!("S20 write-back refuses a {name}"),
             refusal == expected,
@@ -313,7 +314,7 @@ fn s30_remote_output_holding_a_credential_is_not_written_back() {
         bytes: format!("const T: &str = \"{}\";", canary::LOG).into_bytes(),
         executable: false,
     };
-    let refusal = try_apply(&world, &sent, &[leaked]).err().expect("refused");
+    let refusal = try_apply(&world, &sent, &[leaked]).expect_err("refused");
     record(
         "S30 a canary in a returned file is refused",
         refusal
@@ -341,7 +342,7 @@ fn s40_two_links_made_in_one_batch_cannot_be_composed_into_an_escape() {
             target: "d/../..".into(),
         },
     ];
-    let refusal = try_apply(&world, &sent, &batch).err().expect("refused");
+    let refusal = try_apply(&world, &sent, &batch).expect_err("refused");
     record(
         "S40 a link whose target runs through a link of the same batch is refused",
         refusal == Refusal::SymlinkEscape("src/up".into()),

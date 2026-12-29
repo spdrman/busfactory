@@ -182,8 +182,7 @@ fn l20_a_second_write_to_the_same_path_is_refused_and_both_versions_are_kept() {
             put("src/lib.rs", "from job two"),
         ],
     )
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     let Refusal::Conflict { paths, preserved } = refusal else {
         panic!("not a conflict");
     };
@@ -229,9 +228,7 @@ fn l30_a_local_edit_made_while_the_job_ran_is_never_overwritten() {
         "edited by the developer meanwhile",
     )
     .unwrap();
-    let refusal = run(&world, &sent, &[put("src/lib.rs", "from the rig")])
-        .err()
-        .expect("refused");
+    let refusal = run(&world, &sent, &[put("src/lib.rs", "from the rig")]).expect_err("refused");
     record(
         "L30 refused as a conflict",
         matches!(refusal, Refusal::Conflict { ref paths, .. } if paths == &["src/lib.rs"]),
@@ -255,8 +252,7 @@ fn l30_a_local_edit_made_while_the_job_ran_is_never_overwritten() {
             path: "src/lib.rs".into(),
         }],
     )
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     record(
         "L32 a remote delete of a locally edited file is refused",
         matches!(refusal, Refusal::Conflict { .. }),
@@ -268,9 +264,8 @@ fn l30_a_local_edit_made_while_the_job_ran_is_never_overwritten() {
         "src/never_synced.rs",
         "exists locally, was never sent",
     );
-    let refusal = run(&world, &sent, &[put("src/never_synced.rs", "from the rig")])
-        .err()
-        .expect("refused");
+    let refusal =
+        run(&world, &sent, &[put("src/never_synced.rs", "from the rig")]).expect_err("refused");
     record(
         "L33 a file that exists locally but was never synced is not overwritten",
         matches!(refusal, Refusal::Conflict { .. }),

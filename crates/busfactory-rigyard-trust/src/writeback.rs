@@ -63,75 +63,6 @@ fn state(path: &Path) -> Result<State> {
     }
 }
 
-fn write_temp(
-    root: &Path,
-    path: &str,
-    bytes: &[u8],
-    executable: bool,
-    n: usize,
-) -> Result<(PathBuf, PathBuf)> {
-    let target = root.join(path);
-    let parent = target.parent().unwrap_or(root);
-    fs::create_dir_all(parent)?;
-    let name = target
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = parent.join(format!(".{name}.rigyard-{}-{n}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    file.write_all(bytes)?;
-    file.set_permissions(fs::Permissions::from_mode(if executable {
-        0o755
-    } else {
-        0o644
-    }))?;
-    Ok((temp, target))
-}
-
-fn keep_both(
-    root: &Path,
-    preserve: &Path,
-    changes: &[&Change],
-    conflicts: &[String],
-) -> Result<PathBuf> {
-    let mut seed = Vec::new();
-    for change in changes {
-        seed.extend_from_slice(change.path().as_bytes());
-        if let Change::Write { bytes, .. } = change {
-            seed.extend_from_slice(bytes);
-        }
-    }
-    let id = Digest::of(&seed);
-    let dir = preserve.join(format!("conflict-{}", &id.as_str()[7..23]));
-    for change in changes {
-        let path = change.path();
-        let kept = dir.join(path);
-        if let Some(parent) = kept.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let beside = |suffix: &str| PathBuf::from(format!("{}.{suffix}", kept.display()));
-        if conflicts.iter().any(|conflict| conflict == path) {
-            let local = root.join(path);
-            match state(&local)? {
-                State::File(_) => {
-                    fs::copy(&local, beside("local"))?;
-                }
-                State::Link(target) => fs::write(beside("local-link"), target)?,
-                State::Absent | State::Other => fs::write(beside("local-absent"), b"")?,
-            }
-        }
-        match change {
-            Change::Write { bytes, .. } => fs::write(beside("remote"), bytes)?,
-            Change::Link { target, .. } => fs::write(beside("remote-link"), target)?,
-            Change::Delete { .. } => fs::write(beside("remote-deleted"), b"")?,
-        }
-    }
-    Ok(dir)
-}
-
 pub fn apply(
     root: &Path,
     base: &Staged,
@@ -248,7 +179,38 @@ pub fn apply(
         }
     }
     if !conflicts.is_empty() {
-        let preserved = keep_both(&root, preserve, &work, &conflicts)?;
+        let mut seed = Vec::new();
+        for change in &work {
+            seed.extend_from_slice(change.path().as_bytes());
+            if let Change::Write { bytes, .. } = change {
+                seed.extend_from_slice(bytes);
+            }
+        }
+        let id = Digest::of(&seed);
+        let preserved = preserve.join(format!("conflict-{}", &id.as_str()[7..23]));
+        for change in &work {
+            let path = change.path();
+            let kept = preserved.join(path);
+            if let Some(parent) = kept.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let beside = |suffix: &str| PathBuf::from(format!("{}.{suffix}", kept.display()));
+            if conflicts.iter().any(|conflict| conflict == path) {
+                let local = root.join(path);
+                match state(&local)? {
+                    State::File(_) => {
+                        fs::copy(&local, beside("local"))?;
+                    }
+                    State::Link(target) => fs::write(beside("local-link"), target)?,
+                    State::Absent | State::Other => fs::write(beside("local-absent"), b"")?,
+                }
+            }
+            match change {
+                Change::Write { bytes, .. } => fs::write(beside("remote"), bytes)?,
+                Change::Link { target, .. } => fs::write(beside("remote-link"), target)?,
+                Change::Delete { .. } => fs::write(beside("remote-deleted"), b"")?,
+            }
+        }
         return Err(Refusal::Conflict {
             paths: conflicts,
             preserved,
@@ -263,7 +225,29 @@ pub fn apply(
             executable,
         } = change
         {
-            match write_temp(&root, path, bytes, *executable, temps.len()) {
+            let n = temps.len();
+            let made = (|| -> Result<(PathBuf, PathBuf)> {
+                let target = root.join(path);
+                let parent = target.parent().unwrap_or(&root);
+                fs::create_dir_all(parent)?;
+                let name = target
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let temp = parent.join(format!(".{name}.rigyard-{}-{n}", std::process::id()));
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp)?;
+                file.write_all(bytes)?;
+                file.set_permissions(fs::Permissions::from_mode(if *executable {
+                    0o755
+                } else {
+                    0o644
+                }))?;
+                Ok((temp, target))
+            })();
+            match made {
                 Ok(pair) => temps.push(pair),
                 Err(error) => {
                     for (temp, _) in &temps {
