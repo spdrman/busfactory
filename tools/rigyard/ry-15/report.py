@@ -179,6 +179,20 @@ def render(result, protocol_sha, logs, problems):
     out.append("Rollout: **%s**." % ("BLOCKED" if result["blocked"] else "not blocked"))
     out.append("Functional line of gate F: **%s**." % result["f_line"])
     out.append("")
+    gating = ["overload_starts", "duplicate_executions", "leaks", "false_passes", "unsafe_fallbacks"]
+    found = []
+    for arm in REFERENCES:
+        counts = {}
+        for r in result["table"]:
+            if r["arm"] == arm and r["metric"] in gating:
+                counts[r["metric"]] = counts.get(r["metric"], 0) + r["value"]
+        named = ", ".join("%s %d" % (m, v) for m, v in sorted(counts.items()) if v)
+        if named:
+            found.append("%s: %s" % (arm, named))
+    out.append("Only %s gate. The reference arms (%s) are reported and never gate (protocol R01): %s." % (
+        " and ".join(CANDIDATES), ", ".join(REFERENCES), "; ".join(found) if found else "nothing above zero"))
+    out.append("Every PASS and FAIL below rests on %s." % (", ".join(logs) or "no log"))
+    out.append("")
     if result["causes"]:
         out.append("Causes:")
         out.extend("- %(arm)s %(metric)s %(id)s: %(value)s" % c for c in result["causes"])
