@@ -1,0 +1,42 @@
+nproc 8 kernel Linux 7.0.14-linuxkit aarch64
+CLIPPY-1.89-done
+error: 'cargo-clippy' is not installed for the toolchain '1.99.1-aarch64-unknown-linux-gnu'.
+CLIPPY-1.99.1-done
+== hammer run 1
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.25s
+== hammer run 2
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.26s
+== hammer run 3
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.25s
+== hammer run 4
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.26s
+== hammer run 5
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.26s
+== bound run 1
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.60s
+== bound run 2
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.59s
+== bound run 3
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.62s
+== bound run 4
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.61s
+== bound run 5
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.54s
+== bound run 6
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.50s
+== bound run 7
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.56s
+== whole cargo_858 file
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.38s
