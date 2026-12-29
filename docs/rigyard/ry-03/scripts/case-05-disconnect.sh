@@ -44,7 +44,7 @@ case $moment in
     ry03_guarded_offrig "$name" "$mode" -e "RY03_RUN_ID=$run_id" -- cargo test -- slow_one --nocapture
     ;;
   mid-run)
-    ry03_guarded_offrig_background "$name" "$mode" -e "RY03_RUN_ID=$run_id" -e RY03_SLOW_SECS=90 -- cargo test -- slow_one --nocapture
+    ry03_guarded_offrig_background "$name" "$mode" -e "RY03_RUN_ID=$run_id" -e "RY03_SLOW_SECS=${RY03_SLOW_SECS:-90}" -- cargo test -- slow_one --nocapture
     if ry03_wait_for "$RY03_OUT/$name/stream.ndjson" 'RY03-SLOW start' 300; then
       sleep 3
       ry03_hook RY03_HOOK_REMOTE_PS > "$RY03_OUT/$name/remote-ps-during.txt" 2>&1

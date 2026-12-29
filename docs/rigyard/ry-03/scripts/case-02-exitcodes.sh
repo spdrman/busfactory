@@ -17,7 +17,7 @@ for mode in $RY03_MODES; do
     fi
   done <<'LIST'
 cargo-pass|0|cargo test -- pass_
-plain-exit-1|1|sh -c exit\ 1
+plain-exit-1|1|false
 cargo-fail|101|cargo test -- fail_one
 LIST
 done

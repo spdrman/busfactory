@@ -75,7 +75,7 @@ ry03_hook() {
 
 ry03_ssh_pids() {
   [ -n "${RY03_HOST:-}" ] || return 0
-  ps -eo pid=,args= | awk -v host="$RY03_HOST" '$2 ~ /(^|\/)ssh$/ && index($0, host) { print $1 }'
+  ps -eo pid=,args= | awk -v host="$RY03_HOST" '$2 ~ /(^|\/)ssh:?$/ && (index($0, host) || ($0 ~ /offrig/ && index($0, "[mux]"))) { print $1 }'
 }
 
 ry03_wait_for() {

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -u
+set -o pipefail
+export RUSTUP_TOOLCHAIN=1.99.1
 pin=37fc3e412b4085fe1c1d673aaec9d5f329b06637
 tag=v0.11.3
 repo=https://github.com/spiritledsoftware/offrig
+root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d /tmp/ry03-offrig-job.XXXXXX)
 cd "$work" || exit 2
 
@@ -88,16 +91,49 @@ probe_no_fallback() (
   printf 'docker-unreachable exit=%s marker_present=%s\n' "$?" "$([ -e "$marker" ] && echo yes || echo no)"
   cat "$work/gone.ndjson"
   cat "$work/gone.json"
-  here=${RY03_ROOT:?}
+  here=$root
   python3 -I "$here/scripts/classify.py" --exit 125 "$work/unknown.ndjson"
   python3 -I "$here/scripts/classify.py" --exit 125 "$work/gone.ndjson"
   ps -eo pid,args | grep -c "[t]ouch $marker"
 )
 
-upstream_tests() {
-  cargo test --locked --manifest-path src/Cargo.toml -p offrig --lib -- \
-    product_telemetry error:: telemetry:: sync::writeback provider::ssh loopback shim::tests::fallback_eligibility runner::tests 2>&1 | tail -n 40
-  cargo test --locked --manifest-path src/Cargo.toml -p offrig-protocol 2>&1 | tail -n 15
+capability_probe() {
+  printf 'uid=%s\n' "$(id -u)"
+  ls -l /var/run/docker.sock /run/podman/podman.sock 2>&1 | head -2
+  command -v docker podman unshare 2>&1 | head -3
+  unshare -U true 2>&1 && echo "user namespace: allowed" || echo "user namespace: refused"
+  touch /sys/fs/cgroup/ry03-probe 2>&1 && echo "cgroup tree: writable" || echo "cgroup tree: read-only or refused"
+  command -v ssh sshd 2>&1 | head -2
+}
+
+loopback_real_worker() (
+  quiet_env
+  bin=$work/src/target/release/offrig
+  worker=$work/src/target/release/offrigd
+  mkdir -p "$work/fx" && cp -R "$root/fixture/." "$work/fx/"
+  cd "$work/fx" || return 1
+  printf 'client host: %s\n' "$(cat /proc/sys/kernel/hostname)"
+  "$bin" _loopback --worker "$worker" -- sh -c 'echo worker-out; echo worker-err >&2; hostname; exit 7'
+  printf 'loopback exit=%s\n' "$?"
+  "$bin" _loopback --worker "$worker" -- false
+  printf 'loopback false exit=%s\n' "$?"
+  "$bin" _loopback --worker "$worker" -- cargo test -q -- pass_
+  printf 'loopback cargo pass exit=%s\n' "$?"
+  "$bin" _loopback --worker "$worker" -- cargo test -q -- fail_one
+  printf 'loopback cargo fail exit=%s\n' "$?"
+  "$bin" _loopback --worker "$worker" -- cargo test -q -- pass_identity --nocapture
+  printf 'loopback identity exit=%s\n' "$?"
+)
+
+upstream_unit() {
+  cargo test --locked --manifest-path "$work/src/Cargo.toml" -p offrig --lib -- \
+    product_telemetry error:: telemetry:: sync::writeback provider::ssh loopback shim::tests::fallback_eligibility runner::tests 2>&1 | grep -E 'test result|running|FAILED|failed|panicked|^error' | head -n 40
+  cargo test --locked --manifest-path "$work/src/Cargo.toml" -p offrig-protocol 2>&1 | grep -E 'test result|FAILED|failed|^error' | head -n 20
+}
+
+upstream_integration() {
+  cargo test --locked --manifest-path "$work/src/Cargo.toml" -p offrig --test integration -- \
+    fake_e2e sync_m3 daemon_writeback_m3 loopback 2>&1 | grep -E 'test |test result|running|FAILED|failed|panicked|^error' | head -n 60
 }
 
 stage pin pin_checkout
@@ -106,4 +142,7 @@ stage release_contents release_contents
 stage build build
 stage probe_client probe_client
 stage probe_no_fallback probe_no_fallback
-stage upstream_tests upstream_tests
+stage capability_probe capability_probe
+stage loopback_real_worker loopback_real_worker
+stage upstream_unit upstream_unit
+stage upstream_integration upstream_integration
