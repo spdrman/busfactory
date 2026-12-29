@@ -1,0 +1,28 @@
+[package]
+name = "busfactory-rigyard-verify"
+description = "Rigyard receipts as evidence for Wave Factory's gate: bound to the reviewed input, policy, steps, toolchain and attempt, and rechecked when consumed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "rigyard-verify"
+path = "src/bin/rigyard-verify.rs"
+
+[dependencies]
+busfactory-rigyard-journal = { path = "../busfactory-rigyard-journal" }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[dev-dependencies]
+busfactory-rigyard-admission = { path = "../busfactory-rigyard-admission" }
+busfactory-rigyard-wf = { path = "../busfactory-rigyard-wf" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+tempfile = "3"
