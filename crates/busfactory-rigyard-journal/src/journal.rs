@@ -12,9 +12,31 @@ use crate::schema::{
     Outcome, OutcomeClass, Receipt, SchemaVersion, Tally, Timings, UnknownReason,
 };
 
-const BASELINE_VERSION: u32 = 1;
+pub fn ms(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
 
-const BASELINE: &str = "
+pub fn unms(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Submitted {
+    pub job_id: Uuid,
+    pub created: bool,
+}
+
+pub struct Journal {
+    pub(crate) db: Connection,
+    #[allow(clippy::type_complexity)]
+    hook: Option<Box<dyn Fn(&str) + Send>>,
+    op: &'static str,
+}
+
+impl Journal {
+    pub fn open(path: &Path) -> Result<Self> {
+        const BASELINE_VERSION: u32 = 1;
+        const BASELINE: &str = "
     CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE jobs (
         job_id TEXT PRIMARY KEY,
@@ -63,31 +85,7 @@ const BASELINE: &str = "
         PRIMARY KEY (source, source_id)
     );
 ";
-
-const MIGRATIONS: &[&str] = &[];
-
-pub fn ms(value: u64) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-pub fn unms(value: i64) -> u64 {
-    u64::try_from(value).unwrap_or(0)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Submitted {
-    pub job_id: Uuid,
-    pub created: bool,
-}
-
-pub struct Journal {
-    pub(crate) db: Connection,
-    hook: Option<Box<dyn Fn(&str) + Send>>,
-    op: &'static str,
-}
-
-impl Journal {
-    pub fn open(path: &Path) -> Result<Self> {
+        const MIGRATIONS: &[&str] = &[];
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         let current = BASELINE_VERSION + u32::try_from(MIGRATIONS.len()).unwrap_or(u32::MAX);
