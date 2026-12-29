@@ -102,7 +102,8 @@ fn k10_an_entry_copied_into_another_scope_is_detected_and_set_aside() {
 #[test]
 fn k20_every_kind_of_tampering_is_detected() {
     let inputs = digest("inputs");
-    let cases: Vec<(&str, Box<dyn Fn(Vec<u8>) -> Vec<u8>>)> = vec![
+    type Damage = Box<dyn Fn(Vec<u8>) -> Vec<u8>>;
+    let cases: Vec<(&str, Damage)> = vec![
         (
             "a flipped byte in the body",
             Box::new(|mut raw: Vec<u8>| {

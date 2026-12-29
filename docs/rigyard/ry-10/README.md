@@ -63,8 +63,7 @@ Command: `cargo test --locked -p busfactory-rigyard-trust --no-fail-fast -- --no
 | `Refusal` | contract (one error type, thiserror) |
 | `stage::escapes`, `stage::resolve` | reuse (sync and write-back) |
 | `authority::worker_proof` | reuse (coordinator and the far end) |
-| `policy::SECRET_LOCATIONS` | reuse (verdict and the reach check) |
-| `writeback::state`, `write_temp`, `keep_both` | reuse or invariant (state compares, temp then rename, preserve both versions) |
+| `writeback::state` | reuse (the conflict check and the preserved copies both compare states) |
 
 ## Needs a person or a host
 

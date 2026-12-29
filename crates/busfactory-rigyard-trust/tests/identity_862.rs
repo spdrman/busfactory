@@ -35,8 +35,7 @@ fn i01_a_spoofed_or_stale_grant_is_rejected() {
     ] {
         let refusal = authority
             .authorize(ALICE, &grant, "busfactory", "build-box", NOW)
-            .err()
-            .expect("rejected");
+            .expect_err("rejected");
         record(
             &format!("I02 rejects {name}"),
             refusal == Refusal::SpoofedGrant,

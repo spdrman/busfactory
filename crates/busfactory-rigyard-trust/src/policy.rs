@@ -28,46 +28,6 @@ impl Default for Policy {
     }
 }
 
-const SECRET_LOCATIONS: &[&str] = &[
-    "**/.git/**",
-    "**/.env",
-    "**/.env.*",
-    "**/.ssh/**",
-    "**/.aws/**",
-    "**/.gnupg/**",
-    "**/.kube/**",
-    "**/.docker/config.json",
-    "**/.netrc",
-    "**/.npmrc",
-    "**/.pypirc",
-    "**/.git-credentials",
-    "**/.config/gh/**",
-    "**/.cargo/credentials",
-    "**/.cargo/credentials.toml",
-    "**/*.pem",
-    "**/*.key",
-    "**/*.p12",
-    "**/id_rsa*",
-    "**/id_ed25519*",
-    "**/*.p8",
-    "**/*.jks",
-    "**/*.keystore",
-    "**/*.kdbx",
-    "**/*.tfstate",
-    "**/*.tfvars",
-    "**/credentials.json",
-    "**/service-account*.json",
-    "**/.vault-token",
-    "**/.boto",
-    "**/.terraformrc",
-    "**/.htpasswd",
-    "**/.envrc",
-    "**/*.pfx",
-    "**/id_ecdsa*",
-    "**/id_dsa*",
-    "**/.pgpass",
-];
-
 fn segment(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == text,
@@ -103,6 +63,45 @@ impl Policy {
         let path: Vec<&str> = relative.split('/').collect();
         let lowered = relative.to_ascii_lowercase();
         let folded: Vec<&str> = lowered.split('/').collect();
+        const SECRET_LOCATIONS: &[&str] = &[
+            "**/.git/**",
+            "**/.env",
+            "**/.env.*",
+            "**/.ssh/**",
+            "**/.aws/**",
+            "**/.gnupg/**",
+            "**/.kube/**",
+            "**/.docker/config.json",
+            "**/.netrc",
+            "**/.npmrc",
+            "**/.pypirc",
+            "**/.git-credentials",
+            "**/.config/gh/**",
+            "**/.cargo/credentials",
+            "**/.cargo/credentials.toml",
+            "**/*.pem",
+            "**/*.key",
+            "**/*.p12",
+            "**/id_rsa*",
+            "**/id_ed25519*",
+            "**/*.p8",
+            "**/*.jks",
+            "**/*.keystore",
+            "**/*.kdbx",
+            "**/*.tfstate",
+            "**/*.tfvars",
+            "**/credentials.json",
+            "**/service-account*.json",
+            "**/.vault-token",
+            "**/.boto",
+            "**/.terraformrc",
+            "**/.htpasswd",
+            "**/.envrc",
+            "**/*.pfx",
+            "**/id_ecdsa*",
+            "**/id_dsa*",
+            "**/.pgpass",
+        ];
         let matches =
             |pattern: &str, path: &[&str]| glob(&pattern.split('/').collect::<Vec<_>>(), path);
         if SECRET_LOCATIONS
