@@ -63,6 +63,10 @@ An attempt that ends unknown keeps its journal row held, which is the RY-04 rule
 
 The probe that Rigyard runs against a real rig is PROPOSED and not exercised here: a listing of the processes whose environment holds `RIGYARD_ATTEMPT_ID=<id>`, ending with the completion line. RY-11 wires it. `rigyard-wrap reconcile` takes the listing on stdin, which is the documented reconcile command.
 
+## The order of settling
+
+The handle table and the journal are two SQLite files, so no single write moves both. `settle` checks that the handle may take the event, writes the receipt (`journal.close`), and only then moves the handle to its closed state. A kill in between leaves a handle that is still open and a receipt that exists, never a handle that says finished with no receipt. The next `settle` or `reconcile_lost` finds the attempt already closed, adopts the receipt that is there, and moves the handle to match it. A reader that sees the handle finished can rely on the receipt being there.
+
 ## Replay and stale starts
 
 `begin` writes the intent and returns a ticket (attempt id and the owner generation). `claim` consumes it once, in one SQLite transaction:

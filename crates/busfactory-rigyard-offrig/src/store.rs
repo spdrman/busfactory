@@ -473,8 +473,19 @@ impl Store {
             attempt.intent.target.kind,
             attempt.phase == AttemptPhase::LaunchConfirmed,
         )?;
-        self.observe(attempt_id, Event::Settled(evidence.outcome.class), now_ms)?;
-        Ok(self.journal.close(attempt_id, now_ms, &evidence)?)
+        next(row.state, Event::Settled(evidence.outcome.class))?;
+        let receipt = match self.journal.close(attempt_id, now_ms, &evidence) {
+            Err(busfactory_rigyard_journal::Error::State(_))
+                if self.journal.attempt(attempt_id)?.phase == AttemptPhase::Closed =>
+            {
+                self.journal.receipts(attempt_id)?.pop().ok_or_else(|| {
+                    Error::Os(format!("attempt {attempt_id} is closed without a receipt"))
+                })?
+            }
+            closed => closed?,
+        };
+        self.observe(attempt_id, Event::Settled(receipt.outcome.class), now_ms)?;
+        Ok(receipt)
     }
 
     pub fn reject_before_launch(

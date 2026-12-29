@@ -54,3 +54,7 @@ Let the guard allow `_loopback` under a test only switch. I rejected it: it wide
 ## Not done
 
 No benchmark and no timed measurement. Nothing was sent upstream. No UI, so the contrast rule is N/A.
+
+## Settle order (review finding, 2026-12-29)
+
+`Store::settle` used to move the handle to Finished and then write the receipt, in two writes. TESTED: `settle_order_861.rs` failed on that code (jobs 01a2c220-eb52-73fa-8127-aae35da15b5b and 01a2c221-5edb-7605-aff5-7cc68b2b8946): a kill at four of the five close points left Finished with no receipt, a polling reader saw Finished without a receipt in 150 of 150 runs, and the wrapper run repeated 24 times did in 24 of 24. `settle` now writes the receipt first, then moves the handle, and adopts an existing receipt when the attempt is already closed. TESTED green: the whole offrig crate, 113 passed, 0 failed, plus clippy --no-deps with -D warnings (job 01a2c222-3ec9-70d9-9089-fa02699256f6). The two files are still two files: this shrinks the crash window to "open handle, receipt present", which recovery repairs, it does not make the pair atomic.
