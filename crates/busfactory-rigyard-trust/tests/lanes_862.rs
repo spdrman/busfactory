@@ -383,6 +383,7 @@ fn l70_a_job_cannot_run_in_a_lane_claimed_for_another_project() {
     let mine = lanes.claim("busfactory", "lane-a").unwrap();
     let theirs = lanes.claim("other-project", "lane-b").unwrap();
     let mut job = job("alice", "key-lane", 90);
+    job.wave = Some("wave-1".into());
     job.lane = Some("lane-a".into());
     let root = world.root.clone();
     let alice = world.alice.clone();
