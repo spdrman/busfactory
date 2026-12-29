@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use busfactory_rigyard_journal::journal::{ms, unms, Journal};
@@ -174,7 +173,7 @@ fn marked_pids(marker: &str) -> Result<Vec<u32>> {
 #[cfg(not(target_os = "linux"))]
 fn marked_pids(marker: &str) -> Result<Vec<u32>> {
     let me = std::process::id();
-    let listing = Command::new("ps")
+    let listing = std::process::Command::new("ps")
         .args(["-axo", "pid=,command="])
         .output()
         .map_err(|e| Error::Os(e.to_string()))?;
@@ -209,17 +208,6 @@ impl Store {
         table.pragma_update(None, "synchronous", "FULL")?;
         table.execute_batch(TABLE)?;
         Ok(Self { journal, table })
-    }
-
-    fn immediately<T>(&mut self, body: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        self.table.execute_batch("BEGIN IMMEDIATE")?;
-        let done = body(&self.table);
-        if done.is_ok() {
-            self.table.execute_batch("COMMIT")?;
-        } else {
-            let _ = self.table.execute_batch("ROLLBACK");
-        }
-        done
     }
 
     fn fetch(&self, attempt_id: Uuid) -> Result<Row> {
@@ -343,7 +331,9 @@ impl Store {
 
     pub fn claim(&mut self, ticket: &StartTicket, wrapper_pid: u32, now_ms: u64) -> Result<()> {
         let id = ticket.attempt_id.to_string();
-        self.immediately(|db| {
+        self.table.execute_batch("BEGIN IMMEDIATE")?;
+        let done = (|| -> Result<()> {
+            let db = &self.table;
             let found: Option<(i64, String)> = db
                 .query_row(
                     "SELECT generation, state FROM handles WHERE attempt_id = ?1",
@@ -356,11 +346,16 @@ impl Store {
             };
             let state = State::parse(&state)
                 .ok_or_else(|| Error::Os(format!("state {state} is not known")))?;
-            if state.is_ended() {
+            if matches!(
+                state,
+                State::Finished | State::CancelConfirmed | State::Unknown
+            ) {
                 return Err(Error::Refused(Refusal::AttemptClosed));
             }
             let owner: i64 =
-                db.query_row("SELECT generation FROM owner WHERE id = 1", [], |r| r.get(0))?;
+                db.query_row("SELECT generation FROM owner WHERE id = 1", [], |r| {
+                    r.get(0)
+                })?;
             if ticket.generation != unms(generation) || ticket.generation != unms(owner) {
                 return Err(Error::Refused(Refusal::StaleGeneration));
             }
@@ -373,7 +368,13 @@ impl Store {
                 params![State::Launched.as_str(), wrapper_pid, ms(now_ms), id],
             )?;
             Ok(())
-        })
+        })();
+        if done.is_ok() {
+            self.table.execute_batch("COMMIT")?;
+        } else {
+            let _ = self.table.execute_batch("ROLLBACK");
+        }
+        done
     }
 
     pub fn record_spawn(&mut self, attempt_id: Uuid, client_pid: u32, now_ms: u64) -> Result<()> {

@@ -109,7 +109,11 @@ fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(65);
     }
     if let Err(rejection) = guard::vet(offrig_args, attempt_id) {
-        let message = format!("rejected before launch: {}", rejection.name());
+        let message = format!(
+            "rejected before launch: {} ({})",
+            rejection.name(),
+            rejection.reason()
+        );
         let _ = store.reject_before_launch(attempt_id, now_ms(), &message);
         eprintln!("{message}");
         return ExitCode::from(64);

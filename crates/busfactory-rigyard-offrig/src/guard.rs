@@ -1,7 +1,5 @@
 use uuid::Uuid;
 
-pub const MARKER_ENV: &str = "RIGYARD_ATTEMPT_ID";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rejection {
     BareOrShimForm,
@@ -132,7 +130,7 @@ pub fn vet(args: &[String], attempt_id: Uuid) -> Result<(), Rejection> {
                 }
             }
             "-e" | "--env" => match it.next().and_then(|pair| pair.split_once('=')) {
-                Some((MARKER_ENV, value)) => {
+                Some(("RIGYARD_ATTEMPT_ID", value)) => {
                     if value == attempt_id.to_string() {
                         marker = true;
                     } else {

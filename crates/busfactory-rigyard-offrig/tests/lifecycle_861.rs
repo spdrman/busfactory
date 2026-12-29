@@ -1,9 +1,21 @@
 use busfactory_rigyard_journal::schema::{EndEvidence, OutcomeClass, UnknownReason};
 use busfactory_rigyard_offrig::lifecycle::{
     judge, next, probe_answer, ChildEnd, Event, ProbeAnswer, Seen, State, Terminal, Verdict,
-    PROBE_COMPLETE,
 };
 use uuid::Uuid;
+
+const PROBE_COMPLETE: &str = "RIGYARD-PROBE-COMPLETE";
+
+const ALL_STATES: [State; 8] = [
+    State::IntentPersisted,
+    State::Launched,
+    State::Started,
+    State::Running,
+    State::CancelRequested,
+    State::Finished,
+    State::CancelConfirmed,
+    State::Unknown,
+];
 
 fn all_events() -> Vec<Event> {
     let mut events = vec![
@@ -142,7 +154,7 @@ fn no_event_moves_an_attempt_back_toward_launched() {
         State::CancelRequested => 4,
         State::Finished | State::CancelConfirmed | State::Unknown => 5,
     };
-    for state in State::ALL {
+    for state in ALL_STATES {
         for event in all_events() {
             if let Ok(to) = next(state, event) {
                 if state != State::Unknown {
@@ -155,7 +167,7 @@ fn no_event_moves_an_attempt_back_toward_launched() {
 
 #[test]
 fn only_a_claimed_intent_launches() {
-    for state in State::ALL {
+    for state in ALL_STATES {
         let moved = next(state, Event::Claim);
         assert_eq!(moved.is_ok(), state == State::IntentPersisted, "{state:?}");
     }
@@ -163,7 +175,7 @@ fn only_a_claimed_intent_launches() {
 
 #[test]
 fn state_names_round_trip() {
-    for state in State::ALL {
+    for state in ALL_STATES {
         assert_eq!(State::parse(state.as_str()), Some(state));
     }
     assert_eq!(State::parse("ended"), None);

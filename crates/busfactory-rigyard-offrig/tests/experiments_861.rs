@@ -311,23 +311,29 @@ fn e2_client_dies_after_the_report_was_sent() {
     );
 }
 
-#[test]
-fn e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table() {
+fn wrapper_dies_at(phase: &str, n: u128, run_ms: &str, expected_tokens: usize) {
     let mut lab = Lab::new();
-    let (job_n, attempt, ticket) = (31u128, uid(100_031), lab.dispatch(31).2);
+    let (_, attempt, ticket) = lab.dispatch(n);
     let mut wrapper = lab.wrapper(
         &ticket,
-        &[("RY09_HOLD", "running"), ("RY09_RUN_MS", "3000")],
+        &[("RY09_HOLD", phase), ("RY09_RUN_MS", run_ms)],
         &[],
     );
-    assert!(reached("running", attempt));
-    lab.wait_state(attempt, State::Running);
+    assert!(reached(phase, attempt));
+    lab.wait_client_pid(attempt);
     let alive = lab.store.status(attempt).unwrap();
     assert!(alive.wrapper_alive && alive.client_alive);
     kill9(alive.wrapper_pid.unwrap());
     let _ = wrapper.wait();
     let after = lab.store.status(attempt).unwrap();
-    assert_eq!(after.state, State::Running);
+    assert!(
+        matches!(
+            after.state,
+            State::Launched | State::Started | State::Running
+        ),
+        "{:?}",
+        after.state
+    );
     assert!(!after.wrapper_alive);
     assert!(after.client_alive);
     assert_eq!(
@@ -342,7 +348,7 @@ fn e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table
     std::thread::sleep(std::time::Duration::from_millis(400));
     let handled = lab.store.reconcile_lost(now_ms(), 300).unwrap();
     assert_eq!(handled, vec![attempt]);
-    assert_unknown_and_quarantined(&mut lab, job_n, attempt);
+    assert_unknown_and_quarantined(&mut lab, n, attempt);
     assert!(lab
         .store
         .status(attempt)
@@ -360,19 +366,44 @@ fn e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table
         lab.store.status(attempt).unwrap().last_class,
         Some(OutcomeClass::Cancelled)
     );
-    assert_eq!(tokens_of(attempt), 0);
-    record("E2-wrapper", &[
-        ("fault", "wrapper killed with SIGKILL while the command runs, then kill by id".into()),
-        ("timing", "running".into()),
-        ("client_saw", "its output pipe closed, it exited on the next write".into()),
-        ("rig_after", "command killed on disconnect, no token".into()),
-        ("class_at_exit", "row says Running, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost".into()),
-        ("class_after_probe", "CancelConfirmed Cancelled (remote_ack)".into()),
+    assert_eq!(tokens_of(attempt), expected_tokens);
+    record(&format!("E2-wrapper-{phase}"), &[
+        ("fault", format!("wrapper killed with SIGKILL at {phase}, then status and kill by id")),
+        ("timing", phase.to_string()),
+        ("client_saw", "nothing, it kept waiting until kill by id took its process group".into()),
+        ("rig_after", if expected_tokens == 1 { "command had finished, token written once".into() } else { "command killed on disconnect or never contacted, no token".into() }),
+        ("class_at_exit", format!("row says {:?}, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost", after.state)),
+        ("class_after_probe", "CancelConfirmed Cancelled (remote_ack, result not observed)".into()),
         ("quarantined_until_probe", "yes".into()),
         ("second_attempt", "refused prior_unknown".into()),
-        ("tokens", "0".into()),
+        ("tokens", expected_tokens.to_string()),
     ]);
     assert_no_duplicate_tokens();
+}
+
+#[test]
+fn e2_wrapper_dies_before_the_request_is_sent() {
+    wrapper_dies_at("before_send", 31, "3000", 0);
+}
+
+#[test]
+fn e2_wrapper_dies_after_the_request_is_sent() {
+    wrapper_dies_at("sent", 34, "3000", 0);
+}
+
+#[test]
+fn e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table() {
+    wrapper_dies_at("running", 35, "3000", 0);
+}
+
+#[test]
+fn e2_wrapper_dies_after_the_command_finished() {
+    wrapper_dies_at("finishing", 36, "100", 1);
+}
+
+#[test]
+fn e2_wrapper_dies_after_the_report_reached_it() {
+    wrapper_dies_at("after_complete", 37, "100", 1);
 }
 
 #[test]

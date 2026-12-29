@@ -5,9 +5,6 @@ use busfactory_rigyard_journal::schema::{
 use serde::Serialize;
 use uuid::Uuid;
 
-pub const PROBE_COMPLETE: &str = "RIGYARD-PROBE-COMPLETE";
-pub const PRE_START_PROVEN: [&str; 2] = ["config_error", "daemon_unreachable"];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -22,17 +19,6 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [Self; 8] = [
-        Self::IntentPersisted,
-        Self::Launched,
-        Self::Started,
-        Self::Running,
-        Self::CancelRequested,
-        Self::Finished,
-        Self::CancelConfirmed,
-        Self::Unknown,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::IntentPersisted => "intent_persisted",
@@ -47,7 +33,18 @@ impl State {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.as_str() == text)
+        [
+            Self::IntentPersisted,
+            Self::Launched,
+            Self::Started,
+            Self::Running,
+            Self::CancelRequested,
+            Self::Finished,
+            Self::CancelConfirmed,
+            Self::Unknown,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
     }
 
     pub fn is_open(self) -> bool {
@@ -55,10 +52,6 @@ impl State {
             self,
             Self::Launched | Self::Started | Self::Running | Self::CancelRequested
         )
-    }
-
-    pub fn is_ended(self) -> bool {
-        matches!(self, Self::Finished | Self::CancelConfirmed | Self::Unknown)
     }
 }
 
@@ -245,7 +238,8 @@ pub fn judge(seen: &Seen) -> Outcome {
             }
         }
         (Some(Terminal::Error { code }), ChildEnd::Exited(exit))
-            if !seen.run_start && PRE_START_PROVEN.contains(&code.as_str()) =>
+            if !seen.run_start
+                && matches!(code.as_str(), "config_error" | "daemon_unreachable") =>
         {
             Outcome {
                 class: OutcomeClass::Rejected,
@@ -288,7 +282,10 @@ pub fn judge(seen: &Seen) -> Outcome {
 
 pub fn probe_answer(listing: &str, attempt_id: Uuid) -> ProbeAnswer {
     let marker = attempt_id.to_string();
-    if !listing.lines().any(|line| line.trim() == PROBE_COMPLETE) {
+    if !listing
+        .lines()
+        .any(|line| line.trim() == "RIGYARD-PROBE-COMPLETE")
+    {
         ProbeAnswer::Unreachable
     } else if listing
         .lines()
