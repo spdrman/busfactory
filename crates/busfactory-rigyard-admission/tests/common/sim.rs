@@ -225,7 +225,7 @@ pub fn bound_for(spec: &Spec, out: &Outcome, id: u128) -> (u64, u64) {
         .filter(|other| {
             out.started
                 .get(*other)
-                .map_or(true, |&s| s >= submitted + aging)
+                .is_none_or(|&s| s >= submitted + aging)
         })
         .count() as u64;
     let waited = out.started.get(&id).map_or(u64::MAX, |s| s - submitted);
