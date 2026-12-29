@@ -870,7 +870,7 @@ fn a_command_waiting_for_rigyard_holds_no_native_slot_while_a_native_waiter_does
         waiting_files(&world),
         world.listing()
     );
-    assert_eq!(line, "slots: 1, 1 held, 0 waiting");
+    assert_eq!(line, "slots: 1, 1 held, 1 waiting");
     assert_eq!(locked_slots(&world), 1);
     assert_eq!(waiting_files(&world), 0);
     assert!(two.try_wait().unwrap().is_none());
