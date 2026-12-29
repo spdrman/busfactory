@@ -258,3 +258,40 @@ fn a_command_that_outlives_its_limit_is_stopped_and_ends_timed_out_863() {
     );
     assert_eq!(lab.effects_of(attempt), 0);
 }
+
+fn replay(file: &str, name: &str, n: u128, recorded: &str) -> (Lab, uuid::Uuid) {
+    let mut lab = Lab::new(&[(name, Mode::Far, "m1")], 2);
+    let path = lab.bin().join("replay.ndjson");
+    fs::write(&path, recorded).unwrap();
+    let job = lab.job(n, name, &["replay", &path.to_string_lossy(), "125"]);
+    let admitted = lab.admit(&job);
+    let attempt = uid(n * 100);
+    assert_eq!(lab.run(&admitted, attempt), 10, "{file}");
+    (lab, attempt)
+}
+
+#[test]
+fn the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863() {
+    let recorded = include_str!("fixtures863/real-unknown-rig.ndjson");
+    let (mut lab, attempt) = replay("unknown rig", "ry03-does-not-exist", 12, recorded);
+    let outcome = &lab.receipts(attempt)[0].outcome;
+    assert_eq!(outcome.class, OutcomeClass::Rejected);
+    assert_eq!(outcome.error_code.as_deref(), Some("config_error"));
+    assert!(!lab.adapter.store.journal.attempt(attempt).unwrap().held);
+    assert!(lab.effects().is_empty());
+    assert!(lab
+        .adapter
+        .release_when_clear(&mut lab.ledger, attempt, 2)
+        .unwrap());
+}
+
+#[test]
+fn the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863() {
+    let recorded = include_str!("fixtures863/real-docker-unreachable.ndjson");
+    let (mut lab, attempt) = replay("unreachable", "ry03-docker-gone", 13, recorded);
+    let outcome = &lab.receipts(attempt)[0].outcome;
+    assert_eq!(outcome.class, OutcomeClass::Rejected);
+    assert_eq!(outcome.error_code.as_deref(), Some("daemon_unreachable"));
+    assert!(!lab.adapter.store.journal.attempt(attempt).unwrap().held);
+    assert!(lab.effects().is_empty());
+}

@@ -269,3 +269,20 @@ fn a_working_directory_inside_the_workspace_is_the_client_directory_863() {
         lab.root.join("sub").to_string_lossy().as_ref()
     );
 }
+
+#[test]
+fn a_job_the_ledger_placed_on_another_host_is_not_sent_to_the_rig_it_named_863() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1"), ("rig-b", Mode::Far, "m2")], 1);
+    let blocker = lab.job(95, "rig-a", &["ok", "T"]);
+    let held = lab.admit(&blocker);
+    let mut floating = lab.job(96, "rig-a", &["ok", "T"]);
+    floating.placement.pinned_target = None;
+    let admitted = lab.admit(&floating);
+    assert_ne!(admitted.host_id, held.host_id);
+    match lab.dispatch(&admitted, uid(960)) {
+        Err(Error::Unsupported(Unsupported::RigNotReserved)) => {}
+        other => panic!("{:?}", other.map(|d| d.state)),
+    }
+    assert!(lab.invocations().is_empty());
+    assert!(lab.effects().is_empty());
+}
