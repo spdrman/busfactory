@@ -1,5 +1,5 @@
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nix::sys::signal::{kill, Signal};
 use nix::unistd::{getpgrp, getpid, getppid};
 use serde_json::{json, Value};
 
@@ -47,6 +48,30 @@ fn stdin_state() -> &'static str {
         Ok(0) => "eof",
         _ => "open",
     }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for item in fs::read_dir(from).unwrap().flatten() {
+        let source = item.path();
+        let target = to.join(item.file_name());
+        let kind = fs::symlink_metadata(&source).unwrap().file_type();
+        if kind.is_dir() {
+            copy_tree(&source, &target);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&source).unwrap(), &target).unwrap();
+        } else {
+            fs::copy(&source, &target).unwrap();
+        }
+    }
+}
+
+fn leave_offrig_stage() {
+    let stage = env::current_dir()
+        .unwrap()
+        .join(format!(".offrig-writeback-stage.{}.1", getpid().as_raw()));
+    fs::create_dir_all(&stage).unwrap();
+    fs::write(stage.join("part"), "half a file").unwrap();
 }
 
 fn rig_line(rig: &str) -> Option<Vec<String>> {
@@ -196,6 +221,12 @@ fn client(args: &[String]) {
         .spawn()
         .unwrap();
     let connection = far_end.stdin.take();
+    if verb == "sync" {
+        copy_tree(
+            &env::current_dir().unwrap(),
+            &far.join("synced").join(&marker),
+        );
+    }
     let procs = far.join("procs").join(&marker);
     let give_up = Instant::now() + Duration::from_secs(5);
     while !procs.exists() && Instant::now() < give_up {
@@ -233,6 +264,35 @@ fn client(args: &[String]) {
         pause(20);
     }
     let _ = far_end.wait();
+    if !stopped {
+        let operands = &command[3usize.min(command.len())..];
+        let cwd = env::current_dir().unwrap();
+        let at = |index: usize| cwd.join(&operands[index]);
+        match verb.as_str() {
+            "edit-keep" => {
+                let before = fs::metadata(at(0)).unwrap().modified().unwrap();
+                fs::write(at(0), &operands[1]).unwrap();
+                let file = File::options().write(true).open(at(0)).unwrap();
+                file.set_modified(before).unwrap();
+            }
+            "touch-only" => {
+                let file = File::options().write(true).open(at(0)).unwrap();
+                file.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
+                    .unwrap();
+            }
+            "plant" => {
+                fs::create_dir_all(at(0).parent().unwrap()).unwrap();
+                fs::write(at(0), &operands[1]).unwrap();
+            }
+            "plant-link" => std::os::unix::fs::symlink(&operands[1], at(0)).unwrap(),
+            "leave-stage" => leave_offrig_stage(),
+            "die-writeback" => {
+                leave_offrig_stage();
+                kill(getpid(), Signal::SIGKILL).unwrap();
+            }
+            _ => {}
+        }
+    }
     if stopped {
         let event = json!({
             "type": "run_complete", "schema_version": 1, "exit_code": null, "signal": 15,
