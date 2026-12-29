@@ -149,7 +149,7 @@ fn a_symlink_that_leaves_the_worktree_is_refused_before_launch_862() {
         Err(other) => panic!("{other}"),
         Ok(dispatched) => panic!("the job was dispatched, {:?}", dispatched.state),
     }
-    assert!(lab.invocations().is_empty(), "the client was started");
+    assert!(lab.runs().is_empty(), "the client was started");
     assert!(!synced(&lab, attempt).exists());
     let receipts = lab.receipts(attempt);
     assert_eq!(receipts.len(), 1);
@@ -175,7 +175,7 @@ fn a_secret_shaped_file_refuses_the_dispatch_before_launch_862() {
         Err(other) => panic!("{other}"),
         Ok(dispatched) => panic!("the job was dispatched, {:?}", dispatched.state),
     }
-    assert!(lab.invocations().is_empty(), "the client was started");
+    assert!(lab.runs().is_empty(), "the client was started");
     let receipts = lab.receipts(attempt);
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].outcome.class, OutcomeClass::Rejected);
