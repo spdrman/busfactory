@@ -174,7 +174,7 @@ fn the_registry_tells_a_waiting_hold_from_a_granted_one_864() {
     rig.on(&alpha);
     let mut first = hold(&rig, &alpha, "lane A", "phone");
     first.wait_granted();
-    let mut second = hold(&rig, &alpha, "lane B", "phone");
+    let second = hold(&rig, &alpha, "lane B", "phone");
     until("the second hold to be queued", || rig.queued() == 1);
     let mut listed = holders::list(&rig.state());
     listed.sort_by_key(|h| h.since);

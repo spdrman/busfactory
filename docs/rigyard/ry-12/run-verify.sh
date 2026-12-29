@@ -39,4 +39,5 @@ cargo build --locked -p busfactory-rigyard-wf -p busfactory-rigyard-verify
 status=0
 cargo test --locked -p busfactory-rigyard-verify --no-fail-fast "$@" -- --nocapture --test-threads=1 || status=1
 cargo test --locked -p busfactory-rigyard-wf --no-fail-fast --test device_864 --test admit_859 --test settings_859 --test switch_859 --test install_859 -- --nocapture --test-threads=1 || status=1
+cargo test --locked -p busfactory-testkit --test workspace -- --nocapture || status=1
 exit $status

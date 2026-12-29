@@ -951,10 +951,8 @@ fn approval_policy_files_and_the_merge_path_are_byte_identical_before_and_after_
                 )
             })
             .collect();
-        for extra in [".claude/settings.json"] {
-            let bytes = fs::read(w.root.join(extra)).ok();
-            all.push((extra.to_string(), format!("{:?}", bytes.map(|b| b.len()))));
-        }
+        let settings = fs::read(w.root.join(".claude/settings.json")).ok();
+        all.push((".claude/settings.json".to_string(), format!("{settings:?}")));
         all
     };
     let before = digest(&rig);
