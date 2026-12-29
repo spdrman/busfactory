@@ -1,0 +1,29 @@
+[package]
+name = "busfactory-rigyard-offrig"
+description = "Rigyard's Offrig dispatch lifecycle: argv guard, attempt state machine, handle table, wrapper process and reconcile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+busfactory-rigyard-admission = { path = "../busfactory-rigyard-admission" }
+busfactory-rigyard-journal = { path = "../busfactory-rigyard-journal" }
+busfactory-rigyard-trust = { path = "../busfactory-rigyard-trust" }
+nix = { version = "0.31", default-features = false, features = ["process", "signal"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+signal-hook = "0.3"
+thiserror = "2"
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "rigyard-wrap"
+path = "src/bin/rigyard-wrap.rs"
