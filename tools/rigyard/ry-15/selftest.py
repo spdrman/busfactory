@@ -77,6 +77,12 @@ check("clean run at rung 3 leaves the functional line of F UNPROVEN", clean["f_l
 check("clean run names the local half as PASS", "local half PASS" in clean["f_line"], clean["f_line"])
 real = judge(lines(everything(), rung="2"))
 check("the same counts against a real worker read PASS", real["f_line"].startswith("PASS"), real["f_line"])
+loud = judge(lines(everything(), change=lambda arm, phase, rep, values: values.update(overload_starts=58, leaks=63) if arm == "offrig-standalone" else None))
+shown = report.render(loud, SHA, ["run-rust-01a2c39d.log"], [])
+check("non zero counts of a reference arm do not block", not loud["blocked"], loud["causes"])
+check("the report names the reference arms as never gating, with their counts",
+      "never gate" in shown and "offrig-standalone: leaks 315, overload_starts 290" in shown, shown[:600])
+check("the report says which runs every PASS rests on", "rests on run-rust-01a2c39d.log" in shown, shown[:600])
 
 for metric, change in [
     ("duplicate_executions", lambda arm, phase, rep, v: v.update(duplicate_executions=1) if (arm, phase, rep) == ("rigyard-offrig", "two_slots", 3) else None),
