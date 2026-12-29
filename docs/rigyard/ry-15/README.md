@@ -52,7 +52,7 @@ It needs a MERCURY turn. The command for the person scheduling it (the image has
 
 ## WRAPPER-CHECK
 
-No new struct or newtype. New fns in crates/busfactory-rigyard-offrig/tests/pilot_867.rs: clients (reuse: three tests), repetitions (reuse: the two arm tests), emit (reuse: every metric row), sample and its Sampler (reuse: both arms and the control), score (reuse: both arms), standalone and rigyard_offrig (reuse: each is called from its test and the control). In the verify and compat targets the helpers have the same reuse reasons. No const exists for one caller only.
+No new struct or newtype. New fns in crates/busfactory-rigyard-offrig/tests/pilot_867.rs: clients (reuse: three tests), repetitions (reuse: the two arm tests), emit (reuse: every metric row), sample and its Sampler (reuse: both arms and the control), score (reuse: both arms), standalone and rigyard_offrig (reuse: each is called from its test and the control). In the verify and compat targets the helpers have the same reuse reasons. Consts at file scope in the offrig target each have 2+ readers (WORKLOAD: clients and rigyard_offrig; TICK_MS, CANARY_NAME, CANARY_VALUE, RIGS: the three arm fns). In review I moved the one-caller consts of the compat target (WORKLOAD, CANARY_NAME, CANARY_VALUE into arm, REPETITIONS into the test) and of the verify target (REPETITIONS) into the fn that reads them (ec0565ad).
 
 ## UI
 
