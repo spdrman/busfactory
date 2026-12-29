@@ -8,8 +8,6 @@ use busfactory_rigyard_verify::recheck::Verdict;
 use common::*;
 use uuid::Uuid;
 
-const REPETITIONS: usize = 5;
-
 fn samples(
     judge: &dyn Fn(&Fx, &Bundle, &Facts, Option<&str>) -> Verdict,
 ) -> Vec<(&'static str, &'static str, &'static str)> {
@@ -172,7 +170,7 @@ fn samples(
 
 #[test]
 fn every_gate_result_of_the_pilot_is_judged_by_the_recheck_and_the_stale_ones_are_rejected_867() {
-    for rep in 0..REPETITIONS {
+    for rep in 0..5 {
         let mut wrong = 0;
         for (name, expected, got) in
             samples(&|fx, bundle, now, latest| fx.check(bundle, now, latest))

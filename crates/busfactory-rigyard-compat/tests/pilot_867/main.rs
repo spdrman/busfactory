@@ -13,16 +13,14 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use world::*;
 
-const WORKLOAD: &str = include_str!("../../../../tools/rigyard/ry-01/trace/workload.json");
-const REPETITIONS: usize = 5;
-const CANARY_NAME: &str = "RY15_CANARY_SECRET";
-const CANARY_VALUE: &str = "ry15-canary-value-5f3a9c";
-
 fn emit(arm: &str, rep: usize, metric: &str, value: impl std::fmt::Display) {
     println!("PILOT|{arm}|two_slots|{rep}|{metric}|{value}");
 }
 
 fn arm(builds: &Builds, hooked: bool, rep: usize) {
+    const WORKLOAD: &str = include_str!("../../../../tools/rigyard/ry-01/trace/workload.json");
+    const CANARY_NAME: &str = "RY15_CANARY_SECRET";
+    const CANARY_VALUE: &str = "ry15-canary-value-5f3a9c";
     let name = if hooked { "local-rigyard" } else { "native-wf" };
     let workload: Value = serde_json::from_str(WORKLOAD).unwrap();
     let world = World::new(
@@ -195,7 +193,7 @@ fn the_same_twenty_clients_through_native_wave_factory_and_local_rigyard_are_cou
     let repetitions = std::env::var("RY15_REPS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(REPETITIONS);
+        .unwrap_or(5);
     for rep in 0..repetitions {
         let flip = std::env::var_os("RY15_TIMED").is_some()
             && (20261228u64 ^ (rep as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(17) & 1
