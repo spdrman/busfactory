@@ -113,7 +113,7 @@ impl Rig {
     }
 
     pub fn spawn(&self, root: &Path, agent: &str, what: &str, kind: &str) -> Admit {
-        self.spawn_for(root, agent, what, kind, "")
+        self.spawn_env(root, agent, what, kind, &[])
     }
 
     pub fn spawn_for(
@@ -124,13 +124,30 @@ impl Rig {
         kind: &str,
         devices: &str,
     ) -> Admit {
+        self.spawn_env(
+            root,
+            agent,
+            what,
+            kind,
+            &[("WAVE_FACTORY_ADMIT_DEVICES", devices)],
+        )
+    }
+
+    pub fn spawn_env(
+        &self,
+        root: &Path,
+        agent: &str,
+        what: &str,
+        kind: &str,
+        extra: &[(&str, &str)],
+    ) -> Admit {
         let mut command = Command::new(ADMIT);
         self.env(&mut command);
+        command.envs(extra.iter().copied());
         command
             .env("WAVE_FACTORY_PROJECT", root)
             .env("WAVE_FACTORY_AGENT", agent)
             .env("WAVE_FACTORY_ADMIT_KIND", kind)
-            .env("WAVE_FACTORY_ADMIT_DEVICES", devices)
             .env("WAVE_FACTORY_ADMIT_WHAT", what)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -192,6 +209,23 @@ impl Admit {
 
     pub fn close(&mut self) {
         self.stdin.take();
+    }
+
+    pub fn ends_within(&mut self, within: Duration) -> Option<i32> {
+        let end = Instant::now() + within;
+        loop {
+            self.pump(Duration::from_millis(10));
+            if self.granted {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                self.pump(Duration::from_millis(50));
+                return Some(status.code().unwrap_or(-1));
+            }
+            if Instant::now() >= end {
+                return None;
+            }
+        }
     }
 
     pub fn exit(&mut self) -> i32 {

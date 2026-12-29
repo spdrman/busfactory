@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::machine::{self, Machine};
 use crate::paths::write_atomic;
 
-const KEY: &str = "WAVE_FACTORY_ADMIT";
+pub(crate) const KEY: &str = "WAVE_FACTORY_ADMIT";
 const BY_HAND: &str = "change it by hand";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,7 @@ pub struct Enabled {
     pub id: String,
 }
 
-fn list_file(state: &Path) -> PathBuf {
+pub(crate) fn list_file(state: &Path) -> PathBuf {
     state.join("switch.json")
 }
 

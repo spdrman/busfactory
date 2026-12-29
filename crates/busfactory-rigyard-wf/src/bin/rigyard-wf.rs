@@ -7,7 +7,9 @@ use std::process::{Command, Stdio};
 use busfactory_rigyard_admission::model::Status;
 use busfactory_rigyard_admission::Ledger;
 use busfactory_rigyard_wf::admit::ledger_file;
+use busfactory_rigyard_wf::cutover::{self, Run};
 use busfactory_rigyard_wf::machine::{self, Machine};
+use busfactory_rigyard_wf::owner::{self, Owner};
 use busfactory_rigyard_wf::{holders, install, paths, switch};
 use clap::{Args, Parser};
 
@@ -37,6 +39,10 @@ enum Cli {
     Enable(Which),
     #[command(about = "Send it back to Wave Factory's own queue, with the files as they were")]
     Disable(Which),
+    #[command(
+        about = "Hand admission on this computer to Wave Factory or to Rigyard: drain, switch, fence; or undo a cutover that did not finish"
+    )]
+    Cutover(Handover),
     #[command(about = "The limits Rigyard works by, what is installed, who holds and who waits")]
     Status,
     #[command(
@@ -53,6 +59,34 @@ enum Cli {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+}
+
+#[derive(Args)]
+struct Handover {
+    #[arg(
+        long,
+        value_enum,
+        conflicts_with_all = ["rollback", "recover"],
+        help = "who owns admission afterwards"
+    )]
+    to: Option<Owner>,
+    #[arg(
+        long,
+        conflicts_with = "recover",
+        help = "put back the previous owner and the files as they were, from wherever a cutover stopped"
+    )]
+    rollback: bool,
+    #[arg(
+        long,
+        help = "finish a cutover that already switched, or roll back one that did not"
+    )]
+    recover: bool,
+    #[arg(
+        long,
+        default_value_t = 300,
+        help = "seconds that work already admitted may take to finish before the cutover gives up and rolls back"
+    )]
+    drain_wait: u64,
 }
 
 #[derive(Args)]
@@ -97,6 +131,26 @@ fn main() {
         Cli::Uninstall => install::uninstall(&state),
         Cli::Enable(which) => enable(&state, &machine_toml, &which),
         Cli::Disable(which) => disable(&state, &machine_toml, &which),
+        Cli::Cutover(handover) => {
+            let mut run = Run::new(
+                &state,
+                &machine_toml,
+                std::time::Duration::from_secs(handover.drain_wait),
+                std::env::var("RIGYARD_WF_KILL_AT")
+                    .ok()
+                    .and_then(|text| text.parse().ok()),
+            );
+            match (handover.to, handover.rollback, handover.recover) {
+                (Some(Owner::Rigyard), false, false) => install::admit_program(&state)
+                    .and_then(|admit| cutover::cutover(&mut run, Owner::Rigyard, &admit)),
+                (Some(Owner::Native), false, false) => {
+                    cutover::cutover(&mut run, Owner::Native, Path::new(""))
+                }
+                (None, true, false) => cutover::rollback(&mut run),
+                (None, false, true) => cutover::recover(&mut run),
+                _ => Err("give --to native, --to rigyard, --rollback or --recover".into()),
+            }
+        }
         Cli::Status => status(&state, &machine_toml),
         Cli::DeviceHold {
             project,
@@ -168,20 +222,7 @@ fn main() {
 }
 
 fn enable(state: &Path, machine_toml: &Path, which: &Which) -> Result<String, String> {
-    let record = install::record(state)
-        .ok_or("the patched wave-factory is not installed: run `rigyard-wf install` first")?;
-    if install::sha256_file(&record.bin)? != record.patched_sha {
-        return Err(format!(
-            "{} is not the patched build that was installed (an older binary ignores the hook and runs natively without a word): run `rigyard-wf install` again",
-            record.bin.display()
-        ));
-    }
-    let admit = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("rigyard-wf-admit");
-    if !admit.is_file() {
-        return Err(format!("{} is missing", admit.display()));
-    }
+    let admit = install::admit_program(state)?;
     let roots: Vec<PathBuf> = match (&which.project, which.all) {
         (Some(project), false) => vec![project.clone()],
         (None, true) => Machine::load(machine_toml, machine::total_memory())?
@@ -240,6 +281,19 @@ fn status(state: &Path, machine_toml: &Path) -> Result<String, String> {
         lines.push(format!(
             "machine.toml is wrong, so the defaults hold: {why}"
         ));
+    }
+    lines.push(match owner::read(state) {
+        Ok(None) => "owner: none recorded (no cutover has run: a project that is switched on goes through Rigyard, the others stay native)".to_string(),
+        Ok(Some(custody)) => format!(
+            "owner: {} (generation {}{})",
+            custody.owner,
+            custody.generation,
+            if custody.draining { ", draining" } else { "" }
+        ),
+        Err(why) => format!("owner: lost, {why}"),
+    });
+    if let Some(note) = cutover::describe(state) {
+        lines.push(format!("cutover: {note}"));
     }
     lines.push(format!(
         "limit: {}",

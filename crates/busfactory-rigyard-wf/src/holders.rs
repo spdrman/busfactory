@@ -1,9 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use busfactory_rigyard_admission::model::Status;
+use busfactory_rigyard_admission::Ledger;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::admit::now;
 use crate::paths::write_atomic;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +60,25 @@ pub fn list(state: &Path) -> Vec<Holder> {
         .collect();
     found.sort_by_key(|a| a.job);
     found
+}
+
+pub fn sweep(state: &Path, ledger: &mut Ledger, keep: &str) {
+    for holder in list(state) {
+        if holder.reservation == keep || holder.is_alive() {
+            continue;
+        }
+        let tick = now();
+        match ledger.status(holder.job, holder.attempt, tick) {
+            Ok(Status::Queued(_) | Status::Ready) => {
+                let _ = ledger.cancel(holder.job, holder.attempt, tick);
+            }
+            Ok(Status::Admitted(admitted)) => {
+                let _ = ledger.release(&admitted.reservation_id, tick);
+            }
+            _ => {}
+        }
+        remove(state, &holder.reservation);
+    }
 }
 
 impl Holder {

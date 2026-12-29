@@ -409,6 +409,22 @@ impl Ledger {
         Ok(next)
     }
 
+    pub fn is_closed(&self) -> Result<bool> {
+        self.read(|db| Ok(meta(db, "closed")?.as_deref() == Some("1")))
+    }
+
+    pub fn set_closed(&mut self, closed: bool, now: Tick) -> Result<()> {
+        self.write(|tx, _| {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES ('closed', ?1)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [if closed { "1" } else { "0" }],
+            )?;
+            event(tx, now, if closed { "CLOSE" } else { "OPEN" }, "", "")?;
+            Ok(())
+        })
+    }
+
     pub fn fairness(&self) -> Result<Fairness> {
         fairness_of(&self.db)
     }
@@ -680,6 +696,9 @@ impl Ledger {
 
     pub fn admit(&mut self, now: Tick) -> Result<Vec<Admitted>> {
         self.write(|tx, generation| {
+            if meta(tx, "closed")?.as_deref() == Some("1") {
+                return Ok(Vec::new());
+            }
             let world = load_world(tx)?;
             let by_ticket: BTreeMap<(Uuid, u32), &Waiting> = world
                 .waiting
