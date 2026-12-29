@@ -21,6 +21,7 @@ const MARK: &str = ".rigyard-prepared";
 pub struct Record {
     pub pin: String,
     pub patch_sha: String,
+    #[serde(default)]
     pub feed_patch_sha: String,
     pub patched_sha: String,
     pub unpatched_sha: Option<String>,
@@ -34,6 +35,22 @@ fn record_file(state: &Path) -> PathBuf {
 
 pub fn record(state: &Path) -> Option<Record> {
     serde_json::from_str(&fs::read_to_string(record_file(state)).ok()?).ok()
+}
+
+pub fn earlier_state(state: &Path) -> Option<String> {
+    let earlier = state.join("wf");
+    ["install.json", "owner.json", "switch.json", "cutover.json"]
+        .iter()
+        .any(|name| earlier.join(name).exists())
+        .then(|| {
+            format!(
+                "{} holds the state of an earlier rigyard-wf, and this build keeps its state in {}: with no wave-factory running, move what is in {} up into {} (if a ledger.sqlite of the rigyard CLI is there already, keep one of the two) and run this again",
+                earlier.display(),
+                state.display(),
+                earlier.display(),
+                state.display()
+            )
+        })
 }
 
 pub fn admit_program(state: &Path) -> Result<PathBuf, String> {

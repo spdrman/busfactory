@@ -25,7 +25,7 @@ I list here what the L suite ran against, and what it did not. A row is a fact a
 
 ## Gaps
 
-- G01 (closed): the CLI and the adapter used two state folders by default. Both now take the folder from `busfactory_rigyard_admission::host::state_home` (`$XDG_STATE_HOME/rigyard`), and L26 shows one ledger (the adapter's holder registry and the viewer feed moved to the same folder).
+- G01 (closed): the CLI and the adapter used two state folders by default. Both now take the folder from `busfactory_rigyard_admission::host::state_home` (`$XDG_STATE_HOME/rigyard`), and L26 shows one ledger (the adapter's holder registry and the viewer feed moved to the same folder). State an earlier build left in `rigyard/wf` is refused with a message naming both folders, never silently dropped (`tests/upgrade_866.rs`).
 - G02 (closed): `rigyard-wf install` now applies the admission patch and then the queue feed patch, so an installed build shows Rigyard waiters (L27, and `wf_859` `the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866`).
 - G03: admission is per compiler or test program, never per command. A plain command in a protected shell is not queued, in either world (L22).
 - G04: build script programs are not slotted, in either world (L16; U03 of RY-02).
