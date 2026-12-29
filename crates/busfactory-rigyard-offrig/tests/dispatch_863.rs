@@ -80,7 +80,15 @@ fn the_client_gets_a_clean_environment_no_stdin_and_its_own_process_group_863() 
         run["pgid"], run["ppid"],
         "the client is not in the wrapper's group"
     );
-    assert_eq!(run["cwd"], lab.root.to_string_lossy().as_ref());
+    let stage = fs::canonicalize(
+        lab.dir
+            .join("work")
+            .join(uid(1002).to_string())
+            .join("stage"),
+    )
+    .unwrap();
+    assert_eq!(run["cwd"], stage.to_string_lossy().as_ref());
+    assert_ne!(run["cwd"], lab.root.to_string_lossy().as_ref());
     let everything = fs::read_to_string(lab.bin().join("invocations.ndjson")).unwrap();
     assert!(!everything.contains("ry11-canary-value-0001"));
 }

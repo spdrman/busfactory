@@ -145,9 +145,15 @@ fn score(lab: &Lab, work: &[Client], passed: &BTreeSet<String>) -> Vec<(&'static
                 .count() as u64;
         }
     }
-    let local = fs::read_to_string(lab.root.join("local-effects").join("side-effects.txt"))
-        .map(|text| text.lines().count() as u64)
-        .unwrap_or(0);
+    let local: u64 = lab
+        .local_effect_files()
+        .iter()
+        .map(|file| {
+            fs::read_to_string(file)
+                .map(|text| text.lines().count() as u64)
+                .unwrap_or(0)
+        })
+        .sum();
     let duplicates: u64 = by_token
         .values()
         .map(|ran| ran.len().saturating_sub(1) as u64)

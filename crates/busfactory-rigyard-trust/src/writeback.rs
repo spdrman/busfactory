@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -61,6 +61,93 @@ fn state(path: &Path) -> Result<State> {
         Ok(meta) if meta.is_file() => Ok(State::File(Digest::of(&fs::read(path)?))),
         Ok(_) => Ok(State::Other),
     }
+}
+
+pub fn diff(dir: &Path, base: &Staged, policy: &Policy) -> Result<Vec<Change>> {
+    let dir = fs::canonicalize(dir)?;
+    let synced: BTreeMap<&str, &Kind> = base
+        .entries
+        .iter()
+        .map(|entry| (entry.path.as_str(), &entry.kind))
+        .collect();
+    let mut found: BTreeMap<String, Change> = BTreeMap::new();
+    let mut unchanged = BTreeSet::new();
+    let mut total = 0u64;
+    let mut pending = vec![(dir.clone(), String::new())];
+    while let Some((here, relative_dir)) = pending.pop() {
+        for item in fs::read_dir(&here)? {
+            let item = item?;
+            let name = item
+                .file_name()
+                .into_string()
+                .map_err(|raw| Refusal::BadPath(raw.to_string_lossy().into_owned()))?;
+            if name.starts_with(".offrig-writeback-stage.") {
+                continue;
+            }
+            let relative = if relative_dir.is_empty() {
+                name
+            } else {
+                format!("{relative_dir}/{name}")
+            };
+            let meta = fs::symlink_metadata(item.path())?;
+            let file_type = meta.file_type();
+            let was = synced.get(relative.as_str()).copied();
+            if file_type.is_dir() {
+                pending.push((item.path(), relative));
+            } else if file_type.is_symlink() {
+                let target = fs::read_link(item.path())?.to_string_lossy().into_owned();
+                if matches!(was, Some(Kind::Link { target: old }) if *old == target) {
+                    unchanged.insert(relative);
+                } else {
+                    found.insert(
+                        relative.clone(),
+                        Change::Link {
+                            path: relative,
+                            target,
+                        },
+                    );
+                }
+            } else if file_type.is_file() {
+                if meta.len() > policy.max_file_bytes {
+                    return Err(Refusal::TooLarge(relative));
+                }
+                total += meta.len();
+                if total > policy.max_total_bytes {
+                    return Err(Refusal::TooLarge("the tree".into()));
+                }
+                let bytes = fs::read(item.path())?;
+                let executable = meta.permissions().mode() & 0o111 != 0;
+                let same = matches!(
+                    was,
+                    Some(Kind::File { digest, executable: old, .. })
+                        if *digest == Digest::of(&bytes) && *old == executable
+                );
+                if same {
+                    unchanged.insert(relative);
+                } else {
+                    found.insert(
+                        relative.clone(),
+                        Change::Write {
+                            path: relative,
+                            bytes,
+                            executable,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    for entry in &base.entries {
+        if !found.contains_key(&entry.path) && !unchanged.contains(&entry.path) {
+            found.insert(
+                entry.path.clone(),
+                Change::Delete {
+                    path: entry.path.clone(),
+                },
+            );
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 pub fn apply(

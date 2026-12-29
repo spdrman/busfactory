@@ -264,9 +264,16 @@ fn a_working_directory_inside_the_workspace_is_the_client_directory_863() {
     job.command.cwd = "sub".into();
     let admitted = lab.admit(&job);
     assert_eq!(lab.run(&admitted, uid(910)), 0);
+    let stage = std::fs::canonicalize(
+        lab.dir
+            .join("work")
+            .join(uid(910).to_string())
+            .join("stage"),
+    )
+    .unwrap();
     assert_eq!(
         lab.runs()[0]["cwd"],
-        lab.root.join("sub").to_string_lossy().as_ref()
+        stage.join("sub").to_string_lossy().as_ref()
     );
 }
 

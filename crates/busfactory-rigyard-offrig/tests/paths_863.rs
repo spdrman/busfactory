@@ -4,13 +4,14 @@ use busfactory_rigyard_offrig::dispatch::Unsupported;
 use busfactory_rigyard_offrig::guard::Rejection;
 
 const COMBINATIONS: &str = include_str!("../../../docs/rigyard/ry-11/rejected-combinations.csv");
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     include_str!("unsupported_863.rs"),
     include_str!("pin_863.rs"),
     include_str!("dispatch_863.rs"),
     include_str!("restart_863.rs"),
     include_str!("reservation_863.rs"),
     include_str!("guard_861.rs"),
+    include_str!("staging_863.rs"),
 ];
 
 fn rows() -> Vec<Vec<&'static str>> {
