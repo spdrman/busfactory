@@ -835,6 +835,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "busfactory-rigyard-admission"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-journal",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "busfactory-rigyard-journal"
 version = "0.4.2"
 dependencies = [
