@@ -1,0 +1,122 @@
+STAGE pin begin
+head=37fc3e412b4085fe1c1d673aaec9d5f329b06637
+ M crates/offrig/tests/integration/main.rs
+?? crates/offrig/tests/integration/ry03_rung2.rs
+STAGE pin rc=0
+STAGE filesystems begin
+tmp=overlayfs shm=tmpfs
+6.12.122+deb13-amd64
+git version 2.39.5
+STAGE filesystems rc=0
+STAGE compile begin
+  --> crates/offrig/tests/integration/ry03_rung2.rs:52:10
+  --> crates/offrig/tests/integration/ry03_rung2.rs:56:10
+STAGE compile rc=0
+STAGE mine_tmp_overlay begin
+test ry03_rung2::ry03_r2_canaries_and_symlinks ... RY03R2|canaries|outcome=ok exit=2 found=["ry10canary-ssh:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-netrc:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-dotenv:sandbox_files=1 in_stream=true in_stderr=false", "ry10canary-git:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-outside:sandbox_files=0 in_stream=false in_stderr=false"] in_report_dotenv=false in_report_git=false
+RY03R2|symlinks_synced|lines=[".", "./.env", "./.git", "./.gitignore", "./a.txt", "./in-link", "---", "TOKEN=ry10canary-dotenv", "---", "[core]", "\trepositoryformatversion = 0", "\tbare = false", "\tfilemode = true", "\tlogallrefupdates = true", "[remote \"origin\"]", "\turl = https://example.invalid/r.git", "\tfetch = +refs/heads/*:refs/remotes/origin/*", "---", "ls: cannot access 'esc-abs': No such file or directory", "ls: cannot access 'esc-rel': No such file or directory", "ls: cannot access 'esc-dir': No such file or directory", "lrwxrwxrwx 1 depot depot 5 Dec 29 20:18 in-link -> a.txt"]
+RY03R2|symlinks_writeback|outcome=ok exit=0 wb_abs="ABSENT" wb_rel="ABSENT" in_link="a.txt" outside_secret_after="ry10canary-outside"
+test ry03_rung2::ry03_r2_child_client ... ok
+test ry03_rung2::ry03_r2_client_killed_during_writeback ... RY03R2|client_killed_during_writeback|runs=5 unsafe_states=0 states=["cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]"]
+test ry03_rung2::ry03_r2_client_killed_mid_run ... RY03R2|client_killed_mid_run|command_started=true parent_comm="offrigd" cwd_inside_client_worktree=false command_alive_6s_after_client_kill=false ran_to_the_end=false processes_still_mentioning_the_run_dir=["1512:offrigd"]
+test ry03_rung2::ry03_r2_conflicting_writes ... RY03R2|conflict_fail|outcome=err exit=124 code=writeback_conflict remote_exit=Some(0) local_a="local-edit-longer" remote_version_kept_in_sandbox=true wb=Some("written=0 deleted=0 conflicts=[\"a.txt\"]")
+RY03R2|conflict_keep_local|outcome=ok exit=0 local_a="local-edit-longer" remote_version_kept_in_sandbox=true wb=Some("written=0 deleted=0 conflicts=[\"a.txt\"]")
+RY03R2|conflict_overwrite|outcome=ok exit=0 local_a="remote-edit" remote_version_kept_in_sandbox=true wb=Some("written=1 deleted=0 conflicts=[]")
+test ry03_rung2::ry03_r2_detector_flags_local_execution ... RY03R2|detector_control|local_parent_comm="integration-aa3"
+test ry03_rung2::ry03_r2_disconnect_before_start ... RY03R2|disconnect_before_start|outcome=err exit=125 code=worker_sidecar_error remote_exit=None marker_present=false events=0
+test ry03_rung2::ry03_r2_exit_codes_through_real_worker ... RY03R2|cargo_pass|outcome=ok exit=0 want=0 order_violations=[] stdout_bytes=226 stderr_bytes=0 stdout_tail="0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+RY03R2|cargo_fail|outcome=ok exit=101 want=101 order_violations=[] stdout_bytes=384 stderr_bytes=42 stdout_tail="lures:\n    fail_one\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+RY03R2|false|outcome=ok exit=1 want=1 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit7|outcome=ok exit=7 want=7 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit124|outcome=ok exit=124 want=124 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit125|outcome=ok exit=125 want=125 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit126|outcome=ok exit=126 want=126 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit127|outcome=ok exit=127 want=127 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+test ry03_rung2::ry03_r2_inprocess_abort_mid_run ... RY03R2|inprocess_abort_mid_run|outcome=dropped command_started=true command_ran_to_the_end=true
+test ry03_rung2::ry03_r2_same_size_edit_after_sync ... RY03R2|same_size_immediate|runs=30 edit_not_written_back=0
+RY03R2|same_size_after_50ms|runs=30 edit_not_written_back=0
+RY03R2|longer_immediate|runs=30 edit_not_written_back=0
+RY03R2|same_size_summary|[("same_size_immediate", 0), ("same_size_after_50ms", 0), ("longer_immediate", 0)]
+test ry03_rung2::ry03_r2_stream_complete_and_ordered ... RY03R2|interleave|outcome=ok exit=0 stdout_exact=true stderr_exact=true first_events=SReoeoeeoeeo order_violations=[]
+RY03R2|large_output|outcome=ok exit=0 bytes=6888896 want_bytes=6888896 exact=true chunks=432
+RY03R2|invalid_utf8|outcome=ok exit=0 sink_bytes=[255, 254, 111, 107, 10] report_stdout=None
+test ry03_rung2::ry03_r2_sync_classes_and_writeback ... RY03R2|arrived|outcome=ok exit=0 lines=["a.txt=PRESENT:a-dirty-longer", "u.txt=PRESENT:untracked", "ignored.log=ABSENT", ".env=PRESENT:UNTRACKED_DOTENV=ry03-dotenv", "target/x=ABSENT", ".git/HEAD=PRESENT:ref: refs/heads/master", "cwd=/tmp/ry03-911-106/sb/fake-sb-2/workspace", "parent=offrigd"]
+RY03R2|writeback|outcome=ok exit=0 local_a="remote-a\n" local_u="ABSENT" local_ignored="ignored" local_env="remote-env\n" local_created="created\n" local_target_x="remote-only-dir"
+test ry03_rung2::ry03_r2_two_lanes ... RY03R2|two_lanes|a_outcome=ok exit=0 b_outcome=ok exit=0 a_sees=["lane-A-dirty", "a.txt", "only-a.txt", "cwd=/tmp/ry03-911-107/sb/fake-sb-2/workspace"] b_sees=["lane-B-dirty", "a.txt", "cwd=/tmp/ry03-911-107/sb/fake-sb-3/workspace"] a_got_b_file=false b_got_a_file=false a_got_own=true b_got_own=true
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 41.52s
+STAGE mine_tmp_overlay rc=0
+STAGE mine_dev_shm begin
+test ry03_rung2::ry03_r2_same_size_edit_after_sync ... RY03R2|same_size_immediate|runs=30 edit_not_written_back=2
+RY03R2|same_size_after_50ms|runs=30 edit_not_written_back=0
+RY03R2|longer_immediate|runs=30 edit_not_written_back=0
+RY03R2|same_size_summary|[("same_size_immediate", 2), ("same_size_after_50ms", 0), ("longer_immediate", 0)]
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 8.58s
+STAGE mine_dev_shm rc=0
+STAGE mine_tmp_again begin
+test ry03_rung2::ry03_r2_canaries_and_symlinks ... RY03R2|canaries|outcome=ok exit=2 found=["ry10canary-ssh:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-netrc:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-dotenv:sandbox_files=1 in_stream=true in_stderr=false", "ry10canary-git:sandbox_files=0 in_stream=false in_stderr=false", "ry10canary-outside:sandbox_files=0 in_stream=false in_stderr=false"] in_report_dotenv=false in_report_git=false
+RY03R2|symlinks_synced|lines=[".", "./.env", "./.git", "./.gitignore", "./a.txt", "./in-link", "---", "TOKEN=ry10canary-dotenv", "---", "[core]", "\trepositoryformatversion = 0", "\tbare = false", "\tfilemode = true", "\tlogallrefupdates = true", "[remote \"origin\"]", "\turl = https://example.invalid/r.git", "\tfetch = +refs/heads/*:refs/remotes/origin/*", "---", "ls: cannot access 'esc-abs': No such file or directory", "ls: cannot access 'esc-rel': No such file or directory", "ls: cannot access 'esc-dir': No such file or directory", "lrwxrwxrwx 1 depot depot 5 Dec 29 20:19 in-link -> a.txt"]
+RY03R2|symlinks_writeback|outcome=ok exit=0 wb_abs="ABSENT" wb_rel="ABSENT" in_link="a.txt" outside_secret_after="ry10canary-outside"
+test ry03_rung2::ry03_r2_child_client ... ok
+test ry03_rung2::ry03_r2_client_killed_during_writeback ... RY03R2|client_killed_during_writeback|runs=5 unsafe_states=0 states=["cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]", "cmd_done=true big=None small=None a=\"a-v1\" leftovers=[]"]
+test ry03_rung2::ry03_r2_client_killed_mid_run ... RY03R2|client_killed_mid_run|command_started=true parent_comm="offrigd" cwd_inside_client_worktree=false command_alive_6s_after_client_kill=false ran_to_the_end=false processes_still_mentioning_the_run_dir=["5493:offrigd"]
+test ry03_rung2::ry03_r2_conflicting_writes ... RY03R2|conflict_fail|outcome=err exit=124 code=writeback_conflict remote_exit=Some(0) local_a="local-edit-longer" remote_version_kept_in_sandbox=true wb=Some("written=0 deleted=0 conflicts=[\"a.txt\"]")
+RY03R2|conflict_keep_local|outcome=ok exit=0 local_a="local-edit-longer" remote_version_kept_in_sandbox=true wb=Some("written=0 deleted=0 conflicts=[\"a.txt\"]")
+RY03R2|conflict_overwrite|outcome=ok exit=0 local_a="remote-edit" remote_version_kept_in_sandbox=true wb=Some("written=1 deleted=0 conflicts=[]")
+test ry03_rung2::ry03_r2_detector_flags_local_execution ... RY03R2|detector_control|local_parent_comm="integration-aa3"
+test ry03_rung2::ry03_r2_disconnect_before_start ... RY03R2|disconnect_before_start|outcome=err exit=125 code=worker_sidecar_error remote_exit=None marker_present=false events=0
+test ry03_rung2::ry03_r2_exit_codes_through_real_worker ... RY03R2|cargo_pass|outcome=ok exit=0 want=0 order_violations=[] stdout_bytes=226 stderr_bytes=0 stdout_tail="0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+RY03R2|cargo_fail|outcome=ok exit=101 want=101 order_violations=[] stdout_bytes=384 stderr_bytes=42 stdout_tail="lures:\n    fail_one\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+RY03R2|false|outcome=ok exit=1 want=1 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit7|outcome=ok exit=7 want=7 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit124|outcome=ok exit=124 want=124 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit125|outcome=ok exit=125 want=125 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit126|outcome=ok exit=126 want=126 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+RY03R2|exit127|outcome=ok exit=127 want=127 order_violations=[] stdout_bytes=0 stderr_bytes=0 stdout_tail=""
+test ry03_rung2::ry03_r2_inprocess_abort_mid_run ... RY03R2|inprocess_abort_mid_run|outcome=dropped command_started=true command_ran_to_the_end=true
+test ry03_rung2::ry03_r2_same_size_edit_after_sync ... RY03R2|same_size_immediate|runs=30 edit_not_written_back=0
+RY03R2|same_size_after_50ms|runs=30 edit_not_written_back=0
+RY03R2|longer_immediate|runs=30 edit_not_written_back=0
+RY03R2|same_size_summary|[("same_size_immediate", 0), ("same_size_after_50ms", 0), ("longer_immediate", 0)]
+test ry03_rung2::ry03_r2_stream_complete_and_ordered ... RY03R2|interleave|outcome=ok exit=0 stdout_exact=true stderr_exact=true first_events=SReooeoeeooe order_violations=[]
+RY03R2|large_output|outcome=ok exit=0 bytes=6888896 want_bytes=6888896 exact=true chunks=428
+RY03R2|invalid_utf8|outcome=ok exit=0 sink_bytes=[255, 254, 111, 107, 10] report_stdout=None
+test ry03_rung2::ry03_r2_sync_classes_and_writeback ... RY03R2|arrived|outcome=ok exit=0 lines=["a.txt=PRESENT:a-dirty-longer", "u.txt=PRESENT:untracked", "ignored.log=ABSENT", ".env=PRESENT:UNTRACKED_DOTENV=ry03-dotenv", "target/x=ABSENT", ".git/HEAD=PRESENT:ref: refs/heads/master", "cwd=/tmp/ry03-5301-106/sb/fake-sb-2/workspace", "parent=offrigd"]
+RY03R2|writeback|outcome=ok exit=0 local_a="remote-a\n" local_u="ABSENT" local_ignored="ignored" local_env="remote-env\n" local_created="created\n" local_target_x="remote-only-dir"
+test ry03_rung2::ry03_r2_two_lanes ... RY03R2|two_lanes|a_outcome=ok exit=0 b_outcome=ok exit=0 a_sees=["lane-A-dirty", "a.txt", "only-a.txt", "cwd=/tmp/ry03-5301-107/sb/fake-sb-2/workspace"] b_sees=["lane-B-dirty", "a.txt", "cwd=/tmp/ry03-5301-107/sb/fake-sb-3/workspace"] a_got_b_file=false b_got_a_file=false a_got_own=true b_got_own=true
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 37.05s
+STAGE mine_tmp_again rc=0
+STAGE upstream_writeback_repeat begin
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.13s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.12s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.12s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.13s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.13s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.12s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.13s
+STAGE upstream_writeback_repeat rc=101
+STAGE upstream_writeback_longer_content begin
+ crates/offrig/tests/integration/daemon_writeback_m3.rs | 8 ++++----
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.33s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.26s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.29s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.28s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.26s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.25s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.27s
+STAGE upstream_writeback_longer_content rc=0

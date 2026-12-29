@@ -1,7 +1,7 @@
 line,verdict,rung,note
-1 destination differs,UNPROVEN,rung 3 harness; rung 2 cannot differ,needs rung 1
-2 dirty untracked ignored files,UNPROVEN,rung 3 harness; upstream sync tests on rung 2,write-back test unstable
-3 streams and exit codes 0 1 101,UNPROVEN,rung 2 exit codes via _loopback only,no streamed run on a real worker
-4 three disconnect moments zero local execution,UNPROVEN,real client before-start only,no mid-run or write-back on a real transport
-5 unsupported combinations,UNPROVEN,inspection,12 rows in unsupported.csv
-6 simulator and upstream tests green,FAIL as written,rung 3 green; upstream integration green in 1 of 3 full runs,see FINDINGS
+1 destination differs,UNPROVEN,"rung 2 can show a different process and directory, not a different host; rung 3 harness","on rung 2 the worker's parent is offrigd and its cwd is the sandbox, not the client worktree, but host and container are the client's own: needs rung 1"
+2 dirty untracked ignored files,PASS,rung 2 (real worker through the pinned client library),"RUNG-2.md: tracked dirty and untracked arrive, ignored and target/ stay home, write-back as the audit says; differences recorded as findings: untracked .env arrives, same-size edits can be dropped. Not over SSH"
+3 streams and exit codes 0 1 101,PASS,rung 2 (event stream from the pinned client library),"RUNG-2.md: 0 1 101 7 124-127 preserved, each stream byte exact, 6.9 MB exact, event order checked; cross-stream interleaving is chunk level only; the CLI's NDJSON encoding was not run"
+4 three disconnect moments zero local execution,UNPROVEN,rung 2 for client death and missing worker,"before start exit 125 worker_sidecar_error no marker; client SIGKILL mid run kills the command; client SIGKILL during write-back leaves nothing partial (5 of 5); nothing ran locally in any run. A dropped network or a killed SSH master needs rung 1"
+5 unsupported combinations,UNPROVEN,inspection,"12 rows in unsupported.csv; the argv guard refuses them (27 cases); no real client refusal was run"
+6 simulator and upstream tests green,FAIL as written,rung 3 and upstream,"simulator green; upstream integration target fails its write-back test 3 of 10 (job 01a2c357-53e3-7604-be32-aad8a8debd4f) and 8 of 10 (job 01a2c368-dd11-75c9-bf8d-bd44c587ab9a) at the pin and passes 20 of 20 with one byte longer content: the cause is TESTED now (same-size edit inside one timestamp tick is skipped), see RUNG-2.md"

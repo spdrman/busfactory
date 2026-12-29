@@ -8,11 +8,11 @@ Pins: Depot a773aaf17ece85e9f49323e526e1b73f50576d1f, Offrig v0.11.3 37fc3e412b4
 
 | # | Line | Status | Evidence |
 | --- | --- | --- | --- |
-| 1 | No canary on the rig, in logs, in receipts, in snapshots | **UNPROVEN** for the rig. Logs, receipts, journal, cache and preserve files: TESTED on the simulator | canary matrix C rows, job 01a2c0be-c613-70d2-9a5b-2273fad887a9 |
-| 2 | Every symlink escape refused in sync and write-back | TESTED for my sync and write-back code on fixtures. The line looks at the rig, so it is **UNPROVEN** until a real Offrig worker runs (RY-03 rung 1 or 2). Offrig's own jail was not run beyond reading its tests | S rows, same job |
+| 1 | No canary on the rig, in logs, in receipts, in snapshots | **FAIL for bare Offrig** on one class (rung 2, real worker: an untracked, non-ignored `.env` reaches the rig and the stream; the ssh key, the netrc and the git remote token do not). Logs, receipts, journal, cache and preserve files: TESTED on the simulator. The protected path is **UNPROVEN** against a real worker | canary matrix C rows, job 01a2c0be-c613-70d2-9a5b-2273fad887a9; RUNG-2.md of RY-03, job 01a2c368-dd11-75c9-bf8d-bd44c587ab9a |
+| 2 | Every symlink escape refused in sync and write-back | **PASS** for the shapes run at rung 2 (three outward links not synced, remote-made outward links not written back), and for my code on fixtures. Outside-to-inside and links in the middle of a path were not run | S rows, same job; RUNG-2.md |
 | 3 | Spoofed grant or identity rejected, cross-user cancel and log read fail | TESTED, **PASS** at library level. No CLI or MCP surface calls the gate yet (RY-11) | I rows, same job |
 | 4 | Cache of project A never used by B, tamper detected | TESTED, **PASS** for the new cache. Depot's own volumes are a gap (INSPECTED), not fixed here | K rows, same job |
-| 5 | Two dirty lanes never meet, conflicting write-back refused with both versions kept | TESTED on fixtures. The lanes live on the rig, so it is **UNPROVEN** until a real Offrig worker runs | L rows, same job |
+| 5 | Two dirty lanes never meet, conflicting write-back refused with both versions kept | **PASS** at rung 2 (two lanes at once, conflict gives exit 124 `writeback_conflict`, local file kept, remote version stays in the sandbox while it lives) and on fixtures | L rows, same job; RUNG-2.md |
 | 6 | Threat model lists residual risks | **PASS**, `threat-model.md` (14 residual risks) | the document |
 
 In the CSV the label "registry auth token" is written "registry credential", because the host's push protection reads the first wording as a leaked npm token (it is only a label, no value is in the file).
