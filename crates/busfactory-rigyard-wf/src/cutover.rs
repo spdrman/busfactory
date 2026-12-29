@@ -113,6 +113,9 @@ fn try_lock(state: &Path) -> Result<Option<File>, String> {
 }
 
 pub fn gate(state: &Path) -> Gate {
+    if let Some(why) = crate::install::earlier_state(state) {
+        return Gate::Lost(why);
+    }
     match pending(state) {
         Err(why) => return Gate::Lost(why),
         Ok(Some(_)) => {

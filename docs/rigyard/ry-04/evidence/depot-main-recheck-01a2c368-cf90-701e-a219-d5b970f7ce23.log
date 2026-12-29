@@ -1,0 +1,109 @@
+depot: packed 3488 files, 24821998 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3488 files, luggage 51fcdbf4234661c81aa5a63d86429761fbb0021770af599766df0cbe0ce3b240 (already there)
+depot: passenger 01a2c368-cf90-701e-a219-d5b970f7ce23
+depot: submitted
+depot: running on macbook (arm64)
+     Running unittests src/lib.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/busfactory_rigyard_journal-39a7581cde34c2de)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/crash_856.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/crash_856-2a322f035fbf29c8)
+
+running 4 tests
+test print_points ... ignored
+test child ... ok
+test the_kill_points_of_a_job_life_are_the_ones_on_record ... ok
+test reload_is_consistent_after_a_kill_at_every_point ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.86s
+
+     Running tests/golden_856.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/golden_856-492cae95703476d4)
+
+running 10 tests
+test a_silent_change_to_a_field_is_caught ... ok
+test an_unknown_reason_or_evidence_kind_reads_as_unrecognized_never_as_success ... ok
+test a_receipt_digest_is_stable_and_tied_to_every_field_but_the_signature ... ok
+test canonical_bytes_do_not_depend_on_key_order_and_refuse_floats ... ok
+test every_record_matches_its_golden_file_byte_for_byte ... ok
+test print_goldens ... ignored
+test the_delivery_list_is_carried ... ok
+test the_json_schema_files_match_the_types ... ok
+test versions_are_read_by_the_compatibility_rule ... ok
+test every_golden_reads_back_into_its_type_and_writes_the_same_bytes ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/jobs_865.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/jobs_865-21c7ea13017dd5bf)
+
+running 1 test
+test jobs_come_back_newest_first_and_ties_keep_the_later_submission_first_865 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/journal_856.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/journal_856-b745e1969bcaf0fe)
+
+running 15 tests
+test a_journal_from_a_newer_build_is_refused_and_an_old_one_reopens ... ok
+test a_cancel_request_is_recorded_and_does_not_end_anything ... ok
+test a_launch_is_confirmed_once_and_an_unlaunched_attempt_cannot_succeed ... ok
+test a_resolution_that_claims_never_started_needs_proof ... ok
+test an_attempt_needs_a_job_a_valid_intent_and_a_free_job ... ok
+test an_end_that_is_not_proven_is_refused_and_leaves_the_attempt_open ... ok
+test invalid_jobs_are_refused_before_anything_is_written ... ok
+test an_unknown_outcome_is_kept_apart_and_holds_the_job ... ok
+test resolving_appends_a_revision_and_never_rewrites_the_first_receipt ... ok
+test recovery_turns_every_open_attempt_into_unknown_exactly_once ... ok
+test submit_is_idempotent_by_principal_and_key_and_refuses_other_content ... ok
+test the_database_itself_refuses_two_unsettled_attempts_and_orphans ... ok
+test the_dispatch_intent_is_a_stored_phase_before_any_launch ... ok
+test what_was_written_is_what_a_reload_reads ... ok
+test the_checker_reports_damage_it_is_not_vacuous ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/open_race_865.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/open_race_865-0397185e65f87618)
+
+running 1 test
+test several_processes_opening_a_fresh_journal_at_once_all_get_it_865 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/outcome_856.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/outcome_856-0023f48618b61266)
+
+running 6 tests
+test every_depot_code_has_one_answer_and_none_of_them_is_a_verdict ... ok
+test print_table ... ignored
+test the_depot_structured_outcomes_map_one_to_one ... ok
+test the_exit_code_table_matches_its_golden_file ... ok
+test the_receipt_rules_refuse_what_a_bare_code_cannot_prove ... ok
+test offrig_codes_never_turn_ambiguity_into_success_or_failure ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests busfactory_rigyard_journal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rigyard_import_856.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/rigyard_import_856-04fbd6dda46e6ee2)
+
+running 4 tests
+test every_depot_state_has_a_defined_treatment ... ok
+test a_journal_filled_through_the_fake_backend_imports_with_counts_in_and_out ... ok
+test the_depot_codes_and_kinds_the_mapping_knows_are_the_ones_depot_has ... ok
+test only_baseline_100_is_read_and_nothing_is_written_to_the_depot_file ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/workspace.rs (/tmp/depot/01a2c368-cf90-701e-a219-d5bad94e7a4a/target/debug/deps/workspace-b6b7de4c1a6f84aa)
+
+running 1 test
+test every_crate_forbids_unsafe_code ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.01s
+
+depot: succeeded

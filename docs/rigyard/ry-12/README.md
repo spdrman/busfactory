@@ -12,7 +12,7 @@ Wave Factory (WF) still decides every verdict. Nothing here marks a wave accepte
 | 2 | Stale, missing and warning-invalid receipts are rejected at consumption; exit 0 with a changed input digest is rejected | PASS | TESTED, job 01a2c16a-5eac-7091-b710-58b191cca80d (`recheck_864`, 22 tests, 20 cases in `matrix.csv`), and job 01a2c17a (a real bound gate run, rejected after a new commit with `input_changed`) |
 | 3 | Exclusive devices are never held by two jobs at once, a held device blocks a conflicting job with a reason | PASS with a simulated device; a real device is UNPROVEN | TESTED, job 01a2c17a, `device_864` (10 tests) and `replay_864` device test (native and Rigyard both block and both say why) |
 | 4 | Approval policy files and the human merge path are byte-identical before and after | PASS for the files on the fixture (tracked blobs, settings, `wave-factory.toml`); the human merge path never ran, so it is UNPROVEN. Patch scope INSPECTED | TESTED, job 01a2c17a: tracked blobs and `wave-factory.toml` unchanged around a gate and a precheck; the two patches touch only `machine/runtime.rs`, `machine/slot.rs`, `machine/state.rs` |
-| 5 | The viewer displays the right queue state in the opt-in mode | UNPROVEN in the opt-in mode, since `rigyard-wf install` applies only the first patch. TESTED on a build that carries the second patch | TESTED, job 01a2c17a: viewer snapshot and `wave-factory machine` show 1 holding and 1 waiting in both worlds |
+| 5 | The viewer displays the right queue state in the opt-in mode | PASS on the installed build: `rigyard-wf install` now applies both patches, and the machine view of the installed build lists a Rigyard waiter (see "Closed afterwards"). Before that it was UNPROVEN in the opt-in mode | TESTED, job 01a2c17a: viewer snapshot and `wave-factory machine` show 1 holding and 1 waiting in both worlds |
 
 Why #864 is not closed by this PR: line 5 needs `rigyard-wf install` to apply the second patch too (named gap 1 below), and lines 1, 3, 4 were proven on a small fixture, not on a real agent session.
 
@@ -57,6 +57,8 @@ Make the installer apply both patches in order and extend its test (`install_859
 #### Alternatives
 Fold the feed into the first patch (one file, but RY-02's patch is already reviewed on its own), or have the viewer read the registry itself (a viewer change, larger than a 40 line patch).
 
+Closed afterwards: the installer applies `wave-factory-admit.patch` then `wave-factory-queue-feed.patch` (`install::FEED_PATCH`, `install::prepare`), the feed reads `rigyard/holders` in the one Rigyard state folder, red test `the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866` (red: depot job 01a2c35a-64a1-7067-990b-ed5f5923f16b, the waiter was missing from the machine view of the installed build; green: 01a2c366-4dd2-757a-ae81-94b7aff8baae (the L suite, host and feed tests, installed build) and 01a2c376-c71b-71b3-8614-cab903cca798 (verify suite, wf suites, workspace guard, cli and admission crates, cutover, clippy)).
+
 ### 2. A device hold counts as one slot
 
 #### What was expected
@@ -87,6 +89,8 @@ Pass the ticket on to the command inside the hold so it does not queue again.
 
 ## WRAPPER-CHECK
 
+Follow-up items: `host::state_home` (reuse: the CLI, the hook setup and `rigyard-wf`), `host::machine_id` (reuse: the CLI probe and the hook refresh), `FEED_PATCH` (reuse: `prepare` and `install`), `install::earlier_state` (invariant: refuses the earlier folder, called by `rigyard-wf` and by the hook's gate).
+
 New in `busfactory-rigyard-verify`: `Bundle`/`Binding`/`StepEntry`/`RunFacts` (contract: sealed, versioned evidence file; grouping), `RunRecord`/`StepRecord` (conversion: WF's `run.json`), `Facts` (grouping), `Rejection`/`Verdict` (contract: one code and sentence per reason), `Error` (contract), `bind` and `recheck` (invariant: the rules of this issue), `required_steps`, `gate_policy`, `toolchain_here`, `read` (conversion: repo files to digests, each does real work, none forwards to one call), `steps_of` (reuse: 2 callers), `toolchain` in the bin (reuse: 2 callers), `run::latest`/`run::read` (conversion). One-caller helpers I inlined at their call site: `device_hold` into the `device-hold` arm of `main` in `rigyard-wf`, and `go` into `main` in `rigyard-verify`. In `busfactory-rigyard-wf`: `Setup.devices`, `Holder.since`/`granted` (grouping with the rest of the holder record).
 
 Borrowed from #896: `crates/busfactory-testkit/tests/workspace.rs` (see Checks).
@@ -98,3 +102,15 @@ Files of #895 that I extend: `crates/busfactory-rigyard-wf/src/admit.rs`, `src/h
 ```
 busfactory depot run --project busfactory --profile unit-test --timeout 90m --cache-key ry12 -- sh docs/rigyard/ry-12/run-verify.sh
 ```
+
+## Closing the gaps (follow-up PR)
+
+Red first, committed before the code: job 01a2c354-9fce-7376-85b3-451175be489d (compile errors for `host` and `FEED_PATCH`, L26 failed with the default CLI seeing 0 slots in use, L27 showed the missing feed in a `diff -r`, the docs test had no L26 row; 26 of 28 L tests passed) and job 01a2c35a-64a1-7067-990b-ed5f5923f16b (the installed build did not list the waiter). Green: job 01a2c366-4dd2-757a-ae81-94b7aff8baae (host 2, feed 2, installed build 1, L suite 28, docs 2). Regression on what I touched: job 01a2c376-c71b-71b3-8614-cab903cca798 (verify, wf suites, workspace guard, cli and admission crates, cutover_860 17, clippy `--no-deps -D warnings` clean). Logs are in `evidence/gaps-*.log`. In the first regression run the cutover fixture of RY-08 failed to read the install record, because the record gained `feed_patch_sha`; I added the field to that fixture.
+
+One flake: in one L suite run (job 01a2c35d-ae6f-72fb-a08e-2cb82d32f213) the native side of L04 showed 4 programs alive by /proc sampling with a limit of 2 (Rigyard 2). The next two runs showed 2. Review found the cause in the sampler, not in either admission (INSPECTED, the cause INFERRED: the pids of that sample were not kept): it read the end lines of the log first and then walked /proc, so a program that wrote its end line during the walk and the program that took its slot later in the same walk were both counted, and two slots turning over at once give 4. The hook's poll puts a gap before the next Rigyard start, which is why only the native side showed it. The sampler now reads the end lines after the walk. RY-06 found the same one-over reading in its own /proc sampler.
+
+Upgrade from an earlier build (review finding): the adapter kept its state in `$XDG_STATE_HOME/rigyard/wf` before this change, and nothing read that folder afterwards, so an earlier install record, owner file, switch list and saved settings were dropped without a word (a native owner turned into no owner at all). And `install::record` turns a parse error into "not installed", so a record without `feed_patch_sha` made `uninstall` say nothing is installed while `install` refused because the kept binary is in the way. Now `feed_patch_sha` defaults to empty (status then says the build has no viewer feed patch), and `rigyard-wf` and the hook stop with a message that names both folders while any of those files is still in `rigyard/wf`. The installed build carries the feed patch now, so its machine view counts a Rigyard waiter: `a_command_waiting_for_rigyard_holds_no_native_slot_while_a_native_waiter_does_859` expected "0 waiting" and failed on this head with the real binary (job 01a2c3b0-9ee9-70e1-adf1-1b467b1ba2bd, the earlier runs of this PR did not run wf_859 with the real binary). The waiter shows as 1 waiting and still holds no native slot and leaves no wait file, which is what the test is about, so it now expects 1. Green with the real binary: job 01a2c3b1-feaa-7700-b3a1-15a20e820feb, wf_859 20 of 20.
+
+Red first: `tests/upgrade_866.rs`, 3 of 3 failing on the earlier head (job 01a2c3a6-ed14-7282-8ffe-0999c0adc99c). Green: job 01a2c3a8-59c1-7108-adec-80d825829fc3, the whole `busfactory-rigyard-wf` crate passed (upgrade 3 of 3), clippy `--no-deps -D warnings` clean on the wf and compat crates, and the 20 client L run three times with the new sampler: L04 peak 2 and 2 in each. No release ever carried the adapter, so only hosts that ran it from a branch are affected.
+
+Line 3 and line 4 are unchanged: the device is simulated, and the human merge path (an owner running a real merge or release publish) never ran, so that half of line 4 is UNPROVEN. What would prove it: a run of a real merge on a real project by a person.

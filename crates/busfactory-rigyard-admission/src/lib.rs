@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod host;
 pub mod ledger;
 pub mod model;
 pub mod plan;

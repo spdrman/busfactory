@@ -226,7 +226,7 @@ impl World {
     }
 
     fn state(&self) -> PathBuf {
-        self.base().join("state/rigyard/wf")
+        self.base().join("state/rigyard")
     }
 
     fn machine_toml(&self) -> PathBuf {

@@ -25,11 +25,14 @@ Pin: Depot main `a773aaf17ece85e9f49323e526e1b73f50576d1f`. Evidence kinds are k
 
 Test counts on the final tree, job 01a2c090-56ad-767b-9452-b492b5d35a93: crate tests 32 passed (golden 9, journal 15, outcome 5, crash 3), plus 4 passed in the Depot import test, 0 failed. The workspace guard `every_crate_forbids_unsafe_code` passes with the new crate (job 01a2c082-fba4-7213-afd5-1b44c3d633b7). Command: `cargo test --locked -p busfactory-rigyard-journal --all-features` and `cargo test --locked -p busfactory-depot --test rigyard_import_856`.
 
+Re-run on the merged tree (main at `e52deb1e`), job 01a2c368-cf90-701e-a219-d5b970f7ce23, each cargo run on its own so no exit code is lost: the journal crate 34 passed, 0 failed (golden 9, journal 15, outcome 5, crash 3, plus 1 each in `jobs_865` and `open_race_865` that came with RY-13; 3 helper tests that print the goldens are ignored by design), the Depot import test 4 passed, and `every_crate_forbids_unsafe_code` 1 passed. This closes the point that job 01a2c090 joined two cargo runs with `;`. Log: [evidence/depot-main-recheck-01a2c368-cf90-701e-a219-d5b970f7ce23.log](evidence/depot-main-recheck-01a2c368-cf90-701e-a219-d5b970f7ce23.log).
+
 Import of the fixture-built Depot journal: 7 passengers and 7 trips in, 7 jobs, 6 attempts and 6 receipts out (succeeded 1, command_failed 1, cancelled 1, unknown 3), 0 refused. See [import-report.md](import-report.md).
 
 ## Not proven
 
 * UNPROVEN: a verifier with a coordinator public key. The receipt carries the digest and a signature envelope and a test shows one changed field changes the digest, but nothing here creates or checks a signature.
+* UNPROVEN: the receipt asked for in the attestation comment on #856 (`busfactory depot receipt <id> --json` with the image digest started, the bus by name and arch, the limits as applied, the paths left out of the luggage, a log hash and a coordinator signature that a verifier accepts and refuses after one changed field). The journal carries those fields as nullable (schema.md), but the command does not exist, Depot does not record most of them (#874 for the digest, #876 for the left out paths), and no signing key or crypto crate is in the workspace. What would prove it: the command, byte identical output for one passenger twice, a verifier test with a changed field. It is a Depot change, not part of the four acceptance lines of #856.
 * UNKNOWN: durability across an OS crash or power loss. The kill is a process abort, and `synchronous=FULL` is SQLite's promise, not something I tested.
 * UNKNOWN: how Offrig behaves with a real run report. Every Offrig line is INSPECTED at `37fc3e4`, nothing ran, and no Offrig binary was started.
 * UNKNOWN: oddities of the live fleet's journal. The import is tested against a fixture-built journal only.

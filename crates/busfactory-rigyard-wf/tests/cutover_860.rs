@@ -3,9 +3,11 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_rigyard_admission::model::{
@@ -13,6 +15,7 @@ use busfactory_rigyard_admission::model::{
 };
 use busfactory_rigyard_admission::Error;
 use busfactory_rigyard_journal::schema::Priority;
+use busfactory_rigyard_wf::install;
 use busfactory_rigyard_wf::owner::{self, Custody, Owner};
 use busfactory_rigyard_wf::switch;
 use common::*;
@@ -76,6 +79,7 @@ impl Host {
             serde_json::json!({
                 "pin": "709816c",
                 "patch_sha": "x",
+                "feed_patch_sha": "x",
                 "patched_sha": sha_full(b"a patched build"),
                 "unpatched_sha": null,
                 "bin": bin,
@@ -895,4 +899,198 @@ fn status_names_the_owner_the_generation_and_a_cutover_that_did_not_finish_860()
     assert!(!out.status.success());
     let said = host.ok(&["status"]);
     assert!(said.contains("cutover: "), "{said}");
+}
+
+static REAL: OnceLock<Option<(tempfile::TempDir, PathBuf)>> = OnceLock::new();
+
+fn real_patched() -> Option<PathBuf> {
+    REAL.get_or_init(|| {
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let (Some(src), Some(native), Some(target)) = (
+            var("RIGYARD_WF_SRC"),
+            var("RIGYARD_WF_NATIVE"),
+            var("RIGYARD_WF_TARGET"),
+        ) else {
+            assert!(
+                std::env::var_os("RIGYARD_WF_REQUIRE").is_none(),
+                "RIGYARD_WF_SRC, RIGYARD_WF_NATIVE and RIGYARD_WF_TARGET have to be set"
+            );
+            eprintln!("UNPROVEN no pinned Wave Factory source and no native build were given");
+            return None;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin/wave-factory");
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::copy(&native, &bin).unwrap();
+        install::install(&src, &bin, &target, &dir.path().join("state")).unwrap();
+        Some((dir, bin))
+    })
+    .as_ref()
+    .map(|(_, bin)| bin.clone())
+}
+
+impl Host {
+    fn real(self, patched: &Path) -> Host {
+        let bin = self.rig.dir.path().join("bin/wave-factory");
+        fs::copy(patched, &bin).unwrap();
+        fs::create_dir_all(self.runtime_root()).unwrap();
+        fs::set_permissions(self.runtime_root(), fs::Permissions::from_mode(0o700)).unwrap();
+        let record = self.rig.state().join("install.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        json["patched_sha"] = sha_full(&fs::read(&bin).unwrap()).into();
+        fs::write(&record, json.to_string()).unwrap();
+        self
+    }
+
+    fn real_slot(&self, hooked: bool, label: &str, log: &Path) -> Child {
+        let script = format!(
+            "echo S {label} >> {log}; sleep 0.4; echo E {label} >> {log}",
+            log = log.display()
+        );
+        let dir = self.rig.dir.path();
+        let mut command = Command::new(dir.join("bin/wave-factory"));
+        command
+            .current_dir(&self.alpha)
+            .args(["slot", "sh", "-c", &script])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", dir)
+            .env("USER", "tester")
+            .env("XDG_STATE_HOME", dir.join("state"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_RUNTIME_DIR", self.runtime_root())
+            .env("WAVE_FACTORY_SLICE", "app-wavefactorytest.slice")
+            .env("WAVE_FACTORY_PROJECT", &self.alpha)
+            .env("RIGYARD_WF_WAIT_SECS", "20")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if hooked {
+            command.env("WAVE_FACTORY_ADMIT", ADMIT);
+        }
+        command.spawn().unwrap()
+    }
+}
+
+fn real_native_start(patched: &Path) -> Host {
+    let host = Host::new(2).real(patched);
+    host.ok(&["cutover", "--to", "native"]);
+    host
+}
+
+fn real_rigyard_start(patched: &Path) -> Host {
+    let host = real_native_start(patched);
+    host.ok(&["cutover", "--to", "rigyard"]);
+    host
+}
+
+fn real_door_matrix(start: fn(&Path) -> Host, to: &str, name: &str, patched: &Path) {
+    let mut rows = 0;
+    for n in 1.. {
+        let host = start(patched);
+        let out = host.cli_killed(&["cutover", "--to", to, "--drain-wait", "5"], n);
+        if out.status.success() {
+            assert!(n > 8, "{name}: only {} kill points", n - 1);
+            println!(
+                "EVIDENCE real {name}: {} kill points, the {n}th run finished",
+                n - 1
+            );
+            break;
+        }
+        let label = killed_label(&out);
+        let owner_then = host.custody();
+        let closed_then = host.closed();
+        let log = host.rig.dir.path().join("probe.log");
+        let admits_before = host.rig.events("ADMIT");
+        let mut native = host.real_slot(false, "native", &log);
+        let mut hooked: Vec<Child> = (1..=3)
+            .map(|k| host.real_slot(true, &format!("hooked{k}"), &log))
+            .collect();
+        let code = |child: &mut Child| child.wait().unwrap().code();
+        let native_exit = code(&mut native);
+        let hooked_exits: Vec<Option<i32>> = hooked.iter_mut().map(code).collect();
+        let lines: Vec<String> = fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect();
+        let (mut running, mut most_running) = (0usize, 0usize);
+        for line in &lines {
+            match line.chars().next() {
+                Some('S') => running += 1,
+                Some('E') => running = running.saturating_sub(1),
+                _ => {}
+            }
+            most_running = most_running.max(running);
+        }
+        let admits = host.rig.events("ADMIT") - admits_before;
+        let native_started = lines.iter().any(|line| line == "S native");
+        let owner_after = host.custody().expect("owner recorded");
+        let switched_on = switch::is_on(&host.rig.state(), &host.alpha.to_string_lossy());
+        let at = format!("{name} at {n} ({label})");
+
+        assert_eq!(native_exit, Some(0), "{at}: the native door");
+        assert!(native_started, "{at}");
+        assert!(
+            hooked_exits.iter().all(|c| matches!(c, Some(0) | Some(75))),
+            "{at}: {:?}",
+            hooked_exits
+        );
+        assert!(most_running <= 2, "{at}: {} ran at once", most_running);
+        if admits > 0 {
+            assert_eq!(
+                owner_after.owner,
+                Owner::Rigyard,
+                "{at}: the ledger admitted work and the owner is not Rigyard"
+            );
+        }
+        if owner_after.owner == Owner::Native {
+            assert_eq!(admits, 0, "{at}: the ledger admitted under a native owner");
+        }
+        if owner_after.owner == Owner::Rigyard && switched_on {
+            let ran = hooked_exits.iter().filter(|c| **c == Some(0)).count();
+            assert_eq!(
+                admits, ran,
+                "{at}: every hooked start went through the ledger"
+            );
+        }
+        until(&format!("{at}: the reservations to be given back"), || {
+            host.rig.active() == 0
+        });
+        assert!(
+            host.rig.ledger().check().unwrap().is_empty(),
+            "{at}: ledger replay"
+        );
+        println!(
+            "EVIDENCE real {name} step {n}: killed at {label} | owner file then {owner_then:?} closed {closed_then} | native door exit {:?} started {} | hooked exits {:?} | ledger admits {} | owner after {} generation {} | most running at once {} | ledger active 0, replay empty",
+            native_exit,
+            native_started,
+            hooked_exits,
+            admits,
+            owner_after.owner,
+            owner_after.generation,
+            most_running,
+        );
+        rows += 1;
+    }
+    assert!(rows > 8);
+}
+
+#[test]
+fn with_the_real_binary_work_started_through_both_doors_at_every_step_of_a_cutover_to_rigyard_is_admitted_by_one_owner_860(
+) {
+    let Some(patched) = real_patched() else {
+        return;
+    };
+    real_door_matrix(real_native_start, "rigyard", "native to rigyard", &patched);
+}
+
+#[test]
+fn with_the_real_binary_work_started_through_both_doors_at_every_step_of_a_cutover_to_native_is_admitted_by_one_owner_860(
+) {
+    let Some(patched) = real_patched() else {
+        return;
+    };
+    real_door_matrix(real_rigyard_start, "native", "rigyard to native", &patched);
 }

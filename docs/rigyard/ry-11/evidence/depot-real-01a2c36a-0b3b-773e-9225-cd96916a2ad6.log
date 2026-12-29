@@ -1,0 +1,643 @@
+depot: packed 3490 files, 24827918 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3490 files, luggage ff875ce0af925b9792351f566205d4abcf61410969411cfd8ab2bc0d26bd3613
+depot: passenger 01a2c36a-0b3b-773e-9225-cd96916a2ad6
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 2)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 0), memory (wants 5GiB, free 4GiB); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 0), memory (wants 5GiB, free 4GiB)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 2)
+depot: queued: number 13 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 11 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+STAGE red begin
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded pkg-config v0.3.34
+  Downloaded fallible-iterator v0.3.0
+  Downloaded once_cell v1.21.4
+  Downloaded itoa v1.0.18
+  Downloaded dyn-clone v1.0.20
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded subtle v2.6.1
+  Downloaded fastrand v2.5.0
+  Downloaded version_check v0.9.5
+  Downloaded ref-cast v1.0.27
+  Downloaded cpufeatures v0.2.17
+  Downloaded generic-array v0.14.7
+  Downloaded crypto-common v0.1.7
+  Downloaded cfg_aliases v0.2.2
+  Downloaded block-buffer v0.10.4
+  Downloaded thiserror-impl v2.0.21
+  Downloaded thiserror v2.0.21
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded cfg-if v1.0.5
+  Downloaded schemars_derive v1.2.3
+  Downloaded quote v1.0.47
+  Downloaded zmij v1.0.23
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded hashlink v0.12.2
+  Downloaded hmac v0.12.1
+  Downloaded digest v0.10.7
+  Downloaded tempfile v3.27.0
+  Downloaded smallvec v1.16.5
+  Downloaded errno v0.3.14
+  Downloaded shlex v2.0.1
+  Downloaded foldhash v0.2.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded signal-hook v0.3.18
+  Downloaded serde_derive v1.0.230
+  Downloaded unicode-ident v1.0.27
+  Downloaded proc-macro2 v1.0.107
+  Downloaded getrandom v0.4.3
+  Downloaded sha2 v0.10.9
+  Downloaded bitflags v2.13.2
+  Downloaded uuid v1.29.2
+  Downloaded base64 v0.22.1
+  Downloaded serde_core v1.0.230
+  Downloaded serde v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded hashbrown v0.17.1
+  Downloaded cc v1.11.1
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded aho-corasick v1.1.5
+  Downloaded vcpkg v0.2.15
+  Downloaded regex v1.13.1
+  Downloaded syn v3.0.9
+  Downloaded nix v0.31.3
+  Downloaded regex-syntax v0.8.11
+  Downloaded rustix v1.1.6
+  Downloaded regex-automata v0.4.18
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling syn v3.0.9
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling memchr v2.8.3
+   Compiling cfg-if v1.0.5
+   Compiling cc v1.11.1
+   Compiling zmij v1.0.23
+   Compiling pkg-config v0.3.34
+   Compiling getrandom v0.4.3
+   Compiling bitflags v2.13.2
+   Compiling vcpkg v0.2.15
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling subtle v2.6.1
+   Compiling ref-cast v1.0.27
+   Compiling serde v1.0.230
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling hashbrown v0.17.1
+   Compiling libsqlite3-sys v0.39.1
+   Compiling digest v0.10.7
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.30.0
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling schemars_derive v1.2.3
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.11
+   Compiling cfg_aliases v0.2.2
+   Compiling nix v0.31.3
+   Compiling regex-automata v0.4.18
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling rustix v1.1.6
+   Compiling signal-hook-registry v1.4.8
+   Compiling hmac v0.12.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling base64 v0.22.1
+   Compiling regex v1.13.1
+   Compiling rusqlite v0.41.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-trust v0.4.2 (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/src/crates/busfactory-rigyard-trust)
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/src/crates/busfactory-rigyard-admission)
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/src/crates/busfactory-rigyard-offrig)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.54s
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/src/crates/busfactory-rigyard-offrig)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+     Running tests/real_863.rs (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/target/debug/deps/real_863-c4d0821b514b8d8b)
+
+running 5 tests
+test the_real_client_given_a_rig_that_is_not_configured_ends_rejected_and_runs_nothing_863 ... 
+thread 'the_real_client_given_a_rig_that_is_not_configured_ends_rejected_and_runs_nothing_863' panicked at crates/busfactory-rigyard-offrig/tests/real_863.rs:26:13:
+RIGYARD_REAL_OFFRIG has to be set
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test the_real_client_given_a_rig_whose_engine_is_unreachable_ends_rejected_and_runs_nothing_863 ... 
+thread 'the_real_client_given_a_rig_whose_engine_is_unreachable_ends_rejected_and_runs_nothing_863' panicked at crates/busfactory-rigyard-offrig/tests/real_863.rs:26:13:
+RIGYARD_REAL_OFFRIG has to be set
+FAILED
+test the_real_release_binary_is_accepted_only_with_its_own_checksum_and_version_863 ... 
+thread 'the_real_release_binary_is_accepted_only_with_its_own_checksum_and_version_863' panicked at crates/busfactory-rigyard-offrig/tests/real_863.rs:26:13:
+RIGYARD_REAL_OFFRIG_RELEASE has to be set
+FAILED
+test the_real_release_binary_reports_telemetry_off_under_the_clean_environment_863 ... 
+thread 'the_real_release_binary_reports_telemetry_off_under_the_clean_environment_863' panicked at crates/busfactory-rigyard-offrig/tests/real_863.rs:26:13:
+RIGYARD_REAL_OFFRIG_RELEASE has to be set
+FAILED
+test the_spy_sees_a_command_that_runs_on_the_client_863 ... REAL|spy-control|command_processes=1
+ok
+
+failures:
+
+failures:
+    the_real_client_given_a_rig_that_is_not_configured_ends_rejected_and_runs_nothing_863
+    the_real_client_given_a_rig_whose_engine_is_unreachable_ends_rejected_and_runs_nothing_863
+    the_real_release_binary_is_accepted_only_with_its_own_checksum_and_version_863
+    the_real_release_binary_reports_telemetry_off_under_the_clean_environment_863
+
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test real_863`
+error: 1 target failed:
+    `-p busfactory-rigyard-offrig --test real_863`
+STAGE red rc=101
+STAGE fetch_client begin
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded allocator-api2 v0.2.22
+  Downloaded anstyle-query v1.1.6
+  Downloaded async-trait v0.1.92
+  Downloaded anstyle-parse v1.0.1
+  Downloaded anyhow v1.0.105
+  Downloaded arrayvec v0.7.9
+  Downloaded prost-derive v0.14.6
+  Downloaded form_urlencoded v1.2.3
+  Downloaded http-body v1.1.0
+  Downloaded displaydoc v0.2.7
+  Downloaded futures v0.3.34
+  Downloaded bollard-stubs v1.57.0-rc.29.10.0
+  Downloaded atomic-waker v1.1.2
+  Downloaded block-buffer v0.12.3
+  Downloaded equivalent v1.0.3
+  Downloaded idna_adapter v1.2.2
+  Downloaded inotify-sys v0.1.8
+  Downloaded notify-types v2.3.1
+  Downloaded rustls-native-certs v0.8.5
+  Downloaded pty-process v0.5.4
+  Downloaded clap_lex v1.1.2
+  Downloaded colorchoice v1.0.6
+  Downloaded errno v0.3.15
+  Downloaded futures-io v0.3.34
+  Downloaded futures-core v0.3.34
+  Downloaded anstyle v1.0.15
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded filetime v0.2.30
+  Downloaded futures-executor v0.3.34
+  Downloaded hyper-rustls v0.27.11
+  Downloaded nohash-hasher v0.2.0
+  Downloaded heck v0.5.0
+  Downloaded futures-task v0.3.34
+  Downloaded futures-macro v0.3.34
+  Downloaded httpdate v1.0.4
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded adler2 v2.0.1
+  Downloaded crypto-common v0.2.2
+  Downloaded untrusted v0.9.0
+  Downloaded itoa v1.0.19
+  Downloaded num-conv v0.2.2
+  Downloaded fnv v1.0.7
+  Downloaded hex v0.4.3
+  Downloaded openssl-probe v0.2.2
+  Downloaded futures-sink v0.3.34
+  Downloaded deranged v0.5.9
+  Downloaded either v1.19.0
+  Downloaded http-body-util v0.1.5
+  Downloaded potential_utf v0.1.6
+  Downloaded cpufeatures v0.3.2
+  Downloaded digest v0.11.3
+  Downloaded ipnet v2.12.3
+  Downloaded hyper-timeout v0.5.2
+  Downloaded time-core v0.1.9
+  Downloaded constant_time_eq v0.6.2
+  Downloaded hyperlocal v0.9.1
+  Downloaded autocfg v1.5.2
+  Downloaded lock_api v0.4.14
+  Downloaded data-encoding v2.11.1
+  Downloaded jobserver v0.1.36
+  Downloaded same-file v1.0.6
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded yoke-derive v0.8.4
+  Downloaded anstream v1.0.1
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded tonic-prost v0.14.11
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded getrandom v0.2.17
+  Downloaded getrandom v0.4.4
+  Downloaded globset v0.4.22
+  Downloaded httparse v1.10.1
+  Downloaded inotify v0.11.5
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded futures-channel v0.3.34
+  Downloaded sha1 v0.11.0
+  Downloaded scopeguard v1.2.0
+  Downloaded try-lock v0.2.5
+  Downloaded utf8_iter v1.1.0
+  Downloaded hybrid-array v0.4.16
+  Downloaded clap_derive v4.6.9
+  Downloaded const-oid v0.10.3
+  Downloaded litemap v0.8.3
+  Downloaded utf8parse v0.2.2
+  Downloaded want v0.3.2
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded chacha20 v0.10.2
+  Downloaded clap v4.6.10
+  Downloaded crc32fast v1.5.6
+  Downloaded icu_provider v2.4.0
+  Downloaded miniz_oxide v0.9.1
+  Downloaded webpki-roots v0.26.11
+  Downloaded tower-layer v0.3.3
+  Downloaded icu_locale_core v2.4.0
+  Downloaded powerfmt v0.2.1
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded bytes v1.12.2
+  Downloaded zstd-safe v8.4.0
+  Downloaded flate2 v1.1.11
+  Downloaded indexmap v2.15.0
+  Downloaded base64 v0.23.1
+  Downloaded log v0.4.35
+  Downloaded mio v1.2.6
+  Downloaded tower-service v0.3.3
+  Downloaded ignore v0.4.35
+  Downloaded http v1.6.0
+  Downloaded icu_collections v2.4.0
+  Downloaded idna v1.1.0
+  Downloaded memchr v2.8.4
+  Downloaded serde_repr v0.1.21
+  Downloaded clap_builder v4.6.10
+  Downloaded zerofrom v0.1.8
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded hyper-util v0.1.22
+  Downloaded itertools v0.15.0
+  Downloaded percent-encoding v2.3.2
+  Downloaded cc v1.15.0
+  Downloaded icu_properties v2.4.0
+  Downloaded hashbrown v0.17.2
+  Downloaded bollard v0.22.0
+  Downloaded tokio-macros v2.7.2
+  Downloaded h2 v0.4.21
+  Downloaded hyper v1.13.1
+  Downloaded icu_properties_data v2.4.0
+  Downloaded futures-util v0.3.34
+  Downloaded strsim v0.11.1
+  Downloaded notify v9.0.1
+  Downloaded blake3 v1.8.9
+  Downloaded sync_wrapper v1.0.3
+  Downloaded xattr v1.7.0
+  Downloaded bstr v1.14.0
+  Downloaded static_assertions v1.1.0
+  Downloaded icu_normalizer v2.4.0
+  Downloaded prost v0.14.6
+  Downloaded time-macros v0.2.32
+  Downloaded zstd-sys v2.2.0+zstd.1.6.0
+  Downloaded serde_spanned v1.1.3
+  Downloaded rustversion v1.0.23
+  Downloaded slab v0.4.12
+  Downloaded synstructure v0.14.0
+  Downloaded xxhash-rust v0.8.21
+  Downloaded zerovec-derive v0.11.7
+  Downloaded utf_types v1.0.0
+  Downloaded simd-adler32 v0.3.10
+  Downloaded tokio-rustls v0.26.6
+  Downloaded walkdir v2.5.1
+  Downloaded signal-hook-registry v1.4.9
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded rand_core v0.10.1
+  Downloaded yamux v0.14.1
+  Downloaded tokio-tungstenite v0.30.0
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded web-time v1.1.0
+  Downloaded rmp-serde v1.3.1
+  Downloaded pin-project-lite v0.2.19
+  Downloaded writeable v0.6.4
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded num-traits v0.2.19
+  Downloaded pin-project-internal v1.2.0
+  Downloaded smallvec v1.16.7
+  Downloaded yoke v0.8.4
+  Downloaded tracing-attributes v0.1.32
+  Downloaded parking_lot_core v0.9.12
+  Downloaded sha2 v0.11.3
+  Downloaded tinystr v0.8.5
+  Downloaded parking_lot v0.12.5
+  Downloaded semver v1.0.28
+  Downloaded zeroize v1.9.2
+  Downloaded pin-project v1.2.0
+  Downloaded tokio-stream v0.1.19
+  Downloaded rmp v0.8.15
+  Downloaded toml v1.2.3+spec-1.1.0
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded zstd v0.14.5
+  Downloaded tracing-core v0.1.37
+  Downloaded socket2 v0.6.7
+  Downloaded tar v0.4.47
+  Downloaded ryu v1.0.23
+  Downloaded tungstenite v0.30.0
+  Downloaded toml_edit v0.25.22+spec-1.1.0
+  Downloaded rustls-platform-verifier v0.7.1
+  Downloaded zerotrie v0.2.5
+  Downloaded rustls-webpki v0.103.17
+  Downloaded tower v0.5.3
+  Downloaded url v2.5.9
+  Downloaded tracing v0.1.45
+  Downloaded rand v0.10.5
+  Downloaded zerovec v0.11.9
+  Downloaded reqwest v0.13.5
+  Downloaded tokio-util v0.7.20
+  Downloaded tonic v0.14.11
+  Downloaded tower-http v0.6.11
+  Downloaded webpki-roots v1.0.12
+  Downloaded winnow v1.0.5
+  Downloaded time v0.3.55
+  Downloaded syn v2.0.119
+  Downloaded sysinfo v0.40.5
+  Downloaded rustls v0.23.49
+  Downloaded syn v3.0.10
+  Downloaded regex-syntax v0.8.12
+  Downloaded regex-automata v0.4.19
+  Downloaded tokio v1.54.2
+  Downloaded ring v0.17.14
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling log v0.4.35
+   Compiling cfg-if v1.0.5
+   Compiling pin-project-lite v0.2.19
+   Compiling bytes v1.12.2
+   Compiling syn v3.0.10
+   Compiling memchr v2.8.4
+   Compiling jobserver v0.1.36
+   Compiling futures-core v0.3.34
+   Compiling errno v0.3.15
+   Compiling cc v1.15.0
+   Compiling mio v1.2.6
+   Compiling futures-sink v0.3.34
+   Compiling signal-hook-registry v1.4.9
+   Compiling socket2 v0.6.7
+   Compiling futures-io v0.3.34
+   Compiling slab v0.4.12
+   Compiling smallvec v1.16.7
+   Compiling itoa v1.0.19
+   Compiling futures-channel v0.3.34
+   Compiling futures-task v0.3.34
+   Compiling stable_deref_trait v1.2.1
+   Compiling http v1.6.0
+   Compiling serde_core v1.0.230
+   Compiling hashbrown v0.17.2
+   Compiling zeroize v1.9.2
+   Compiling equivalent v1.0.3
+   Compiling indexmap v2.15.0
+   Compiling rustls-pki-types v1.16.0
+   Compiling ring v0.17.14
+   Compiling httparse v1.10.1
+   Compiling synstructure v0.14.0
+   Compiling tracing-core v0.1.37
+   Compiling rustversion v1.0.23
+   Compiling percent-encoding v2.3.2
+   Compiling tokio-macros v2.7.2
+   Compiling futures-macro v0.3.34
+   Compiling zerofrom-derive v0.1.8
+   Compiling tokio v1.54.2
+   Compiling futures-util v0.3.34
+   Compiling yoke-derive v0.8.4
+   Compiling zerofrom v0.1.8
+   Compiling zerovec-derive v0.11.7
+   Compiling yoke v0.8.4
+   Compiling displaydoc v0.2.7
+   Compiling zerovec v0.11.9
+   Compiling tracing-attributes v0.1.32
+   Compiling http-body v1.1.0
+   Compiling getrandom v0.2.17
+   Compiling zmij v1.0.23
+   Compiling untrusted v0.9.0
+   Compiling tinystr v0.8.5
+   Compiling constant_time_eq v0.6.2
+   Compiling sync_wrapper v1.0.3
+   Compiling writeable v0.6.4
+   Compiling atomic-waker v1.1.2
+   Compiling tower-service v0.3.3
+   Compiling fnv v1.0.7
+   Compiling litemap v0.8.3
+   Compiling tokio-util v0.7.20
+   Compiling tracing v0.1.45
+   Compiling try-lock v0.2.5
+   Compiling utf_types v1.0.0
+   Compiling rustls v0.23.49
+   Compiling bitflags v2.13.2
+   Compiling h2 v0.4.21
+   Compiling utf8_iter v1.1.0
+   Compiling want v0.3.2
+   Compiling rustls-webpki v0.103.17
+   Compiling icu_locale_core v2.4.0
+   Compiling zerotrie v0.2.5
+   Compiling potential_utf v0.1.6
+   Compiling serde_json v1.0.157
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling httpdate v1.0.4
+   Compiling subtle v2.6.1
+   Compiling serde v1.0.230
+   Compiling once_cell v1.21.4
+   Compiling icu_provider v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling hyper v1.13.1
+   Compiling serde_derive v1.0.230
+   Compiling blake3 v1.8.9
+   Compiling base64 v0.23.1
+   Compiling ipnet v2.12.3
+   Compiling typenum v1.20.1
+   Compiling hyper-util v0.1.22
+   Compiling hybrid-array v0.4.16
+   Compiling pkg-config v0.3.34
+   Compiling thiserror v2.0.21
+   Compiling autocfg v1.5.2
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling icu_properties v2.4.0
+   Compiling num-traits v0.2.19
+   Compiling icu_normalizer v2.4.0
+   Compiling pin-project-internal v1.2.0
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.3.2
+   Compiling rustix v1.1.6
+   Compiling parking_lot_core v0.9.12
+   Compiling pin-project v1.2.0
+   Compiling idna_adapter v1.2.2
+   Compiling block-buffer v0.12.3
+   Compiling crypto-common v0.2.2
+   Compiling tokio-rustls v0.26.6
+   Compiling http-body-util v0.1.5
+   Compiling form_urlencoded v1.2.3
+   Compiling tower-layer v0.3.3
+   Compiling getrandom v0.4.4
+   Compiling const-oid v0.10.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling scopeguard v1.2.0
+   Compiling anyhow v1.0.105
+   Compiling rand_core v0.10.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling lock_api v0.4.14
+   Compiling digest v0.11.3
+   Compiling tower v0.5.3
+   Compiling idna v1.1.0
+   Compiling futures-executor v0.3.34
+   Compiling webpki-roots v1.0.12
+   Compiling aho-corasick v1.1.5
+   Compiling inotify-sys v0.1.8
+   Compiling utf8parse v0.2.2
+   Compiling crossbeam-epoch v0.9.21
+   Compiling zstd-safe v8.4.0
+   Compiling either v1.19.0
+   Compiling itertools v0.15.0
+   Compiling anstyle-parse v1.0.1
+   Compiling futures v0.3.34
+   Compiling url v2.5.9
+   Compiling parking_lot v0.12.5
+   Compiling rmp v0.8.15
+   Compiling chacha20 v0.10.2
+   Compiling syn v2.0.119
+   Compiling colorchoice v1.0.6
+   Compiling static_assertions v1.1.0
+   Compiling regex-syntax v0.8.12
+   Compiling arrayvec v0.7.9
+   Compiling openssl-probe v0.2.2
+   Compiling anstyle v1.0.15
+   Compiling crossbeam-deque v0.8.8
+   Compiling crc32fast v1.5.6
+   Compiling winnow v1.0.5
+   Compiling web-time v1.1.0
+   Compiling anstyle-query v1.1.6
+   Compiling same-file v1.0.6
+   Compiling nohash-hasher v0.2.0
+   Compiling filetime v0.2.30
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.1
+   Compiling yamux v0.14.1
+   Compiling walkdir v2.5.1
+   Compiling prost-derive v0.14.6
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling regex-automata v0.4.19
+   Compiling rustls-native-certs v0.8.5
+   Compiling rand v0.10.5
+   Compiling rmp-serde v1.3.1
+   Compiling sha1 v0.11.0
+   Compiling hyper-timeout v0.5.2
+   Compiling tokio-stream v0.1.19
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_repr v0.1.21
+   Compiling bstr v1.14.0
+   Compiling clap_lex v1.1.2
+   Compiling base64 v0.22.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling simd-adler32 v0.3.10
+   Compiling strsim v0.11.1
+   Compiling hex v0.4.3
+   Compiling data-encoding v2.11.1
+   Compiling notify v9.0.1
+   Compiling ryu v1.0.23
+   Compiling heck v0.5.0
+   Compiling adler2 v2.0.1
+   Compiling clap_derive v4.6.9
+   Compiling miniz_oxide v0.9.1
+   Compiling serde_urlencoded v0.7.1
+   Compiling tungstenite v0.30.0
+   Compiling hyperlocal v0.9.1
+   Compiling clap_builder v4.6.10
+   Compiling tonic v0.14.11
+   Compiling globset v0.4.22
+   Compiling bollard-stubs v1.57.0-rc.29.10.0
+   Compiling offrig-protocol v0.11.3 (/tmp/ry11-real.5Xtngt/src/crates/offrig-protocol)
+   Compiling inotify v0.11.5
+   Compiling prost v0.14.6
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling zstd v0.14.5
+   Compiling offrig v0.11.3 (/tmp/ry11-real.5Xtngt/src/crates/offrig)
+   Compiling tower-http v0.6.11
+   Compiling xattr v1.7.0
+   Compiling webpki-roots v0.26.11
+   Compiling hyper-rustls v0.27.11
+   Compiling notify-types v2.3.1
+   Compiling serde_spanned v1.1.3
+   Compiling deranged v0.5.9
+   Compiling xxhash-rust v0.8.21
+   Compiling powerfmt v0.2.1
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling time v0.3.55
+   Compiling reqwest v0.13.5
+   Compiling flate2 v1.1.11
+   Compiling tokio-tungstenite v0.30.0
+   Compiling tar v0.4.47
+   Compiling tonic-prost v0.14.11
+   Compiling ignore v0.4.35
+   Compiling clap v4.6.10
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling bollard v0.22.0
+   Compiling sha2 v0.11.3
+   Compiling async-trait v0.1.92
+   Compiling sysinfo v0.40.5
+   Compiling semver v1.0.28
+   Compiling pty-process v0.5.4
+   Compiling offrigd v0.11.3 (/tmp/ry11-real.5Xtngt/src/crates/offrigd)
+    Finished `release` profile [optimized] target(s) in 1m 17s
+9d75abe303063fcfb3fe12c3fa25b095d90e467e8dfab613da4e584e9a8984ed  /tmp/ry11-real.5Xtngt/target-offrig/release/offrig
+STAGE fetch_client rc=0
+STAGE fetch_release begin
+archive offrig-v0.11.3-aarch64-unknown-linux-musl.tar.gz published=4d2f270ab4d01f9abb68c007fcae697a2154a022252baaf02fc5bba83c7f2fbe computed=4d2f270ab4d01f9abb68c007fcae697a2154a022252baaf02fc5bba83c7f2fbe
+24c78c94fe8d650c61fc419e4dcf9d851cec881737bf5a45179ae387db400dfd  /tmp/ry11-real.5Xtngt/rel/x/offrig-v0.11.3-aarch64-unknown-linux-musl/bin/offrig
+STAGE fetch_release rc=0
+STAGE green begin
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running tests/real_863.rs (/tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/target/debug/deps/real_863-c4d0821b514b8d8b)
+
+running 5 tests
+test the_real_client_given_a_rig_that_is_not_configured_ends_rejected_and_runs_nothing_863 ... REAL|rig-removed|client_sha=9d75abe303063fcfb3fe12c3fa25b095d90e467e8dfab613da4e584e9a8984ed|wrapper_exit=10|command_processes=0|events={"type":"error","schema_version":1,"exit_code":125,"rig":"ry11-removed","sandbox":null,"error":{"code":"config_error","message":"unknown Rig `ry11-removed` (run `offrig rig ls` to list configured Rigs or `offrig rig add ry11-removed ...` to configure it)"}}
+ok
+test the_real_client_given_a_rig_whose_engine_is_unreachable_ends_rejected_and_runs_nothing_863 ... REAL|rig-unreachable|client_sha=9d75abe303063fcfb3fe12c3fa25b095d90e467e8dfab613da4e584e9a8984ed|wrapper_exit=10|command_processes=0|events={"type":"error","schema_version":1,"exit_code":125,"rig":"ry11-down","sandbox":null,"error":{"code":"daemon_unreachable","message":"Provider daemon unreachable: configured local Rig socket `/nonexistent/ry11.sock` is unreachable (No such file or directory (os error 2))"}}
+ok
+test the_real_release_binary_is_accepted_only_with_its_own_checksum_and_version_863 ... REAL|release-pin|sha256=24c78c94fe8d650c61fc419e4dcf9d851cec881737bf5a45179ae387db400dfd|version=0.11.3
+ok
+test the_real_release_binary_reports_telemetry_off_under_the_clean_environment_863 ... REAL|release-telemetry|Telemetry: disabled (do_not_track) /   Usage analytics (PostHog): disabled /   Error reporting (Sentry):  disabled /   Anonymous ID:              (not initialized) /   State file:                /tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/tmp/.tmpaTaUqA/.local/state/offrig/telemetry.json /   Spool file:                /tmp/depot/01a2c36a-0b3b-773e-9225-cd976e084ed3/tmp/.tmpaTaUqA/.cache/offrig/telemetry-queue.jsonl (0 pending) /   Compile-time keys:         posthog=true, sentry=true / 
+ok
+test the_spy_sees_a_command_that_runs_on_the_client_863 ... REAL|spy-control|command_processes=1
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.27s
+
+STAGE green rc=0
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+EXIT=0

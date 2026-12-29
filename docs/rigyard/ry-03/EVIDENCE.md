@@ -19,6 +19,10 @@ Kinds: INSPECTED (read at the pin, permalink in FINDINGS.md), TESTED (I ran it, 
 | 5 unsupported combinations listed | UNPROVEN | inspection | `unsupported.csv` has 12 rows from source (INSPECTED) and the guard refuses them (27 argv cases through the depot). I did not see a real rig refuse any of them. |
 | 6 simulator and upstream tests green | FAIL as written | rung 3 and upstream | Simulator and harness self-tests: green (job 01a2c07b-7ddd-73fb-af02-7c77a55e21b0: 87, 38 and 27 checks, 0 failed). Upstream at the pin: unit filters 40 passed, 0 failed; integration target green only once in three full runs (jobs 01a2c059-c76a-7238-a27a-d9364d26edc4, 01a2c060-b498-772b-a556-98f45d9eade4 failed, 01a2c06d-aac7-71d3-bb02-a7750c2b3ff7 passed), so the line is not met. |
 
+## Update 2026-12-29: rung 2 with a real worker
+
+Rung 2 now covers the pinned client library against a real `offrigd`, see `RUNG-2.md` (jobs 01a2c357-53e3-7604-be32-aad8a8debd4f and 01a2c368-dd11-75c9-bf8d-bd44c587ab9a). Verdicts after it: line 1 UNPROVEN (same host), line 2 PASS (rung 2), line 3 PASS (rung 2, CLI NDJSON encoding not run), line 4 UNPROVEN (client death and a missing worker are covered, a dropped network or a killed SSH master is not), line 5 UNPROVEN, line 6 FAIL as written, now with the cause TESTED: a same-size edit made inside one timestamp tick of the sync is not written back, which is also why upstream's write-back test is flaky. Two statements further up are withdrawn: the failure is not about overlayfs, and the `TMPDIR` run proved nothing, because that test uses `/tmp` whatever `TMPDIR` says. The table above is the earlier state; `acceptance.csv` is current.
+
 ## What I did not try
 
 A real SSH transport, a real container engine, killing an SSH master, dropping a network, a mid-run or write-back disconnect on a real worker, daemon-mode runs of `offrig run` over a real rig, packet capture for telemetry (the telemetry line rests on `telemetry status` and on the source build having no keys, T03), the release binaries (checksums only, never executed), and any timed measurement.

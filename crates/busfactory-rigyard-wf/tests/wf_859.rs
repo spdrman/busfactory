@@ -44,7 +44,7 @@ fn install_into(
     let bin = dir.join("bin/wave-factory");
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     fs::copy(native, &bin).unwrap();
-    let state = dir.join("state/rigyard/wf");
+    let state = dir.join("state/rigyard");
     let record = install::install(src, &bin, target, &state).unwrap();
     (bin, state, record)
 }
@@ -255,7 +255,7 @@ impl World {
     }
 
     pub fn state(&self) -> PathBuf {
-        self.root.join("state/rigyard/wf")
+        self.root.join("state/rigyard")
     }
 
     pub fn runtime(&self) -> PathBuf {
@@ -870,7 +870,7 @@ fn a_command_waiting_for_rigyard_holds_no_native_slot_while_a_native_waiter_does
         waiting_files(&world),
         world.listing()
     );
-    assert_eq!(line, "slots: 1, 1 held, 0 waiting");
+    assert_eq!(line, "slots: 1, 1 held, 1 waiting");
     assert_eq!(locked_slots(&world), 1);
     assert_eq!(waiting_files(&world), 0);
     assert!(two.try_wait().unwrap().is_none());
@@ -1278,6 +1278,34 @@ fn the_cgroup_tree_of_agent_sessions_keeps_its_memory_protection_859() {
         std::env::var_os("RIGYARD_REQUIRE_HARD").is_none(),
         "RIGYARD_REQUIRE_HARD is set, and this check is not written yet"
     );
+}
+
+#[test]
+fn the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866() {
+    let wf = wf!();
+    let world = World::new(&wf.patched);
+    world.machine("slots = 1\nreserve_gb = 0", &["alpha"]);
+    let pid = std::process::id();
+    busfactory_rigyard_wf::holders::write(
+        &world.state(),
+        &busfactory_rigyard_wf::holders::Holder {
+            pid,
+            start: busfactory_rigyard_wf::holders::start_time(pid).unwrap(),
+            job: uuid::Uuid::now_v7(),
+            attempt: 1,
+            reservation: "waiter-866".to_string(),
+            what: "waiter of 866".to_string(),
+            kind: "test".to_string(),
+            project: world.path("alpha").display().to_string(),
+            agent: "lane".to_string(),
+            since: 1,
+            granted: false,
+        },
+    )
+    .unwrap();
+    let out = world.outcome(world.wf(&world.path("alpha"), &["machine"]));
+    assert_eq!(out.code, Some(0), "{}", describe(&out));
+    assert!(out.out.contains("waiter of 866"), "{}", out.out);
 }
 
 fn reserve_gb_live_edit(hook: bool) {
