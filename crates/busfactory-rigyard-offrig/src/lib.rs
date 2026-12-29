@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod dispatch;
 pub mod guard;
 pub mod lifecycle;
 pub mod store;
