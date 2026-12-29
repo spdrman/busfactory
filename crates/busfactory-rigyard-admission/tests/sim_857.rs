@@ -96,8 +96,7 @@ fn lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857()
 
 fn stream_with_one_large(aging: u64) -> Spec {
     let mut jobs = Vec::new();
-    let mut id = 1u128;
-    for tick in 0..200u64 {
+    for (id, tick) in (1u128..).zip(0..200u64) {
         jobs.push(SimJob {
             id,
             name: format!("s{tick:03}"),
@@ -108,7 +107,6 @@ fn stream_with_one_large(aging: u64) -> Spec {
             mem: GIB,
             start: Start::At(tick),
         });
-        id += 1;
     }
     jobs.push(SimJob {
         id: 1000,
