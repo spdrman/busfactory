@@ -5,7 +5,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use busfactory_rigyard_journal::schema::OutcomeClass;
-use busfactory_rigyard_offrig::dispatch::Error;
+use busfactory_rigyard_offrig::dispatch::{Error, Unsupported};
+use busfactory_rigyard_trust::stage;
+use busfactory_rigyard_trust::Refusal;
 use lab863::*;
 use uuid::Uuid;
 
@@ -212,4 +214,185 @@ fn a_kill_in_the_middle_of_write_back_leaves_no_offrig_staging_file_in_the_workt
         fs::read_to_string(lab.root.join("a.txt")).unwrap(),
         "a-v1\n"
     );
+}
+
+#[test]
+fn every_deny_listed_location_stays_off_the_rig_whatever_its_case_or_depth_862() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 2);
+    let canary = "ry11denycanary000000000003";
+    let denied = [
+        ".envrc",
+        "app/.env",
+        ".ENV",
+        "web/.Env.Local",
+        "id_rsa",
+        "deploy/ID_ECDSA",
+        ".npmrc",
+        ".netrc",
+        ".pgpass",
+        ".git-credentials",
+        ".aws/credentials",
+        ".cargo/credentials.toml",
+        "lib/.git/config",
+        ".git",
+    ];
+    for path in denied {
+        put(
+            &lab.root,
+            path,
+            &format!("url=https://user:{canary}@example.com\n"),
+        );
+    }
+    let fine = ["src/lib.rs", "-n.txt", "two\nlines.txt", ".gitignore"];
+    for path in fine {
+        put(&lab.root, path, "plain\n");
+    }
+    let job = lab.job(36, "rig-a", &["sync", "TOKEN-DENY-ALL", "50"]);
+    let admitted = lab.admit(&job);
+    let attempt = uid(3601);
+    assert_eq!(lab.run(&admitted, attempt), 0);
+
+    for place in [synced(&lab, attempt), staged(&lab, attempt)] {
+        let held = below(&place);
+        for path in fine {
+            assert!(
+                held.contains(&path.to_string()),
+                "{path} is missing in {}: {held:?}",
+                place.display()
+            );
+        }
+        for path in denied {
+            assert!(
+                !held
+                    .iter()
+                    .any(|seen| seen == path || seen.starts_with(&format!("{path}/"))),
+                "{path} reached {}: {held:?}",
+                place.display()
+            );
+        }
+        for path in &held {
+            let text = fs::read_to_string(place.join(path)).unwrap_or_default();
+            assert!(
+                !text.contains(canary),
+                "{path} in {} carries the canary",
+                place.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_that_climbs_out_of_the_worktree_and_back_in_is_refused_before_launch_862() {
+    let cases: [(&str, Box<dyn Fn(&Path) -> String>); 4] = [
+        ("relative", Box::new(|_| "../../outside/secret".into())),
+        (
+            "past the filesystem root and down again",
+            Box::new(|root| {
+                let real = fs::canonicalize(root).unwrap();
+                let depth = real.components().count() + 4;
+                format!(
+                    "{}{}/.env",
+                    "../".repeat(depth),
+                    real.to_string_lossy().trim_start_matches('/')
+                )
+            }),
+        ),
+        (
+            "out by one and back in by name",
+            Box::new(|root| format!("../../{}/.env", root.file_name().unwrap().to_string_lossy())),
+        ),
+        (
+            "through a link that climbs",
+            Box::new(|root| {
+                symlink("../..", root.join("src/up")).unwrap();
+                "up/elsewhere/.env".into()
+            }),
+        ),
+    ];
+    for (at, (shape, target)) in cases.into_iter().enumerate() {
+        let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 2);
+        put(&lab.root, "src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+        put(&lab.root, ".env", &format!("API_TOKEN={DOTENV_CANARY}\n"));
+        let points_at = target(&lab.root);
+        symlink(&points_at, lab.root.join("src/back")).unwrap();
+        let n = 37 + at as u128;
+        let job = lab.job(n, "rig-a", &["sync", "TOKEN-CLIMB", "50"]);
+        let admitted = lab.admit(&job);
+        match lab.dispatch(&admitted, uid(n * 100 + 1)) {
+            Err(Error::Unsupported(Unsupported::StagingRefused)) => {}
+            Err(other) => panic!("{shape} ({points_at}): {other}"),
+            Ok(dispatched) => panic!(
+                "{shape} ({points_at}) was dispatched, {:?}",
+                dispatched.state
+            ),
+        }
+        assert!(lab.runs().is_empty(), "{shape}: the client was started");
+    }
+}
+
+#[test]
+fn a_git_repository_above_the_staged_directory_refuses_the_dispatch_863() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 2);
+    put(&lab.root, "src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    fs::create_dir_all(lab.dir.join(".git")).unwrap();
+    fs::write(lab.dir.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let job = lab.job(41, "rig-a", &["sync", "TOKEN-ABOVE", "50"]);
+    let admitted = lab.admit(&job);
+    let attempt = uid(4101);
+    match lab.dispatch(&admitted, attempt) {
+        Err(Error::Unsupported(Unsupported::StagingRefused)) => {}
+        Err(other) => panic!("{other}"),
+        Ok(dispatched) => panic!("the job was dispatched, {:?}", dispatched.state),
+    }
+    assert!(lab.runs().is_empty(), "the client was started");
+    let receipts = lab.receipts(attempt);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].outcome.class, OutcomeClass::Rejected);
+    let message = receipts[0].outcome.message.clone().unwrap();
+    assert!(
+        message.contains("staging_refused") && message.contains(".git"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_file_that_changes_or_appears_after_the_scan_is_never_copied_863() {
+    let lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 2);
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), format!("{KEY_CANARY}\n")).unwrap();
+    put(&lab.root, "src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    put(&lab.root, "a.txt", "a-v1\n");
+    let manifest = stage::stage(&lab.root, &lab.adapter.policy, &lab.redactor).unwrap();
+
+    put(&lab.root, "late.txt", "late\n");
+    let first = lab.dir.join("copy-late");
+    stage::materialize(&lab.root, &manifest, &first).unwrap();
+    assert!(
+        !first.join("late.txt").exists(),
+        "a file made after the scan was copied"
+    );
+
+    put(&lab.root, "a.txt", "a-v2\n");
+    let second = lab.dir.join("copy-changed");
+    assert!(matches!(
+        stage::materialize(&lab.root, &manifest, &second),
+        Err(Refusal::Io(_))
+    ));
+
+    fs::remove_file(lab.root.join("a.txt")).unwrap();
+    symlink(outside.path().join("secret"), lab.root.join("a.txt")).unwrap();
+    let third = lab.dir.join("copy-swapped");
+    assert!(matches!(
+        stage::materialize(&lab.root, &manifest, &third),
+        Err(Refusal::Io(_))
+    ));
+    for copy in [&first, &second, &third] {
+        for path in below(copy) {
+            let text = fs::read_to_string(copy.join(&path)).unwrap_or_default();
+            assert!(
+                !text.contains(KEY_CANARY),
+                "{path} carries the outside file"
+            );
+        }
+    }
 }
