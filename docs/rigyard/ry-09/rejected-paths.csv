@@ -1,7 +1,7 @@
 kind,name,path,why,test,upstream_change
 argv,bare_or_shim_form,the shim and the bare offrig form,the shim in auto mode and the bare form can fall back to the host,rejects_bare_or_shim_form,none_needed
 argv,loopback,offrig _loopback,runs the command on the client through a local worker,rejects_loopback,none_needed
-argv,shell_or_mcp,offrig shell and offrig mcp,interactive and agent surfaces have no run to track,rejects_shell_or_mcp,none_needed
+argv,shell_or_mcp,offrig shell and offrig mcp,interactive and server surfaces have no run to track,rejects_shell_or_mcp,none_needed
 argv,detach_or_reattach,detach or attach or reattach or ps or kill or cancel of a run,there is no run id so a run cannot be looked up or killed or reattached by id,rejects_detach_or_reattach,run_id + status_by_id + kill_by_id
 argv,rig_missing,a run with no explicit rig,a missing rig resolves through config to the implicit local container rig,rejects_rig_missing,none_needed
 argv,rig_local,--rig local,the local rig is the implicit container rig and not a selected target,rejects_rig_local,none_needed

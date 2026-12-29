@@ -1,0 +1,309 @@
+depot: packed 3099 files, 21208507 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3099 files, luggage 32e1d7bcf151f069cdeffd0b9b58e79eb8dd6e09389b0cb50b83d1faee3f7e8f
+depot: passenger 01a2c0c1-d5e9-71d3-a378-e6b526b071e8
+depot: queued: number 10 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 2GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 10 in the queue, waiting for room on a bus; MARS: memory (wants 3GiB, free 2GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1) (held back: colima cpu 82% busy, pressure 6%)
+depot: queued: number 9 in the queue, waiting for room on a bus; MARS: memory (wants 3GiB, free 2GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0) (held back: colima cpu 84% busy, pressure 6%)
+depot: queued: number 7 in the queue, waiting for room on a bus; MARS: memory (wants 3GiB, free 2GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 84% busy, pressure 5%)
+depot: queued: number 6 in the queue, waiting for room on a bus; MARS: memory (wants 3GiB, free 2GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 82% busy, pressure 6%)
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+depot: running on macbook (arm64)
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded crypto-common v0.1.7
+  Downloaded schemars_derive v1.2.3
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded version_check v0.9.5
+  Downloaded cfg_aliases v0.2.2
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded errno v0.3.14
+  Downloaded block-buffer v0.10.4
+  Downloaded cpufeatures v0.2.17
+  Downloaded cfg-if v1.0.5
+  Downloaded ref-cast v1.0.27
+  Downloaded dyn-clone v1.0.20
+  Downloaded itoa v1.0.18
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded quote v1.0.47
+  Downloaded zmij v1.0.23
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded pkg-config v0.3.34
+  Downloaded shlex v2.0.1
+  Downloaded tempfile v3.27.0
+  Downloaded smallvec v1.16.5
+  Downloaded once_cell v1.21.4
+  Downloaded bitflags v2.13.2
+  Downloaded unicode-ident v1.0.27
+  Downloaded signal-hook v0.3.18
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded getrandom v0.4.3
+  Downloaded digest v0.10.7
+  Downloaded hashlink v0.12.2
+  Downloaded sha2 v0.10.9
+  Downloaded generic-array v0.14.7
+  Downloaded foldhash v0.2.0
+  Downloaded fastrand v2.5.0
+  Downloaded thiserror-impl v2.0.21
+  Downloaded thiserror v2.0.21
+  Downloaded fallible-iterator v0.3.0
+  Downloaded uuid v1.29.2
+  Downloaded proc-macro2 v1.0.107
+  Downloaded typenum v1.20.1
+  Downloaded serde v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded memchr v2.8.3
+  Downloaded hashbrown v0.17.1
+  Downloaded serde_json v1.0.157
+  Downloaded cc v1.11.1
+  Downloaded rusqlite v0.41.1
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded nix v0.31.3
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling shlex v2.0.1
+   Compiling cfg-if v1.0.5
+   Compiling find-msvc-tools v0.1.15
+   Compiling typenum v1.20.1
+   Compiling cc v1.11.1
+   Compiling bitflags v2.13.2
+   Compiling getrandom v0.4.3
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling pkg-config v0.3.34
+   Compiling serde_json v1.0.157
+   Compiling ref-cast v1.0.27
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde v1.0.230
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.30.0
+   Compiling itoa v1.0.18
+   Compiling cfg_aliases v0.2.2
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling nix v0.31.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling errno v0.3.14
+   Compiling cpufeatures v0.2.17
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling dyn-clone v1.0.20
+   Compiling smallvec v1.16.5
+   Compiling signal-hook v0.3.18
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.8
+   Compiling uuid v1.29.2
+   Compiling rustix v1.1.6
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/src/crates/busfactory-rigyard-journal)
+   Compiling linux-raw-sys v0.12.1
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/src/crates/busfactory-rigyard-offrig)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.33s
+     Running unittests src/lib.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/busfactory_rigyard_offrig-42424fbfaea612c7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-wrap.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/rigyard_wrap-ac8bb4f84b231340)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/experiments_861.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/experiments_861-26f7dd0f54f04be8)
+
+running 25 tests
+test an_argv_the_guard_rejects_ends_the_attempt_before_launch_and_nothing_reaches_the_rig ... ok
+test a_start_with_an_old_generation_is_refused_by_the_wrapper_and_nothing_reaches_the_rig ... ok
+test control_a_naive_retry_does_duplicate_the_token_so_the_detector_can_see_it ... ok
+EXPERIMENT|E1b|fault=lost acknowledgment, client killed after the request was sent|timing=after the far end started the command, before run_start reached the wrapper|client_saw=nothing, killed by SIGKILL|rig_after=far end saw the disconnect and killed the command, no token|class_at_exit=Unknown ClientLost|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e1b_lost_acknowledgment_the_request_left_and_the_far_end_killed_the_command_on_disconnect ... ok
+EXPERIMENT|E1a|fault=lost acknowledgment after the command finished|timing=client reports a transport error after the far end wrote its side effect|client_saw=run_start then a transport_error event, exit 125, no run_complete|rig_after=no process with the marker, side-effect token written once|class_at_exit=Unknown Some(Unknown)|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e1a_lost_acknowledgment_the_command_finished_and_the_client_never_heard ... ok
+EXPERIMENT|E2-after_complete|fault=client killed with SIGKILL at after_complete|timing=after_complete|client_saw=killed|rig_after=command finished, token written once|class_at_exit=Finished Succeeded (the report was already read)|class_after_probe=Finished Some(Succeeded)|quarantined_until_probe=no|second_attempt=not tested, job settled|tokens=1
+test e2_client_dies_after_the_report_was_sent ... ok
+EXPERIMENT|E2-finishing|fault=client killed with SIGKILL at finishing|timing=finishing|client_saw=killed|rig_after=command finished, token written once|class_at_exit=Unknown ClientLost|class_after_probe=Finished Some(InfrastructureFailed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e2_client_dies_after_the_command_finished_and_before_the_report ... ok
+EXPERIMENT|E2-sent|fault=client killed with SIGKILL at sent|timing=sent|client_saw=killed|rig_after=command killed on disconnect, no token|class_at_exit=Unknown ClientLost|class_after_probe=Finished Some(InfrastructureFailed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_client_dies_after_the_request_is_sent ... ok
+EXPERIMENT|E2-before_send|fault=client killed with SIGKILL at before_send|timing=before_send|client_saw=killed|rig_after=never contacted, no process, no token|class_at_exit=Unknown ClientLost|class_after_probe=Finished Some(InfrastructureFailed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_client_dies_before_the_request_is_sent ... ok
+EXPERIMENT|E2-running|fault=client killed with SIGKILL at running|timing=running|client_saw=killed|rig_after=command killed on disconnect, no token|class_at_exit=Unknown ClientLost|class_after_probe=Finished Some(InfrastructureFailed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_client_dies_while_the_command_runs ... ok
+EXPERIMENT|E2-rigyard|fault=Rigyard process dies and restarts while a wrapper is alive|timing=running|client_saw=nothing, the wrapper and the client were not touched|rig_after=command finished, token written once|class_at_exit=reconcile_lost closed nothing, the attempt stayed Running|class_after_probe=Finished Succeeded, written by the wrapper|quarantined_until_probe=no|second_attempt=not tested, job settled|tokens=1
+test e2_rigyard_dies_and_a_live_wrapper_keeps_its_attempt_and_finishes_it ... ok
+EXPERIMENT|E2-all|fault=Rigyard, wrapper and client all killed|timing=running|client_saw=killed|rig_after=command killed on disconnect, no token|class_at_exit=Unknown ClientLost after the restart|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_rigyard_and_wrapper_both_die_and_the_restart_quarantines_the_attempt ... ok
+EXPERIMENT|E2-wrapper-finishing|fault=wrapper killed with SIGKILL at finishing, then status and kill by id|timing=finishing|client_saw=nothing, it kept waiting until kill by id took its process group|rig_after=command had finished, token written once|class_at_exit=row says Running, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost|class_after_probe=CancelConfirmed Cancelled (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e2_wrapper_dies_after_the_command_finished ... ok
+EXPERIMENT|E2-wrapper-after_complete|fault=wrapper killed with SIGKILL at after_complete, then status and kill by id|timing=after_complete|client_saw=nothing, it kept waiting until kill by id took its process group|rig_after=command had finished, token written once|class_at_exit=row says Running, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost|class_after_probe=CancelConfirmed Cancelled (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e2_wrapper_dies_after_the_report_reached_it ... ok
+EXPERIMENT|E2-wrapper-sent|fault=wrapper killed with SIGKILL at sent, then status and kill by id|timing=sent|client_saw=nothing, it kept waiting until kill by id took its process group|rig_after=command killed on disconnect or never contacted, no token|class_at_exit=row says Launched, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost|class_after_probe=CancelConfirmed Cancelled (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_wrapper_dies_after_the_request_is_sent ... ok
+EXPERIMENT|E2-wrapper-before_send|fault=wrapper killed with SIGKILL at before_send, then status and kill by id|timing=before_send|client_saw=nothing, it kept waiting until kill by id took its process group|rig_after=command killed on disconnect or never contacted, no token|class_at_exit=row says Launched, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost|class_after_probe=CancelConfirmed Cancelled (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_wrapper_dies_before_the_request_is_sent ... ok
+EXPERIMENT|E1c|fault=lost acknowledgment, far end ignores the disconnect (worst case, not what the source says)|timing=client killed after the request was sent|client_saw=nothing, killed by SIGKILL|rig_after=process still listed right after the death, gone later, token written once|class_at_exit=Unknown ClientLost|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes, a present answer changed nothing|second_attempt=refused prior_unknown|tokens=1
+test e1c_lost_acknowledgment_the_far_end_ignores_the_disconnect_and_the_command_runs_on ... ok
+EXPERIMENT|E2-wrapper-running|fault=wrapper killed with SIGKILL at running, then status and kill by id|timing=running|client_saw=nothing, it kept waiting until kill by id took its process group|rig_after=command killed on disconnect or never contacted, no token|class_at_exit=row says Started, wrapper_alive=false, client_alive=true; after reconcile_lost Unknown ClientLost|class_after_probe=CancelConfirmed Cancelled (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=0
+test e2_wrapper_dies_while_running_and_status_and_kill_by_id_answer_from_the_table ... ok
+EXPERIMENT|E3a|fault=network partition mid run, healed before the command ends|timing=running, silent for 300 ms (the real client waits about 45 s)|client_saw=transport_error event, exit 125|rig_after=process still listed but unreachable during the partition, killed on the late disconnect after healing, no token|class_at_exit=Unknown ClientLost|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes, an unreachable answer changed nothing|second_attempt=refused prior_unknown|tokens=0
+test e3a_partition_during_the_run_healed_before_the_command_ends ... ok
+EXPERIMENT|E5-ok|fault=cancellation the far end honours|timing=stop requested while running|client_saw=run_complete with signal 15, exit 143|rig_after=command killed, no token|class_at_exit=CancelConfirmed Cancelled (runtime_report)|class_after_probe=not needed|quarantined_until_probe=no|second_attempt=not tested, job settled|tokens=0
+test e5_a_stop_the_far_end_honours_is_cancelled_from_its_own_report ... ok
+EXPERIMENT|E3b|fault=network partition mid run, the command finishes while nobody can see it|timing=running, silent for 200 ms|client_saw=transport_error event, exit 125|rig_after=command finished during the partition, token written once, no process|class_at_exit=Unknown ClientLost|class_after_probe=Finished InfrastructureFailed (remote_ack, result lost)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e3b_partition_during_the_run_and_the_command_finishes_unseen ... ok
+EXPERIMENT|R1|fault=replayed start with the id of a finished attempt|timing=after the first wrapper ended|client_saw=no client was started, wrapper exit 65 attempt_closed|rig_after=unchanged|class_at_exit=Finished Succeeded, unchanged|class_after_probe=not needed|quarantined_until_probe=no|second_attempt=refused|tokens=1
+test replay_of_a_finished_attempt_is_refused_by_the_wrapper_and_writes_no_second_token ... ok
+test replay_of_a_running_attempt_is_refused_and_starts_no_second_client ... ok
+EXPERIMENT|E4|fault=delayed completion past the job deadline|timing=deadline at 400 ms, stop forwarded late by the far end, command ends at 3000 ms|client_saw=SIGTERM then SIGKILL from the wrapper, no report|rig_after=process still listed after the wrapper exited, then finished on its own, token written once after the deadline|class_at_exit=Unknown ClientLost, deadline recorded|class_after_probe=Finished TimedOut (remote_ack, result not observed)|quarantined_until_probe=yes|second_attempt=refused prior_unknown|tokens=1
+test e4_delayed_completion_arrives_after_the_deadline_and_after_the_client_is_gone ... ok
+EXPERIMENT|E5|fault=failed cancellation, the far end ignores the forwarded stop and the disconnect|timing=stop requested while running, wrapper asks the client then kills its group after 500 ms|client_saw=SIGTERM then SIGKILL, no report|rig_after=process still listed (present), finished on its own later, token written once|class_at_exit=Unknown ClientLost, cancel requested but not confirmed|class_after_probe=CancelConfirmed Cancelled (remote_ack, the command finished anyway)|quarantined_until_probe=yes, present answer kept it|second_attempt=refused prior_unknown|tokens=1
+test e5_failed_cancellation_the_far_end_ignores_the_stop ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.87s
+
+     Running tests/guard_861.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/guard_861-57231e21af16f8cf)
+
+running 27 tests
+test accepts_plain_environment_before_and_flag_looking_words_after_the_separator ... ok
+test rejects_a_bare_rig_form ... ok
+test accepts_the_one_allowed_shape ... ok
+test rejects_command_missing ... ok
+test rejects_a_missing_stream_flag ... ok
+test rejects_bare_or_shim_form ... ok
+test rejects_conflict_not_fail ... ok
+test rejects_detach_flag ... ok
+test rejects_detach_or_reattach ... ok
+test rejects_env_without_a_value ... ok
+test rejects_daemon_mode ... ok
+test rejects_isolated_or_recreate ... ok
+test rejects_json_not_stream ... ok
+test rejects_loopback ... ok
+test rejects_marker_mismatch ... ok
+test rejects_port_forward ... ok
+test rejects_marker_missing ... ok
+test rejects_report_file_missing ... ok
+test rejects_reverse_port_forward ... ok
+test rejects_rig_local ... ok
+test rejects_rig_without_name ... ok
+test rejects_rig_missing ... ok
+test rejects_secret_or_inherited_env ... ok
+test rejects_shell_or_mcp ... ok
+test rejects_tty ... ok
+test rejects_unknown_flag ... ok
+test the_closed_list_has_unique_snake_case_names_and_a_reason_each ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lifecycle_861.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/lifecycle_861-f87bc310cda6a770)
+
+running 28 tests
+test a_cancel_that_the_remote_acknowledged_with_a_signal_is_cancelled ... ok
+test a_bare_125_without_a_terminal_event_is_unknown_never_a_command_result ... ok
+test a_cancel_walks_to_cancel_requested_and_a_proven_cancel_confirms ... ok
+test a_client_killed_by_a_signal_is_unknown_client_lost ... ok
+test a_deadline_that_the_remote_acknowledged_is_timed_out ... ok
+test a_listing_with_the_marker_is_present ... ok
+test a_complete_listing_without_the_marker_proves_gone ... ok
+test a_finished_or_confirmed_attempt_takes_no_event ... ok
+test a_report_seen_before_the_client_was_killed_still_counts ... ok
+test a_remote_command_that_exits_125_is_its_own_exit_not_an_offrig_failure ... ok
+test a_listing_without_the_completion_line_is_unreachable_even_if_empty_of_the_marker ... ok
+test a_report_with_exit_zero_is_finished ... ok
+test a_transport_error_after_the_run_started_is_unknown_not_infrastructure_failed ... ok
+test a_transport_error_before_any_run_start_is_still_unknown_because_the_request_may_have_left ... ok
+test a_report_with_exit_101_is_failed_with_the_command_exit_kept ... ok
+test config_error_after_a_run_start_is_not_trusted_as_never_ran ... ok
+test a_writeback_conflict_keeps_the_command_result ... ok
+test config_error_and_daemon_unreachable_before_start_are_rejected_never_ran ... ok
+test losing_the_client_in_any_open_state_ends_unknown ... ok
+test every_judged_outcome_passes_the_journal_validation ... ok
+test state_names_round_trip ... ok
+test only_a_claimed_intent_launches ... ok
+test no_event_moves_an_attempt_back_toward_launched ... ok
+test the_happy_path_walks_every_named_state_once ... ok
+test the_marker_in_a_line_that_is_not_a_process_does_not_count ... ok
+test the_same_signal_without_a_cancel_request_is_not_cancelled ... ok
+test unknown_only_leaves_through_a_probe_that_proves_the_process_gone ... ok
+test verdicts_map_the_seven_classes_to_finished_failed_cancelled_unknown ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/paths_861.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/paths_861-4065efdb7ca2d264)
+
+running 7 tests
+test a_row_has_one_name_once ... ok
+test every_row_has_six_fields_and_no_empty_one ... ok
+test the_header_names_the_six_columns ... ok
+test every_row_says_which_upstream_change_would_open_it ... ok
+test the_argv_rows_are_exactly_the_closed_list_of_the_guard ... ok
+test the_start_rows_are_exactly_the_refusals_of_the_store ... ok
+test every_row_names_a_test_that_exists ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/store_861.rs (/tmp/depot/01a2c0c1-d5e9-71d3-a378-e6b6877a7d67/target/debug/deps/store_861-1e4cfa7651702d10)
+
+running 22 tests
+test a_claim_launches_once_and_a_replay_of_the_same_ticket_is_refused ... ok
+test a_claimed_attempt_whose_wrapper_is_gone_becomes_unknown_and_held ... ok
+test a_deadline_stop_resolves_as_timed_out ... ok
+test a_gone_probe_after_a_requested_stop_resolves_as_cancelled_with_a_remote_acknowledgement ... ok
+test a_second_attempt_is_refused_after_a_cancel_was_requested_for_the_job ... ok
+test a_probe_that_proves_the_process_gone_releases_the_reservation_but_not_the_job ... ok
+test a_running_attempt_with_a_stale_heartbeat_and_no_wrapper_becomes_unknown ... ok
+test a_second_attempt_is_refused_while_the_first_is_open ... ok
+test a_stale_intent_nobody_claimed_is_closed_as_never_started_and_a_late_claim_loses ... ok
+test begin_persists_the_intent_and_hands_out_a_ticket_for_the_current_generation ... ok
+test a_stale_wrapper_that_settles_after_the_attempt_was_closed_is_refused ... ok
+test an_unknown_attempt_keeps_its_reservation_quarantined_and_blocks_a_second_attempt ... ok
+test kill_before_the_wrapper_claimed_the_attempt_ends_it_without_a_launch ... ok
+test opening_twice_on_one_directory_shares_the_same_rows ... ok
+test reconcile_refuses_an_attempt_that_is_not_unknown ... ok
+test present_or_unreachable_never_release_the_quarantine ... ok
+test refuses_a_start_with_an_attempt_id_nobody_issued ... ok
+test refuses_a_start_with_a_forged_generation ... ok
+test refuses_a_start_with_an_old_generation ... ok
+test refuses_a_start_with_the_id_of_an_attempt_that_already_ended ... ok
+test status_and_kill_by_id_answer_from_the_table_with_no_offrig_anywhere ... ok
+test the_handle_table_and_the_journal_survive_a_reopen_and_still_quarantine ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+   Doc-tests busfactory_rigyard_offrig
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+CARGO_EXIT=0
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+DONE 0
