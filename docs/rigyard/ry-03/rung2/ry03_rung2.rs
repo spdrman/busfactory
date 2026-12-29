@@ -171,13 +171,6 @@ fn io() -> RunIoConfig {
     }
 }
 
-fn isolated_config(root: &Path) -> ResolvedConfig {
-    ResolvedConfig::load_with_env(root, |k| {
-        (k == ENV_OFFRIG_CONFIG).then(|| "/dev/null".to_string())
-    })
-    .unwrap()
-}
-
 async fn drive_with(
     provider: &FakeProvider,
     repo: &Path,
@@ -189,7 +182,10 @@ async fn drive_with(
 ) -> Run {
     let cmdv: Vec<String> = cmd.iter().map(|s| s.to_string()).collect();
     let layout = WorktreeLayout::discover(repo).unwrap();
-    let cfg = isolated_config(repo);
+    let cfg = ResolvedConfig::load_with_env(repo, |k| {
+        (k == ENV_OFFRIG_CONFIG).then(|| "/dev/null".to_string())
+    })
+    .unwrap();
     let req = build_daemon_run_request(&cfg, &layout, args, &cmdv, io(), false).unwrap();
     let (_tx, rx) = mpsc::channel::<RunInputControl>(8);
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -355,7 +351,10 @@ fn comm_of(pid: &str) -> String {
         .to_string()
 }
 
-fn cargo_fixture(repo: &Path) {
+#[tokio::test]
+async fn ry03_r2_exit_codes_through_real_worker() {
+    let base = Base::new();
+    let repo = make_repo(&base.path);
     fs::write(
         repo.join("Cargo.toml"),
         "[package]\nname = \"ry03fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n",
@@ -367,13 +366,6 @@ fn cargo_fixture(repo: &Path) {
         "#[test]\nfn pass_a() {\n    assert_eq!(1 + 1, 2);\n}\n\n#[test]\nfn fail_one() {\n    assert_eq!(1 + 1, 3);\n}\n",
     )
     .unwrap();
-}
-
-#[tokio::test]
-async fn ry03_r2_exit_codes_through_real_worker() {
-    let base = Base::new();
-    let repo = make_repo(&base.path);
-    cargo_fixture(&repo);
     let provider = provider_in(&base.path);
     let cases: Vec<(&str, Vec<&str>, u8)> = vec![
         (
@@ -766,25 +758,6 @@ async fn wait_for(path: &Path, limit_ms: u64) -> bool {
     path.exists()
 }
 
-fn processes_mentioning(dir: &Path) -> Vec<String> {
-    let needle = dir.to_string_lossy().to_string();
-    let mut found = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.chars().all(|c| c.is_ascii_digit()) {
-            continue;
-        }
-        let cmdline = fs::read(format!("/proc/{name}/cmdline")).unwrap_or_default();
-        if contains(&cmdline, needle.as_bytes()) {
-            found.push(format!("{name}:{}", comm_of(&name)));
-        }
-    }
-    found
-}
-
 #[tokio::test]
 async fn ry03_r2_client_killed_mid_run() {
     let base = Base::new();
@@ -802,6 +775,18 @@ async fn ry03_r2_client_killed_mid_run() {
     let pid = fs::read_to_string(b.join("pid")).unwrap_or_default();
     let alive = !pid.trim().is_empty() && Path::new(&format!("/proc/{}", pid.trim())).exists();
     let after = b.join("after").exists();
+    let needle = b.to_string_lossy().to_string();
+    let mut mentioning = Vec::new();
+    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let cmdline = fs::read(format!("/proc/{name}/cmdline")).unwrap_or_default();
+        if contains(&cmdline, needle.as_bytes()) {
+            mentioning.push(format!("{name}:{}", comm_of(&name)));
+        }
+    }
     report(
         "client_killed_mid_run",
         &format!(
@@ -811,7 +796,7 @@ async fn ry03_r2_client_killed_mid_run() {
             pwd.trim().starts_with(repo.to_str().unwrap()),
             alive,
             after,
-            processes_mentioning(b)
+            mentioning
         ),
     );
     assert!(started);
