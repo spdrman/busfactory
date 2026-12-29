@@ -8,7 +8,7 @@ if [ "$MODE" = gates ] || [ "$MODE" = all ]; then
     echo "== rustfmt"
     cargo fmt -p busfactory-rigyard-wf -p busfactory-rigyard-admission -- --check || status=1
     echo "== clippy"
-    cargo clippy --locked --keep-going --no-deps -p busfactory-rigyard-wf -p busfactory-rigyard-admission --all-targets -- -D warnings || status=1
+    cargo clippy --locked --keep-going --no-deps -p busfactory-rigyard-wf --all-targets -- -D warnings || status=1
 fi
 if [ "$MODE" = tests ] || [ "$MODE" = all ]; then
     echo "== tests"

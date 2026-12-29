@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use busfactory_rigyard_admission::model::{
     Limits, Probe, ProbeResult, Request, Status, Submission, Who,
 };
-use busfactory_rigyard_admission::{Error, Ledger};
+use busfactory_rigyard_admission::Error;
 use busfactory_rigyard_journal::schema::Priority;
 use busfactory_rigyard_wf::owner::{self, Custody, Owner};
 use busfactory_rigyard_wf::switch;
@@ -352,7 +352,7 @@ fn kill_matrix(start: fn() -> (Host, Pre), to: &str, name: &str) {
         let owner_file = host.custody();
         let mut rollback_points = 0;
         for m in 1.. {
-            let (again, _) = start();
+            let (again, again_pre) = start();
             assert!(!again
                 .cli_killed(&["cutover", "--to", to, "--drain-wait", "5"], n)
                 .status
@@ -360,7 +360,7 @@ fn kill_matrix(start: fn() -> (Host, Pre), to: &str, name: &str) {
             let cut = again.cli_killed(&["cutover", "--rollback"], m);
             if cut.status.success() {
                 rollback_points = m - 1;
-                again.assert_restored(&pre, &format!("{name} at {n}, rollback never killed"));
+                again.assert_restored(&again_pre, &format!("{name} at {n}, rollback never killed"));
                 break;
             }
             let inner = killed_label(&cut);
@@ -370,7 +370,7 @@ fn kill_matrix(start: fn() -> (Host, Pre), to: &str, name: &str) {
             );
             again.ok(&["cutover", "--rollback"]);
             again.assert_restored(
-                &pre,
+                &again_pre,
                 &format!("{name} at {n}, rollback killed at {m} ({inner})"),
             );
         }

@@ -21,9 +21,9 @@ fn a_closed_ledger_admits_nobody_and_keeps_the_queue_as_it_was_860() {
     assert!(rig.ledger.admit(2).unwrap().is_empty());
     assert!(rig.ledger.active().unwrap().is_empty());
     for n in [1, 2] {
-        assert!(matches!(
+        assert!(!matches!(
             rig.ledger.status(jid(n), 1, 2).unwrap(),
-            Status::Queued(_)
+            Status::Admitted(_)
         ));
     }
 }

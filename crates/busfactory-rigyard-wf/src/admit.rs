@@ -249,8 +249,11 @@ fn hold(
         .map_err(|e| format!("cannot make {}: {e}", setup.state.display()))?;
     let file = ledger_file(&setup.state);
     let mut ledger = patiently(|| Ledger::open(&file))?;
-    if expect.is_some_and(|generation| generation != ledger.generation()) {
-        return Ok(Held::Again);
+    if let Some(generation) = expect.filter(|generation| *generation != ledger.generation()) {
+        return Err(Stop::Broken(format!(
+            "the ledger is at generation {} but the owner file says {generation}",
+            ledger.generation()
+        )));
     }
     let (job, attempt) = (Uuid::now_v7(), 1);
     let pid = std::process::id();
