@@ -23,5 +23,5 @@ stdin is closed, the wrapper has its own process group, the environment is an al
 
 - EVIDENCE.md: per acceptance line, what ran at which rung, what stays UNPROVEN, findings, WRAPPER-CHECK.
 - acceptance.csv: the same, one row per line.
-- rejected-combinations.csv: 36 rows (18 from the adapter and the wrapper, 18 argv shapes the RY-09 guard closes), each with the test that covers it. `paths_863` checks the file against the closed lists in the code.
+- rejected-combinations.csv: 37 rows (19 from the adapter and the wrapper, 18 argv shapes the RY-09 guard closes), each with the test that covers it. `paths_863` checks the file against the closed lists in the code.
 - evidence/: depot logs (red, red2, red3, first implementation, green with captured output, mutation runs).

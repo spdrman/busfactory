@@ -3,12 +3,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use busfactory_rigyard_journal::schema::Digest;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Refusal, Result};
 use crate::policy::{Policy, Verdict};
 use crate::redact::Redactor;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     File {
         digest: Digest,
@@ -20,13 +21,13 @@ pub enum Kind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,
     pub kind: Kind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Staged {
     pub entries: Vec<Entry>,
     pub left_out: Vec<String>,
@@ -184,4 +185,35 @@ pub fn stage(root: &Path, policy: &Policy, redactor: &Redactor) -> Result<Staged
         left_out: walk.left_out,
         tree_digest: Digest::of(listing.as_bytes()),
     })
+}
+
+pub fn materialize(root: &Path, staged: &Staged, dest: &Path) -> Result<()> {
+    let root = fs::canonicalize(root)?;
+    fs::create_dir_all(dest)?;
+    for entry in &staged.entries {
+        let target = dest.join(&entry.path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match &entry.kind {
+            Kind::File {
+                digest, executable, ..
+            } => {
+                let bytes = fs::read(root.join(&entry.path))?;
+                if Digest::of(&bytes) != *digest {
+                    return Err(Refusal::Io(format!(
+                        "{} changed while it was being staged",
+                        entry.path
+                    )));
+                }
+                fs::write(&target, &bytes)?;
+                fs::set_permissions(
+                    &target,
+                    fs::Permissions::from_mode(if *executable { 0o755 } else { 0o644 }),
+                )?;
+            }
+            Kind::Link { target: points_at } => std::os::unix::fs::symlink(points_at, &target)?,
+        }
+    }
+    Ok(())
 }

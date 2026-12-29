@@ -18,6 +18,7 @@ use busfactory_rigyard_journal::schema::{
     PrincipalKind, Priority, Receipt, ResourceRequest, RigTrust, SchemaVersion, Toolchain, Trust,
 };
 use busfactory_rigyard_offrig::dispatch::{Adapter, Dispatched, Error, Pin, RigEntry};
+use busfactory_rigyard_trust::policy::Policy;
 use busfactory_rigyard_trust::redact::Redactor;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -88,6 +89,10 @@ fn open_adapter(dir: &Path, names: Vec<String>) -> Adapter {
             })
             .collect(),
         work: dir.join("work"),
+        policy: Policy {
+            allow_paths: vec!["**".into()],
+            ..Policy::default()
+        },
     }
 }
 
@@ -308,11 +313,24 @@ impl Lab {
             .count()
     }
 
+    pub fn local_effect_files(&self) -> Vec<PathBuf> {
+        let mut files = vec![self.root.join("local-effects").join("side-effects.txt")];
+        if let Ok(attempts) = fs::read_dir(self.dir.join("work")) {
+            for attempt in attempts.flatten() {
+                files.push(
+                    attempt
+                        .path()
+                        .join("stage")
+                        .join("local-effects")
+                        .join("side-effects.txt"),
+                );
+            }
+        }
+        files.into_iter().filter(|file| file.exists()).collect()
+    }
+
     pub fn ran_on_the_client(&self) -> bool {
-        self.root
-            .join("local-effects")
-            .join("side-effects.txt")
-            .exists()
+        !self.local_effect_files().is_empty()
     }
 
     pub fn receipts(&self, attempt: Uuid) -> Vec<Receipt> {

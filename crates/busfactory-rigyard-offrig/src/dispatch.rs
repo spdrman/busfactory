@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use busfactory_rigyard_admission::model::{Admitted, Tick};
 use busfactory_rigyard_admission::Ledger;
 use busfactory_rigyard_journal::schema::{DispatchIntent, Job, Target, TargetKind};
+use busfactory_rigyard_trust::policy::Policy;
 use busfactory_rigyard_trust::redact::{credential_name, Redactor};
+use busfactory_rigyard_trust::stage::{self, Staged};
+use busfactory_rigyard_trust::writeback::{self, Applied};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -38,10 +41,11 @@ pub enum Unsupported {
     PinMismatch,
     VersionMismatch,
     RigMismatch,
+    StagingRefused,
 }
 
 impl Unsupported {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::RigUnknown,
         Self::RigDisabled,
         Self::RigHosted,
@@ -60,6 +64,7 @@ impl Unsupported {
         Self::PinMismatch,
         Self::VersionMismatch,
         Self::RigMismatch,
+        Self::StagingRefused,
     ];
 
     pub fn name(self) -> &'static str {
@@ -82,6 +87,7 @@ impl Unsupported {
             Self::PinMismatch => "pin_mismatch",
             Self::VersionMismatch => "version_mismatch",
             Self::RigMismatch => "rig_mismatch",
+            Self::StagingRefused => "staging_refused",
         }
     }
 
@@ -117,6 +123,9 @@ impl Unsupported {
             Self::PinMismatch => "the Offrig binary is not the one with the pinned checksum",
             Self::VersionMismatch => "the Offrig binary does not report the pinned version",
             Self::RigMismatch => "the rig is not the rig in the persisted intent of the attempt",
+            Self::StagingRefused => {
+                "the worktree holds something that cannot be handed to the rig, a secret shaped value, a link that leaves it, or a required input the deny list holds back"
+            }
         }
     }
 }
@@ -218,6 +227,10 @@ pub enum Error {
     Os(String),
     #[error("no job {0}")]
     NoJob(Uuid),
+    #[error("trust: {0}")]
+    Trust(#[from] busfactory_rigyard_trust::Refusal),
+    #[error("write-back waits for a settled attempt, this one is {}", .0.as_str())]
+    NotSettled(State),
 }
 
 pub struct Dispatched {
@@ -233,12 +246,13 @@ pub struct Adapter {
     pub pin: Pin,
     pub rigs: Vec<RigEntry>,
     pub work: PathBuf,
+    pub policy: Policy,
 }
 
 struct Plan {
     rig: String,
     args: Vec<String>,
-    cwd: PathBuf,
+    relative: PathBuf,
     deadline_ms: u64,
 }
 
@@ -368,7 +382,10 @@ impl Adapter {
         Ok(Plan {
             rig,
             args,
-            cwd,
+            relative: cwd
+                .strip_prefix(&base)
+                .unwrap_or(Path::new(""))
+                .to_path_buf(),
             deadline_ms: job.limits.execution_timeout_seconds.saturating_mul(1000),
         })
     }
@@ -460,6 +477,30 @@ impl Adapter {
             .mode(0o700)
             .create(&dir)
             .map_err(|e| Error::Os(e.to_string()))?;
+        let stage_dir = dir.join("stage");
+        let staging = (|| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            let staged = stage::stage(root, &self.policy, redactor)?;
+            stage::materialize(root, &staged, &stage_dir)?;
+            fs::create_dir_all(stage_dir.join(&plan.relative))?;
+            Ok::<Staged, busfactory_rigyard_trust::Refusal>(staged)
+        })();
+        let staged = match staging {
+            Ok(staged) => staged,
+            Err(refusal) => {
+                let reason = Unsupported::StagingRefused;
+                let message = format!(
+                    "rejected before launch: {} ({}): {refusal}",
+                    reason.name(),
+                    reason.reason()
+                );
+                self.store
+                    .reject_before_launch(attempt_id, now_ms(), &message)?;
+                return Err(Error::Unsupported(reason));
+            }
+        };
+        let manifest = serde_json::to_vec(&staged).map_err(|e| Error::Os(e.to_string()))?;
+        fs::write(dir.join("staged.json"), manifest).map_err(|e| Error::Os(e.to_string()))?;
         let log = |name: &str| {
             OpenOptions::new()
                 .create(true)
@@ -475,7 +516,7 @@ impl Adapter {
             .args(["--generation", &ticket.generation.to_string()])
             .args(["--rig", &plan.rig])
             .arg("--cwd")
-            .arg(&plan.cwd)
+            .arg(stage_dir.join(&plan.relative))
             .args(["--pin-sha256", &self.pin.sha256])
             .args(["--pin-version", &self.pin.version])
             .args(["--deadline-ms", &plan.deadline_ms.to_string()])
@@ -499,6 +540,32 @@ impl Adapter {
                 Err(Error::Os(message))
             }
         }
+    }
+
+    pub fn write_back(
+        &self,
+        redactor: &Redactor,
+        attempt_id: Uuid,
+        root: &Path,
+    ) -> Result<Applied, Error> {
+        let state = self.store.status(attempt_id)?.state;
+        if state != State::Finished {
+            return Err(Error::NotSettled(state));
+        }
+        let dir = self.work.join(attempt_id.to_string());
+        let manifest = fs::read(dir.join("staged.json"))
+            .map_err(|e| Error::Os(format!("no staged directory for attempt {attempt_id}: {e}")))?;
+        let staged: Staged =
+            serde_json::from_slice(&manifest).map_err(|e| Error::Os(e.to_string()))?;
+        let changes = writeback::diff(&dir.join("stage"), &staged, &self.policy)?;
+        Ok(writeback::apply(
+            root,
+            &staged,
+            &changes,
+            &dir.join("preserve"),
+            &self.policy,
+            redactor,
+        )?)
     }
 
     pub fn release_when_clear(
