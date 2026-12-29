@@ -283,7 +283,8 @@ fn every_deny_listed_location_stays_off_the_rig_whatever_its_case_or_depth_862()
 
 #[test]
 fn a_link_that_climbs_out_of_the_worktree_and_back_in_is_refused_before_launch_862() {
-    let cases: [(&str, Box<dyn Fn(&Path) -> String>); 4] = [
+    type Target = Box<dyn Fn(&Path) -> String>;
+    let cases: [(&str, Target); 4] = [
         ("relative", Box::new(|_| "../../outside/secret".into())),
         (
             "past the filesystem root and down again",
