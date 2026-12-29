@@ -1358,3 +1358,11 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** Replace only when the client passes `pin` (the pane would still be lost to the keyboard's show). Only add the heading hint (the pane is still lost). A stack of any depth (one shown diagram at a time is enough, a new one replaces the old).
 
 **What is left.** The shown diagram is a snapshot: it does not follow a run, only the pinned pane does. `tools/tui-gif.sh gif` has not been run on the arm64 gate image, because the pinned `agg` is x86_64.
+
+## D-800: live CLIs are one more way to run a stop, and a person starts, answers and resumes them (#800)
+
+**Context.** #800 wants routes whose stops run in interactive Claude Code CLIs, many journeys at once, with a tab each and a restart that carries on. The scheduler, its journal and the headless child already exist.
+
+**Decision.** (1) The process that starts a journey owns its CLIs. There is no daemon, so after a restart no process is adopted: the session is resumed in a new CLI, after one yes from a person. (2) What a CLI is doing is read from its hooks, never from its screen, and nothing is typed unless it is idle. (3) busfactory never answers a permission prompt, and the type for permission modes has no value that skips the checks. (4) A stop is done when `stop_result` says so. A turn that ends without it gets one reminder and then waits for a person. (5) A route with live stops runs only after a person approved its digest at a keyboard, and a CLI cannot start another journey. (6) CLI facts have a journal file of their own, so the scheduler's journal keeps its version. The whole design is in [spec/live-clis.md](spec/live-clis.md).
+
+**Alternatives.** A small holder process per CLI that keeps the pty open, so a CLI survives a restart of busfactory (possible later behind the same trait, but it is a daemon in all but name, D-391). Answering permission prompts from a tab button through the `PermissionRequest` hook (one more place where a yes can come from). Taking the last message of a turn as the result (a question would count as success). Sending the prompt as an argument (every local user sees it in `ps`).

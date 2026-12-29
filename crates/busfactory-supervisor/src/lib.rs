@@ -16,6 +16,8 @@ pub mod host;
 pub mod reaper;
 
 pub use claude::{Channel, Normalizer};
+#[cfg(unix)]
+pub use descendants::descends;
 pub use host::{supervise, Launch, Outcome, SupervisorError};
 
 use std::time::{Duration, SystemTime};
