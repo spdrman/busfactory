@@ -8,6 +8,7 @@ Command: `busfactory depot run --project busfactory --profile build --timeout 90
 
 - Red: 4 of 5 tests fail because no real binary is given, the fifth is the spy control. Job 01a2c36a-0b3b-773e-9225-cd96916a2ad6 (log in evidence/).
 - Green, same job: 5 passed, 0 failed (`tests/real_863.rs`).
+- Final run on the head after I inlined the one-caller git setup, `sh docs/rigyard/ry-11/run-real.sh green`, job 01a2c37c-6b90-716f-9780-cc4fb7ae4892 (x86_64): 5 passed, 0 failed, same outputs as above.
 - A first run, 01a2c356-7f91-714e-abb3-f25d5c2fe4af (x86_64), got the release pin and telemetry tests green and the two client tests red on a harness slip of mine (the fake client example was not built). Fixed in the script, 3b1a5411.
 
 ## Per acceptance line
