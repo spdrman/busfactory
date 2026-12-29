@@ -618,6 +618,10 @@ impl Journal {
         ids.iter().map(|id| Ok(id.parse()?)).collect()
     }
 
+    pub fn jobs(&self) -> Result<Vec<Uuid>> {
+        Ok(Vec::new())
+    }
+
     pub fn tally(&self) -> Result<Tally> {
         let count =
             |sql: &str| -> Result<u32> { Ok(self.db.query_row(sql, [], |r| r.get::<_, u32>(0))?) };
