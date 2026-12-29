@@ -1,0 +1,28 @@
+id,what is removed,verdict,tests that failed,depot_job
+M01,a link that leaves the tree is accepted in sync,caught,s03_a_link_that_is_the_listed_directory_itself_is_refused s01_every_symlink_that_leaves_the_workspace_is_refused_in_sync,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M02,a new link that leaves the tree is accepted in write-back,caught,s10_write_back_refuses_links_that_leave_and_writes_through_links,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M03,a write goes through a link and onto a link,caught,s10_write_back_refuses_links_that_leave_and_writes_through_links,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M04,a write-back path in a secret location is accepted,caught,s20_write_back_refuses_paths_that_are_not_plain_or_are_denied_and_applies_nothing,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M05,known secret values are not looked for in files,caught,c10_a_canary_inside_an_allowed_file_refuses_the_job_and_leaves_nothing_behind,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M06,redaction leaves known secret values in place,caught,c30_logs_and_receipt_messages_are_redacted_before_they_are_stored,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M07,.env is no longer a denied location,caught,c60_denied_locations_win_over_a_wide_allow_list p01_secret_locations_are_denied_at_any_depth_and_the_allow_list_decides_the_rest,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M08,file contents are not scanned before sending,caught,c10_a_canary_inside_an_allowed_file_refuses_the_job_and_leaves_nothing_behind,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M09,credential-named variables on the allow-list are forwarded,caught,c20_a_credential_on_the_command_line_or_in_a_forwarded_variable_is_refused,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M10,the stored log is not redacted,caught,c30_logs_and_receipt_messages_are_redacted_before_they_are_stored,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M11,the receipt message is not redacted,caught,c30_logs_and_receipt_messages_are_redacted_before_they_are_stored,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M12,the grant seal is not checked,caught,i01_a_spoofed_or_stale_grant_is_rejected,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M13,an expired grant still works,caught,i01_a_spoofed_or_stale_grant_is_rejected,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M14,a job may name any principal,caught,i30_a_job_cannot_claim_somebody_elses_identity,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M15,anybody may cancel and read any job,caught,i40_cross_user_cancel_and_log_read_fail,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M16,a cache entry is accepted for another project,caught,k10_an_entry_copied_into_another_scope_is_detected_and_set_aside,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M17,the cache seal is not checked,caught,k30_an_entry_made_with_another_key_is_not_trusted_and_purge_removes_a_scope k20_every_kind_of_tampering_is_detected,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M18,a write-back over a changed path goes through,caught,l20_a_second_write_to_the_same_path_is_refused_and_both_versions_are_kept l30_a_local_edit_made_while_the_job_ran_is_never_overwritten,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M19,a second claim of a live lane is accepted,caught,l10_lane_claims_are_exclusive_and_ports_never_collide_under_concurrency,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M20,two write-backs may run at once,caught,l50_two_write_backs_at_once_do_not_interleave,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M21,a link that runs through a link of the same batch is accepted,caught,s40_two_links_made_in_one_batch_cannot_be_composed_into_an_escape,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M22,a lane of another project is accepted,caught (after test fix),l70_a_job_cannot_run_in_a_lane_claimed_for_another_project,01a2c0c6-4451-75b4-980f-c86bc15aa570
+M23,a worker nonce can be replayed,caught,i20_a_worker_has_to_prove_its_identity_with_the_rig_key_on_a_nonce_we_issued,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M24,secret locations are matched case sensitively,caught,p01_secret_locations_are_denied_at_any_depth_and_the_allow_list_decides_the_rest s20_write_back_refuses_paths_that_are_not_plain_or_are_denied_and_applies_nothing,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M25,dot segments in write-back paths are accepted,caught,s20_write_back_refuses_paths_that_are_not_plain_or_are_denied_and_applies_nothing,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M26,the write-back lock is keyed on the preserve directory again,caught,l50_two_write_backs_at_once_do_not_interleave,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8
+M27,base64 at other alignments is not looked for,caught,c10_a_canary_inside_an_allowed_file_refuses_the_job_and_leaves_nothing_behind,01a2c0c1-5d84-7716-9cbe-2cdd5f1288b8

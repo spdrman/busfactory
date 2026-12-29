@@ -1,0 +1,7 @@
+line,verdict,rung,note
+1 destination differs,UNPROVEN,rung 3 harness; rung 2 cannot differ,needs rung 1
+2 dirty untracked ignored files,UNPROVEN,rung 3 harness; upstream sync tests on rung 2,write-back test unstable
+3 streams and exit codes 0 1 101,UNPROVEN,rung 2 exit codes via _loopback only,no streamed run on a real worker
+4 three disconnect moments zero local execution,UNPROVEN,real client before-start only,no mid-run or write-back on a real transport
+5 unsupported combinations,UNPROVEN,inspection,12 rows in unsupported.csv
+6 simulator and upstream tests green,FAIL as written,rung 3 green; upstream integration green in 1 of 3 full runs,see FINDINGS

@@ -1,0 +1,552 @@
+path,lines_with_depot_case_insensitive,path_has_depot,class,note
+Cargo.lock,10,no,rename,generated; follows the crate rename (S4)
+Cargo.toml,2,no,rename,workspace dependency names (S4)
+CHANGELOG.md,42,no,keep,history; MIGRATION.md gains a section for the rename
+crates/busfactory-control/src/endpoint.rs,7,no,alias,control socket ops answered under both names for the window
+crates/busfactory-control/src/tests/j479.rs,1,no,alias,control socket ops answered under both names for the window
+crates/busfactory-control/src/tests/j551.rs,5,no,alias,control socket ops answered under both names for the window
+crates/busfactory-control/src/tests/j553.rs,2,no,alias,control socket ops answered under both names for the window
+crates/busfactory-core/src/config/load.rs,12,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/config/mod.rs,19,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/mcp_caps.rs,13,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/mcp_tools.rs,49,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/msg.rs,2,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/remote.rs,2,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/state/reduce.rs,1,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/src/tools/bash.rs,33,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/tests/depot_routing_423.rs,40,yes,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/tests/depot_routing_573.rs,10,yes,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-core/tests/mcp_tools_table.rs,10,no,alias,config keys and tool enum; read under old and new names for the window
+crates/busfactory-depot-core/Cargo.toml,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows"
+crates/busfactory-depot-core/data/disk-ratings.json,0,yes,keep,data and default fleet file; no name inside is a surface
+crates/busfactory-depot-core/defaults/fleet.toml,4,yes,keep,data and default fleet file; no name inside is a surface
+crates/busfactory-depot-core/src/api.rs,18,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 32 items reuse or adapt move, 16 retire (16 flagged RY-17) stay"
+crates/busfactory-depot-core/src/backend.rs,8,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 26 items reuse or adapt move, 23 retire (23 flagged RY-17) stay"
+crates/busfactory-depot-core/src/bus.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 33 public items are reuse or adapt"
+crates/busfactory-depot-core/src/cache.rs,4,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 3 items reuse or adapt move, 4 retire (4 flagged RY-17) stay"
+crates/busfactory-depot-core/src/client.rs,25,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 21 public items are reuse or adapt"
+crates/busfactory-depot-core/src/clock.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 6 public items are reuse or adapt"
+crates/busfactory-depot-core/src/config.rs,46,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 31 items reuse or adapt move, 22 retire (22 flagged RY-17) stay"
+crates/busfactory-depot-core/src/defaults.rs,11,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 1 items reuse or adapt move, 16 retire (16 flagged RY-17) stay"
+crates/busfactory-depot-core/src/drive_life.rs,14,yes,keep,"RY-01 map: all 22 public items retire (0 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/error.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 6 public items are reuse or adapt"
+crates/busfactory-depot-core/src/fake_client.rs,50,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 13 public items are reuse or adapt"
+crates/busfactory-depot-core/src/fake.rs,1,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 41 public items are reuse or adapt"
+crates/busfactory-depot-core/src/fallback.rs,4,yes,keep,"RY-01 map: all 2 public items retire (2 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/fleet_watch.rs,6,yes,keep,"RY-01 map: all 10 public items retire (10 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/hardware.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 9 public items are reuse or adapt"
+crates/busfactory-depot-core/src/headroom.rs,1,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 10 public items are reuse or adapt"
+crates/busfactory-depot-core/src/id.rs,3,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 4 public items are reuse or adapt"
+crates/busfactory-depot-core/src/io_attribution.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 15 public items are reuse or adapt"
+crates/busfactory-depot-core/src/journal_disk.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 14 items reuse or adapt move, 9 retire (0 flagged RY-17) stay"
+crates/busfactory-depot-core/src/lab_host.rs,4,yes,keep,"RY-01 map: all 22 public items retire (22 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/lib.rs,3,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 49 items reuse or adapt move, 9 retire (7 flagged RY-17) stay"
+crates/busfactory-depot-core/src/luggage.rs,6,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 15 items reuse or adapt move, 1 retire (1 flagged RY-17) stay"
+crates/busfactory-depot-core/src/luggage/pack.rs,15,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 3 public items are reuse or adapt"
+crates/busfactory-depot-core/src/luggage/unpack.rs,7,yes,keep,"RY-01 map: all 1 public items retire (1 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/outcome.rs,1,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 18 public items are reuse or adapt"
+crates/busfactory-depot-core/src/passenger.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 7 public items are reuse or adapt"
+crates/busfactory-depot-core/src/probe.rs,0,yes,keep,"RY-01 map: all 15 public items retire (15 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/report.rs,10,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 24 public items are reuse or adapt"
+crates/busfactory-depot-core/src/request.rs,16,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 23 public items are reuse or adapt"
+crates/busfactory-depot-core/src/resources.rs,10,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 13 public items are reuse or adapt"
+crates/busfactory-depot-core/src/seat_reservations.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 11 public items are reuse or adapt"
+crates/busfactory-depot-core/src/seats.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 7 public items are reuse or adapt"
+crates/busfactory-depot-core/src/slow_pass.rs,0,yes,keep,"RY-01 map: all 2 public items retire (0 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-core/src/state.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 7 public items are reuse or adapt"
+crates/busfactory-depot-core/src/toolchain.rs,3,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 2 public items are reuse or adapt"
+crates/busfactory-depot-core/src/tuning.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 7 public items are reuse or adapt"
+crates/busfactory-depot-core/tests/backup_config_607.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/bench_574.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cache_595.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cache_branch_697.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cache_chain_741.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cache_key_697.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/class_738.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cleanup_config_580.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/compat_586.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/config_cache_697.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/contracts_411.rs,31,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/control_bus_664.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/cpu_busy_746.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/hdd.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/nvme.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/real_hdd_st500lm021.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/real_iscsi_lun.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/real_nvme_kingston.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/real_ssd_850_evo.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/real_ssd_870_evo.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/sata_ssd_32mib.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/sata_ssd_gib.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/sata_ssd_lbas.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/virtual_scsi.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/data/smartctl/virtual_virtio.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/defaults_568.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/disk_config_700.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/disk_floor_771.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/drive_life_764.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/exclusive_717.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/extra_588.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/extract_safety_415.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/fleet_watch_599.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden_411.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/buses_response.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/error.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/final_report.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/list_page.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/log_ack.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/log_chunk.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/log_page.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/luggage_manifest.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/passenger_request.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/passenger_states.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/passenger_status.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/retry_response.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/runner_manifest.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/submit_response.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/golden/wait_response.json,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/gpu_image_659.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/gpu_probe_602.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/gpus_601.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/guard_hint_722.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/hardware_724.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/headroom_739.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/image_594.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/image_595.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/io_attribution_735.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/journal_disk_604_probe.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/journal_disk_604.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/lab_host_605_inventory.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/lab_host_605.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/labels_603.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/load_591.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/luggage_415.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/pass_budget_670.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/platform_573.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/platform_583.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/probe_567.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/real_drives_764.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/reload_665.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/report_wait_606.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/reserve_589.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/reserve_591.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/seat_reservations_740.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/slow_pass_734.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/starved_656.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/toolchain_594.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/toolchain_pair_805.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/tuning_606_effects.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/tuning_606.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-core/tests/work_volume_655.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot-runner/Cargo.toml,5,yes,keep,"Swarm-era runner binary, unchanged until the Swarm decision"
+crates/busfactory-depot-runner/src/coordinator.rs,3,yes,keep,"Swarm-era runner binary, unchanged until the Swarm decision. RY-01 map: all 11 public items are reuse or adapt"
+crates/busfactory-depot-runner/src/keep.rs,11,yes,keep,"RY-01 map: all 9 public items retire (9 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot-runner/src/main.rs,8,yes,keep,"Swarm-era runner binary, unchanged until the Swarm decision. RY-01 map: no public item in this file"
+crates/busfactory-depot-runner/src/run.rs,25,yes,keep,"Swarm-era runner binary, unchanged until the Swarm decision. RY-01 map: all 1 public items are reuse or adapt"
+crates/busfactory-depot-runner/src/spool.rs,3,yes,keep,"Swarm-era runner binary, unchanged until the Swarm decision. RY-01 map: all 5 public items are reuse or adapt"
+crates/busfactory-depot-runner/tests/anon_peak_738.rs,12,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/e2e_417.rs,19,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/keep_state_697.rs,17,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/keep_work_697.rs,11,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/lossless_586.rs,11,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/runner_416.rs,13,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/spool_606.rs,10,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/starved_656.rs,13,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/stub/mod.rs,3,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot-runner/tests/work_dir_655.rs,8,yes,keep,tests of the Swarm-era runner stay until the Swarm decision
+crates/busfactory-depot/Cargo.toml,4,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows"
+crates/busfactory-depot/src/audit.rs,13,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 11 public items are reuse or adapt"
+crates/busfactory-depot/src/auth.rs,8,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 6 public items are reuse or adapt"
+crates/busfactory-depot/src/backup_cli.rs,9,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 1 public items are reuse or adapt"
+crates/busfactory-depot/src/backup.rs,43,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 22 public items are reuse or adapt"
+crates/busfactory-depot/src/bench.rs,4,yes,keep,"RY-01 map: all 5 public items retire (5 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/bootstrap.rs,14,yes,keep,"RY-01 map: all 9 public items retire (9 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/buses.rs,4,yes,keep,"RY-01 map: all 2 public items retire (2 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/cleanup_docker.rs,9,yes,keep,"RY-01 map: all 5 public items retire (5 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/cleanup.rs,0,yes,keep,"RY-01 map: all 26 public items retire (26 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/cli.rs,34,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 16 public items are reuse or adapt"
+crates/busfactory-depot/src/client.rs,79,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 17 public items are reuse or adapt"
+crates/busfactory-depot/src/commands.rs,131,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 14 public items are reuse or adapt"
+crates/busfactory-depot/src/connect.rs,22,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 12 public items are reuse or adapt"
+crates/busfactory-depot/src/coordinator.rs,173,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 34 items reuse or adapt move, 10 retire (10 flagged RY-17) stay"
+crates/busfactory-depot/src/coordinator/arch_share.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 5 public items are reuse or adapt"
+crates/busfactory-depot/src/coordinator/budget.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/coordinator/cache.rs,24,yes,keep,"RY-01 map: all 3 public items retire (3 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/coordinator/cleaning.rs,3,yes,keep,"RY-01 map: all 2 public items retire (2 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/coordinator/drain.rs,11,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/coordinator/drives.rs,4,yes,keep,"RY-01 map: all 3 public items retire (3 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/coordinator/fleet_watch.rs,4,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/coordinator/fleet.rs,7,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/coordinator/gc.rs,6,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/coordinator/headroom.rs,5,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 1 public items are reuse or adapt"
+crates/busfactory-depot/src/coordinator/reap.rs,5,yes,keep,"RY-01 map: all 1 public items retire (1 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/coordinator/runner.rs,42,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 10 public items are reuse or adapt"
+crates/busfactory-depot/src/coordinator/seat_reservations.rs,5,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 1 public items are reuse or adapt"
+crates/busfactory-depot/src/coordinator/seats.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: no public item in this file"
+crates/busfactory-depot/src/disk_probe.rs,9,yes,keep,"RY-01 map: all 6 public items retire (0 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/doctor.rs,191,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 6 public items are reuse or adapt"
+crates/busfactory-depot/src/executor.rs,22,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 2 public items are reuse or adapt"
+crates/busfactory-depot/src/fleet_report.rs,10,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 17 public items are reuse or adapt"
+crates/busfactory-depot/src/gpu_probe.rs,0,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 5 public items are reuse or adapt"
+crates/busfactory-depot/src/guard.rs,13,yes,keep,"RY-01 map: all 9 public items retire (9 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/holdback.rs,1,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 3 public items are reuse or adapt"
+crates/busfactory-depot/src/images.rs,8,yes,keep,"RY-01 map: all 6 public items retire (6 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/io_watch.rs,3,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 8 public items are reuse or adapt"
+crates/busfactory-depot/src/join.rs,6,yes,keep,"RY-01 map: all 2 public items retire (2 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/journal_health.rs,4,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 5 public items are reuse or adapt"
+crates/busfactory-depot/src/lab_hosts.rs,8,yes,keep,"RY-01 map: all 3 public items retire (3 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/lib.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 20 items reuse or adapt move, 11 retire (11 flagged RY-17) stay"
+crates/busfactory-depot/src/register.rs,8,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 4 public items are reuse or adapt"
+crates/busfactory-depot/src/reload.rs,30,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 2 public items are reuse or adapt"
+crates/busfactory-depot/src/removal.rs,0,yes,keep,"RY-01 map: all 2 public items retire (2 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/restart.rs,6,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 4 public items are reuse or adapt"
+crates/busfactory-depot/src/role_lease.rs,11,yes,keep,"RY-01 map: all 11 public items retire (11 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/roster.rs,7,yes,keep,"RY-01 map: all 11 public items retire (11 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/serve.rs,9,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 1 public items are reuse or adapt"
+crates/busfactory-depot/src/server.rs,55,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 2 public items are reuse or adapt"
+crates/busfactory-depot/src/setup_config.rs,22,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 5 public items are reuse or adapt"
+crates/busfactory-depot/src/setup.rs,2,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 12 public items are reuse or adapt"
+crates/busfactory-depot/src/state_move.rs,24,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 3 public items are reuse or adapt"
+crates/busfactory-depot/src/store.rs,64,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: 34 items reuse or adapt move, 17 retire (17 flagged RY-17) stay"
+crates/busfactory-depot/src/swarm.rs,23,yes,keep,"RY-01 map: all 18 public items retire (18 flagged RY-17); stays in the old crate until the Swarm decision, no rename"
+crates/busfactory-depot/src/trust.rs,5,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 3 public items are reuse or adapt"
+crates/busfactory-depot/src/tuning.rs,23,yes,rename,"source of a renamed crate (S4); wire constants inside stay frozen, see the WIRE rows. RY-01 map: all 9 public items are reuse or adapt"
+crates/busfactory-depot/tests/acceptance_424.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/anon_reserve_738.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/arch_share_742.rs,17,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/arch_share_upgrade_742.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/audit_663.rs,24,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/audit_http_663.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/auto_retry_662.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/b6_793.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/batch_666.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/bench_574.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/blob_671.rs,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/bootstrap_569.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/bus_detail_api_724.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/bus_display_name_768.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/bus_names_768.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_595.rs,23,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_budget_697.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_cli_697.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_destroy_697.rs,17,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_key_697.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_key_cli_697.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_serial_697.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cache_start_697.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/call_limit_776.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/calls_793.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/class_cli_738.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cleanup_580.rs,30,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cleanup_wired_580.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/client_check_577.rs,17,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/common/docker_api.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/common/fleet_rig.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/common/replay_747.rs,15,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/common/runner_rig.rs,16,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/connect_575.rs,21,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/coordinator_412.rs,19,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/coordinator_fields_741.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/cpu_busy_746.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/data/guard_796_docker.sh,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/data/replay_747.csv,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/discovery_581.rs,18,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/disk_579.rs,20,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/disk_budget_reload_770.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/disk_report_771.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/disk_slots_700.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/dispatch_590.rs,17,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/dispatch_commits_666.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/docker_node_580.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/doctor_fix_audit_674.rs,16,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/drive_life_764.rs,16,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/drive_life_screens_764.rs,26,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/engine_facts_724.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/events_598.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/exclusive_717.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/exclusive_720.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/executor_577.rs,41,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/extra_588.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/fleet_buses_597.rs,0,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/fleet_http_596.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/fleet_status_596.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/fleet_visibility_596_597.rs,26,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/fleet_watch_wired_599.rs,23,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/foreign_coordinator_763.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/gc_417.rs,15,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/gpu_image_docs_659.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/gpu_probe_http_658.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/gpus_601.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/guard_667.rs,47,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/guard_796.rs,29,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/guard_detach_717.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/guard_image_722.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/headroom_739.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/images_572.rs,21,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/images_585.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/intent_672.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/io_attribution_735.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/join_571.rs,39,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/keep_state_697.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/keep_volume_697.rs,37,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/lab_cargo_416.rs,22,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/lab_logs_417.rs,16,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/lab_platform_577.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/lab_setup_577.rs,22,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/labels_603.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/leftover_608.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/leftover_654.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/load_591.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/load_scope_667.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/logs_417.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/lossless_586.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/luggage_limits_584.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/maintain_drain_765.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/maintain_drain_766.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/maintain_unknown_765.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/maintain_wait_793.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/maintenance_766.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/mars_gpu_swarm_657.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/measure_424.rs,16,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/numbers_589.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/older_coordinator_805.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/parcels_417.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/pass_592.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/placement_587.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/placement_668_673.rs,18,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/placement_697.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/platform_573.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/platform_583.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/platform_default_805.rs,15,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/platform_default_old_805.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/platform_table_805.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/prepull_593.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/prepull_swarm_593.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/probe_cpu_busy_746.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/profile_portable_747.rs,21,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/queue_609.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/queue_reason_775.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reap_608.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reap_737.rs,31,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reconnect_586.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/register_552.rs,31,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/rejoined_744.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/chaos.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/crash.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/invariants.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/main.rs,22,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/outage.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reliability_419/security.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reload_665.rs,15,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reload_http_772.rs,6,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/removal_stamp_736.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/replay_747.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/report_741.rs,17,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/reserve_591.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/retry_619.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/role_lease_743.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/role_lease_cli_743.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/role_lease_http_743.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/role_lease_standing_743.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/role_lease_swarm_743.rs,3,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/room_unchanged_747.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/roster_669.rs,25,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/roster_http_669.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/run_state_774.rs,29,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/seat_reservations_740.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/seats_767.rs,14,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/settle_586.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/settle_608.rs,13,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/setup_576.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/setup_config_577.rs,11,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/slow_manager_793.rs,23,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/slow_pass_734.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/slow_write_666.rs,9,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/spool_606_service.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/spool_606_swarm.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/stale_meets_fixes_776.rs,4,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/stale_reads_776.rs,20,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/start_593.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/starved_hint_656.rs,2,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/stop_653.rs,5,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/swarm_gpus_601.rs,15,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/swarm_lab_413.rs,18,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/swarm_mapping_413.rs,52,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/telemetry_578.rs,26,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/trust_570.rs,8,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/unreported_load_723.rs,7,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/upload_slots_801.rs,23,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/vanish_793.rs,12,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/wait_598.rs,34,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/wedged_runner_700.rs,1,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/work_volume_655.rs,28,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/work_volume_cleanup_655.rs,10,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-depot/tests/work_volume_leak_697.rs,27,yes,rename,"test of a renamed crate; moves with it (S4), compat tests are added per stage"
+crates/busfactory-mcp/Cargo.toml,3,no,rename,dependency names follow the crate rename (S4)
+crates/busfactory-mcp/src/capability.rs,5,no,alias,tool names answered under old and new names for the window
+crates/busfactory-mcp/src/depot.rs,103,yes,alias,tool names answered under old and new names for the window
+crates/busfactory-mcp/src/hosts.rs,3,no,alias,tool names answered under old and new names for the window
+crates/busfactory-mcp/src/lib.rs,34,no,alias,tool names answered under old and new names for the window
+crates/busfactory-mcp/src/setup.rs,6,no,alias,tool names answered under old and new names for the window
+crates/busfactory-mcp/tests/capabilities_476.rs,17,no,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_default_805.rs,15,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_discovery_581.rs,6,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_portable_747.rs,10,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_probe_567.rs,11,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_setup_576.rs,26,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/depot_tools_420.rs,119,yes,rename,test of the tools; twin per new name (S2)
+crates/busfactory-mcp/tests/j477_tools_cap.rs,1,no,rename,test of the tools; twin per new name (S2)
+crates/busfactory-tui/Cargo.toml,2,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/app.rs,48,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/commands.rs,3,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/depot_bus.rs,8,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/depot_detail.rs,10,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/depot_passengers.rs,6,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/depot.rs,40,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/hit.rs,1,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/input.rs,3,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/keys.rs,3,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/lib.rs,4,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/remote.rs,17,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/src/ui.rs,19,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/bus_detail_724.rs,16,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/c13_interact.rs,1,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_421.rs,35,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_422.rs,27,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_610.rs,15,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_passengers_553.rs,31,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_register_551.rs,7,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_sort_696.rs,38,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/depot_wiring_553.rs,14,yes,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/drive_life_764.rs,9,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/j476_mcp_command.rs,4,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/remote_274.rs,1,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/remote_471.rs,2,no,rename,"Depot screen; the slash command stays as an alias, see the TUI row"
+crates/busfactory-tui/tests/snapshots/depot_421_120x40.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory-tui/tests/snapshots/depot_421_80x24.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory-tui/tests/snapshots/depot_421_narrow.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory-tui/tests/snapshots/depot_422_80x24.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory-tui/tests/snapshots/depot_422_narrow.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory-tui/tests/snapshots/depot_553_three.txt,1,yes,rename,snapshot of the Depot screen; regenerated with the screen (S3)
+crates/busfactory/Cargo.toml,2,no,rename,dependency names follow the crate rename (S4)
+crates/busfactory/src/cli.rs,17,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/src/commands.rs,1,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/src/depot_screen.rs,12,yes,rename,the screen opener; follows the TUI rows
+crates/busfactory/src/doctor.rs,1,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/src/main.rs,14,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/src/mcp_cmd.rs,43,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/src/startup.rs,2,no,alias,starts the MCP server with the depot client (with_depot); keeps both names for the window
+crates/busfactory/src/tui.rs,5,no,alias,entry point or flag of the old command; keeps answering to the old name for the window
+crates/busfactory/tests/demo.rs,2,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_cli_414.rs,32,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_cli_418.rs,27,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_entry_411.rs,14,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_luggage_415.rs,21,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_register_docs_554.rs,6,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_routing_423.rs,7,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/depot_screen_421.rs,18,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/docs_554.rs,4,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/doctor_fix_674.rs,6,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/extensions_cli.rs,1,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/j470_coverage_map.rs,2,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/j476_mcp_socket.rs,3,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/j493_depot_without_token.rs,16,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/lexicon_763.rs,5,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/mcp_depot_420.rs,57,yes,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/mcp_setup_576.rs,10,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+crates/busfactory/tests/migration_763.rs,6,no,rename,test of the old command; gets a twin for the new name (S2) and loses the old one at S5
+docker/depot-gpu/Dockerfile,4,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-gpu/fleet.toml,1,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-gpu/nvidia_icd.json,0,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-guard/Dockerfile,2,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-playwright/Dockerfile,6,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-rust/check-rustup.sh,0,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docker/depot-rust/Dockerfile,13,yes,keep,"Swarm-era image, unchanged until the Swarm decision"
+docs/DECISIONS.md,29,no,keep,history; MIGRATION.md gains a section for the rename
+docs/DEFERRED.md,5,no,keep,history; MIGRATION.md gains a section for the rename
+docs/depot/ACCEPTANCE.md,20,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/ADR-I-001-swarm.md,10,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/410-spike-docker-29.10.1-dind-20261208T011220Z.log,10,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/410-spike-docker-29.10.1-dind-20261208T031741Z.log,16,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/410-spike-docker-29.10.1-dind-20261208T034628Z.log,6,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/413-lab-20261208T043155Z.log,23,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/413-lab-20261208T063304Z.log,23,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/413-lab-20261208T162711Z.log,23,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/414-demo-20261208T054710Z.log,13,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/414-demo-20261208T164313Z.log,13,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/419-crash-20261208T065537Z.log,16,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/419-crash-20261208T171519Z.log,12,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/419-crash-20261223T154631Z.log,36,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/424-accept-20261208T182526Z.log,22,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/424-measure-mercury.log,0,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/424-reliability-419.log,3,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/577-setup-20261222T163150Z.log,11,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/577-setup-arm64-amd64-20261222T173421Z.log,24,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/580-cleanup-20261222T174847Z.log,2,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/data/697-keep-lab-20261223T114955Z.log,54,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/DEPENDENCIES.md,7,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/DEPLOY.md,74,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/DRIVERS.md,17,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/GPU.md,26,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/INSTALL.md,43,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/OPERATIONS.md,34,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/RESULTS.md,1,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/ROUTING.md,17,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/RUNBOOK.md,66,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/RUNNER.md,17,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/SETUP-ACCEPTANCE.md,6,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/spike-410.md,10,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/SWARM.md,7,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/depot/TROUBLESHOOTING.md,12,yes,rename,moves to docs/rigyard/ at S3; a pointer page stays under docs/depot/
+docs/desktop/TROUBLESHOOTING.md,1,no,keep,spec or media text that records what was true when it was written
+docs/LEXICON.md,39,no,rename,user-facing wording; updated at S3
+docs/MCP.md,32,no,alias,documents both tool names for the window
+docs/media/busfactory-depot.gif,0,yes,keep,spec or media text that records what was true when it was written
+docs/media/README.md,5,no,keep,spec or media text that records what was true when it was written
+docs/MIGRATION.md,13,no,keep,history; MIGRATION.md gains a section for the rename
+docs/RELEASE.md,1,no,keep,history; MIGRATION.md gains a section for the rename
+docs/spec/05-ui.md,1,no,keep,spec or media text that records what was true when it was written
+docs/spec/07-persistence-config.md,1,no,keep,spec or media text that records what was true when it was written
+fuzz/Cargo.lock,2,no,rename,generated; follows the crate rename (S4)
+fuzz/corpus/commands_send/depot,1,yes,keep,fuzz input or lockfile; follows the crate rename only if it names a crate
+README.md,8,no,rename,user-facing wording; updated at S3
+tools/depot-build.sh,4,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/keys.json,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/make.sh,2,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/record.py,3,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/render.py,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/scenario.py,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-demo/server.py,1,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-guard-image.sh,6,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/accept-424-inside.sh,20,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/accept-424.sh,19,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/bollard-probe/Cargo.lock,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/bollard-probe/Cargo.toml,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/bollard-probe/src/main.rs,5,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/build-577-inside.sh,6,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/build-probe.sh,1,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/cleanup-580.sh,12,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/crash-419-inside.sh,27,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/crash-419.sh,18,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/demo-414-inside.sh,6,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/demo-414.sh,7,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/down.sh,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/experiments.sh,16,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/faults.sh,3,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/hosts.example.toml,0,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/keep-697-inside.sh,17,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/keep-697.sh,34,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/lib.sh,16,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/logs-417.sh,12,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/mars-gpu-swarm.sh,2,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/reliability-419.sh,10,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/runner-416.sh,12,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/setup-577.Dockerfile,2,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/setup-577.sh,16,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/spike.sh,8,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/test-413.sh,12,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-lab/up.sh,15,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/depot-measure.sh,9,yes,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/record-demo.sh,2,no,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/release-gate/e2e-shards.sh,5,no,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
+tools/release-gate/e2e-units.conf,14,no,keep,"Swarm-era script or lab, unchanged until the Swarm decision"
