@@ -285,9 +285,10 @@ impl Adapter {
                 return refuse(U::RigHosted);
             }
         }
-        let on_reserved_host = ledger.hosts(0)?.iter().any(|host| {
-            host.host_id == admitted.host_id && host.aliases.iter().any(|alias| *alias == rig)
-        });
+        let on_reserved_host = ledger
+            .hosts(0)?
+            .iter()
+            .any(|host| host.host_id == admitted.host_id && host.aliases.contains(&rig));
         if !on_reserved_host
             || job
                 .placement
@@ -352,11 +353,7 @@ impl Adapter {
         .map(String::from)
         .to_vec();
         args.push(report.to_string_lossy().into_owned());
-        args.extend(
-            ["--no-daemon", "--conflict", "fail", "-e"]
-                .map(String::from)
-                .into_iter(),
-        );
+        args.extend(["--no-daemon", "--conflict", "fail", "-e"].map(String::from));
         args.push(format!("RIGYARD_ATTEMPT_ID={attempt_id}"));
         for entry in &job.env {
             args.push("-e".into());

@@ -21,7 +21,10 @@ fn an_unknown_attempt_keeps_its_reservation_until_a_probe_finds_the_command_gone
         .adapter
         .release_when_clear(&mut lab.ledger, attempt, 2)
         .unwrap());
-    assert_eq!(lab.ledger.active().unwrap(), [admitted.clone()]);
+    assert_eq!(
+        lab.ledger.active().unwrap(),
+        std::slice::from_ref(&admitted)
+    );
     assert_eq!(lab.adapter.store.quarantined().unwrap().len(), 1);
 
     let present = probe_answer(&lab.listing(attempt), attempt);
