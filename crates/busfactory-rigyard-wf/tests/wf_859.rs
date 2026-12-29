@@ -113,7 +113,7 @@ impl World {
     pub fn new(bin: &Path) -> World {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        for folder in ["bin", "run", "state", "config", "cargo"] {
+        for folder in ["bin", "run", "state", "config/wave-factory", "cargo"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
         fs::write(
@@ -243,6 +243,15 @@ impl World {
         command
     }
 
+    pub fn shell(&self, line: &str, hook: bool) -> Command {
+        let mut command = self.wf(&self.path("alpha"), &["shell", "--", line]);
+        command.env("WAVE_FACTORY_PROJECT", self.path("alpha"));
+        if hook {
+            command.env("WAVE_FACTORY_ADMIT", ADMIT);
+        }
+        command
+    }
+
     pub fn machine_toml(&self) -> PathBuf {
         self.root.join("config/wave-factory/machine.toml")
     }
@@ -297,6 +306,7 @@ impl World {
     pub fn normal(&self, text: &str) -> String {
         let text = text.replace(self.root.to_str().unwrap(), "<W>");
         let text = text.replace(self.bin.to_str().unwrap(), "<wave-factory>");
+        let text = hide_free(&hide_ids(&text));
         let bytes: Vec<char> = text.chars().collect();
         let mut out = String::new();
         let mut at = 0;
@@ -334,18 +344,77 @@ impl World {
         }
     }
 
+    pub fn listing_without(&self, hook: bool) -> Vec<String> {
+        self.listing()
+            .into_iter()
+            .filter(|n| n != "standstill.json" && !(hook && n == "later-admission"))
+            .collect()
+    }
+
     pub fn listing(&self) -> Vec<String> {
         let mut names: Vec<String> = tree(&self.runtime())
             .into_iter()
             .map(|n| {
-                n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-')
-                    .to_string()
+                let parts: Vec<String> = n
+                    .split('/')
+                    .map(|part| {
+                        if part.len() == 8 && part.chars().all(|c| c.is_ascii_hexdigit()) {
+                            return "<id>".to_string();
+                        }
+                        let mut out = String::new();
+                        for c in part.chars() {
+                            if c.is_ascii_digit() {
+                                if !out.ends_with('N') {
+                                    out.push('N');
+                                }
+                            } else {
+                                out.push(c);
+                            }
+                        }
+                        out
+                    })
+                    .collect();
+                parts.join("/")
             })
             .collect();
         names.dedup();
         names
     }
 }
+
+fn hide_free(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.strip_prefix("computer: ") {
+            Some(rest) => match rest.find(" free of ") {
+                Some(at) => format!("computer: <free>{}", &rest[at..]),
+                None => line.to_string(),
+            },
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn hide_ids(text: &str) -> String {
+    let marker = "wave-factory/";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(marker) {
+        let (head, tail) = rest.split_at(at + marker.len());
+        out.push_str(head);
+        let id: String = tail.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        if id.len() == 8 {
+            out.push_str("<id>");
+            rest = &tail[8..];
+        } else {
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+const EXTRA: &str = "factory: rigyard: ";
 
 fn sh(program: &str) -> Vec<String> {
     ["slot", "sh", "-c", program].map(String::from).to_vec()
@@ -384,22 +453,51 @@ fn describe(o: &Outcome) -> String {
     )
 }
 
-fn run_direct(world: &World, hook: bool) -> Vec<(String, String)> {
+fn describe_without_extra(o: &Outcome) -> (String, usize) {
+    let kept: Vec<&str> = o.err.lines().filter(|l| !l.starts_with(EXTRA)).collect();
+    let extra = o.err.lines().count() - kept.len();
+    let stripped = Outcome {
+        code: o.code,
+        signal: o.signal,
+        out: o.out.clone(),
+        err: kept.join("\n"),
+    };
+    (describe(&stripped), extra)
+}
+
+fn run_direct(world: &World, hook: bool) -> (Vec<(String, String)>, usize) {
     world.machine("slots = 1\nreserve_gb = 0", &["alpha"]);
-    let mut seen = Vec::new();
+    let (mut seen, mut extra) = (Vec::new(), 0);
     for (name, args) in direct() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = world.outcome(world.slot(&args, hook));
-        seen.push((name.to_string(), describe(&o)));
-        seen.push((format!("{name}: runtime"), world.listing().join(",")));
+        let (text, more) = describe_without_extra(&o);
+        extra += more;
+        seen.push((name.to_string(), text));
+        seen.push((
+            format!("{name}: runtime"),
+            world.listing_without(hook).join(","),
+        ));
+    }
+    for line in LINES {
+        let o = world.outcome(world.shell(line, hook));
+        let (text, more) = describe_without_extra(&o);
+        extra += more;
+        seen.push((line.to_string(), text));
+        seen.push((
+            format!("{line}: runtime"),
+            world.listing_without(hook).join(","),
+        ));
     }
     let machine = world.outcome(world.wf(&world.path("alpha"), &["machine"]));
     seen.push(("machine".into(), describe(&machine)));
     seen.push((
         "machine.toml".into(),
-        fs::read_to_string(world.machine_toml()).unwrap(),
+        fs::read_to_string(world.machine_toml())
+            .unwrap()
+            .replace(world.root.to_str().unwrap(), "<root>"),
     ));
-    seen
+    (seen, extra)
 }
 
 fn compare(label: &str, native: &[(String, String)], other: &[(String, String)]) {
@@ -503,8 +601,9 @@ fn with_the_hook_unset_both_binaries_agree_on_everything_they_say_and_leave_859(
     let wf = wf!();
     let native = World::new(&wf.native);
     let patched = World::new(&wf.patched);
-    let a = run_direct(&native, false);
-    let b = run_direct(&patched, false);
+    let (a, none) = run_direct(&native, false);
+    let (b, extra) = run_direct(&patched, false);
+    assert_eq!((none, extra), (0, 0));
     compare("hook unset", &a, &b);
 }
 
@@ -513,7 +612,7 @@ fn with_the_hook_set_and_the_project_on_the_same_commands_end_the_same_way_859()
     let wf = wf!();
     let native = World::new(&wf.native);
     let patched = World::new(&wf.patched);
-    let a = run_direct(&native, false);
+    let (a, _) = run_direct(&native, false);
     patched.machine("slots = 1\nreserve_gb = 0", &["alpha"]);
     switch::enable(
         &patched.state(),
@@ -522,8 +621,9 @@ fn with_the_hook_set_and_the_project_on_the_same_commands_end_the_same_way_859()
         Path::new(ADMIT),
     )
     .unwrap();
-    let b = run_direct(&patched, true);
+    let (b, extra) = run_direct(&patched, true);
     compare("hook set", &a, &b);
+    eprintln!("EVIDENCE documented extra stderr lines in the hook set run: {extra}");
     let ledger =
         busfactory_rigyard_admission::Ledger::open(&patched.state().join("ledger.sqlite")).unwrap();
     let admitted = ledger
@@ -790,7 +890,7 @@ fn a_command_waiting_for_rigyard_holds_no_native_slot_while_a_native_waiter_does
     assert_eq!(text, "two\n");
     assert_eq!(
         err.trim(),
-        "rigyard: waiting for a slot, 1 of 1 in use",
+        "factory: rigyard: waiting for a slot, 1 of 1 in use",
         "{err}"
     );
 }
@@ -860,7 +960,12 @@ fn the_limits_wave_factory_prints_are_the_ones_rigyard_works_by_859() {
         );
         let theirs_limit = find(&native.out, "limit: ");
         let theirs_slots = find(&native.out, "slots: ");
-        let theirs_reserve = find(&native.out, "free of ");
+        let theirs_reserve = native
+            .out
+            .lines()
+            .find(|l| l.contains(" free of "))
+            .unwrap_or("")
+            .to_string();
         eprintln!("EVIDENCE {settings:?}\n  wave-factory: {theirs_limit} | {theirs_slots} | {theirs_reserve}\n  rigyard: {limit} | {slots} | {reserve}");
         assert!(
             theirs_limit.starts_with(&limit),
@@ -1034,6 +1139,42 @@ fn a_hook_that_cannot_start_or_dies_never_lets_the_program_run_unmanaged_859() {
     assert_eq!(missing.code, Some(2));
     assert_eq!(died.code, Some(2));
     assert!(!marker.exists());
+}
+
+#[test]
+fn a_program_that_falls_back_to_native_after_admission_loses_its_reservation_at_exec_859() {
+    let wf = wf!();
+    let world = World::new(&wf.patched);
+    world.machine("slots = 1\nreserve_gb = 0", &["alpha"]);
+    switch::enable(
+        &world.state(),
+        &world.machine_toml(),
+        &world.path("alpha"),
+        Path::new(ADMIT),
+    )
+    .unwrap();
+    let go = world.root.join("go");
+    let script = format!(
+        "echo $ > '{}'; while [ ! -e '{}' ]; do :; done",
+        world.root.join("one.pid").display(),
+        go.display()
+    );
+    let mut command = world.slot(&["slot", "sh", "-c", &script], true);
+    command
+        .env("XDG_RUNTIME_DIR", "/nonexistent-runtime")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut running = command.spawn().unwrap();
+    until("the program to run", || world.root.join("one.pid").exists());
+    let ledger =
+        busfactory_rigyard_admission::Ledger::open(&world.state().join("ledger.sqlite")).unwrap();
+    until("the reservation to be released at exec", || {
+        ledger.active().unwrap().is_empty()
+    });
+    assert!(running.try_wait().unwrap().is_none());
+    eprintln!("EVIDENCE GAP: native fail open execs the program, the lease closes with it, the ledger shows no holder while the program runs");
+    fs::write(&go, "").unwrap();
+    assert!(running.wait().unwrap().success());
 }
 
 #[test]

@@ -88,6 +88,15 @@ impl Rig {
             .count()
     }
 
+    pub fn dump(&self) -> String {
+        let events = self.ledger().events().unwrap();
+        events
+            .iter()
+            .map(|e| format!("{} {} {} {} {}", e.seq, e.tick, e.kind, e.subject, e.detail))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn queued(&self) -> usize {
         let count = |kind| self.events(kind);
         count("SUBMIT") - count("ADMIT") - count("CANCEL")

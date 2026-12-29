@@ -1,6 +1,216 @@
 #![forbid(unsafe_code)]
 
+use std::path::{Path, PathBuf};
+
+use busfactory_rigyard_admission::model::Status;
+use busfactory_rigyard_admission::Ledger;
+use busfactory_rigyard_wf::admit::ledger_file;
+use busfactory_rigyard_wf::machine::{self, Machine};
+use busfactory_rigyard_wf::{holders, install, paths, switch};
+use clap::{Args, Parser};
+
+#[derive(Parser)]
+#[command(
+    name = "rigyard-wf",
+    about = "Rigyard in front of Wave Factory's slot queue: install the patched build, switch projects on and off, look at the queue"
+)]
+enum Cli {
+    #[command(
+        about = "Build Wave Factory at the pinned commit with the admission patch and install it"
+    )]
+    Install {
+        #[arg(long, help = "a clean checkout of Wave Factory at the pinned commit")]
+        source: PathBuf,
+        #[arg(
+            long,
+            help = "where the wave-factory binary lives; the old one is kept beside it"
+        )]
+        bin: PathBuf,
+        #[arg(long, help = "where the build goes (default: next to the state)")]
+        target_dir: Option<PathBuf>,
+    },
+    #[command(about = "Put the unpatched wave-factory back")]
+    Uninstall,
+    #[command(about = "Send the admission of a protected project through Rigyard")]
+    Enable(Which),
+    #[command(about = "Send it back to Wave Factory's own queue, with the files as they were")]
+    Disable(Which),
+    #[command(about = "The limits Rigyard works by, what is installed, who holds and who waits")]
+    Status,
+}
+
+#[derive(Args)]
+struct Which {
+    #[arg(
+        long,
+        conflicts_with = "all",
+        help = "the main checkout of one protected project"
+    )]
+    project: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "every project on the list in machine.toml (enable) or every one that is on (disable)"
+    )]
+    all: bool,
+}
+
 fn main() {
-    eprintln!("rigyard-wf: not built yet");
-    std::process::exit(70);
+    let cli = Cli::parse();
+    let state = paths::state_dir();
+    let machine_toml = paths::machine_toml();
+    let result = match cli {
+        Cli::Install {
+            source,
+            bin,
+            target_dir,
+        } => {
+            let target = target_dir.unwrap_or_else(|| state.join("build"));
+            install::install(&source, &bin, &target, &state).map(|record| {
+                format!(
+                    "installed the patched wave-factory ({}) at {}; the old one is kept at {}",
+                    &record.patched_sha[..12],
+                    record.bin.display(),
+                    record
+                        .unpatched
+                        .map_or("nowhere, there was none".to_string(), |p| p
+                            .display()
+                            .to_string())
+                )
+            })
+        }
+        Cli::Uninstall => install::uninstall(&state),
+        Cli::Enable(which) => enable(&state, &machine_toml, &which),
+        Cli::Disable(which) => disable(&state, &machine_toml, &which),
+        Cli::Status => status(&state, &machine_toml),
+    };
+    match result {
+        Ok(text) => println!("{text}"),
+        Err(why) => {
+            eprintln!("rigyard-wf: {why}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn enable(state: &Path, machine_toml: &Path, which: &Which) -> Result<String, String> {
+    let record = install::record(state)
+        .ok_or("the patched wave-factory is not installed: run `rigyard-wf install` first")?;
+    if install::sha256_file(&record.bin)? != record.patched_sha {
+        return Err(format!(
+            "{} is not the patched build that was installed (an older binary ignores the hook and runs natively without a word): run `rigyard-wf install` again",
+            record.bin.display()
+        ));
+    }
+    let admit = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("rigyard-wf-admit");
+    if !admit.is_file() {
+        return Err(format!("{} is missing", admit.display()));
+    }
+    let roots: Vec<PathBuf> = match (&which.project, which.all) {
+        (Some(project), false) => vec![project.clone()],
+        (None, true) => Machine::load(machine_toml, machine::total_memory())?
+            .projects
+            .into_iter()
+            .map(|p| p.path)
+            .collect(),
+        _ => return Err("give --project <folder> or --all".into()),
+    };
+    let mut done: Vec<PathBuf> = Vec::new();
+    for root in &roots {
+        if let Err(why) = switch::enable(state, machine_toml, root, &admit) {
+            for back in &done {
+                let _ = switch::disable(state, machine_toml, back);
+            }
+            return Err(why);
+        }
+        done.push(root.clone());
+    }
+    let shown: Vec<String> = done.iter().map(|p| p.display().to_string()).collect();
+    Ok(format!(
+        "switched on for {}. Sessions started from now on use it; a session that is running keeps its old environment",
+        shown.join(", ")
+    ))
+}
+
+fn disable(state: &Path, machine_toml: &Path, which: &Which) -> Result<String, String> {
+    let roots: Vec<PathBuf> = match (&which.project, which.all) {
+        (Some(project), false) => vec![project.clone()],
+        (None, true) => switch::enabled(state).into_iter().map(|e| e.root).collect(),
+        _ => return Err("give --project <folder> or --all".into()),
+    };
+    let (mut lines, mut failed) = (Vec::new(), Vec::new());
+    for root in &roots {
+        match switch::disable(state, machine_toml, root) {
+            Ok(report) => {
+                lines.push(format!("switched off for {}", root.display()));
+                lines.extend(report.into_iter().map(|line| format!("  {line}")));
+            }
+            Err(why) => failed.push(why),
+        }
+    }
+    if failed.is_empty() {
+        Ok(lines.join("\n"))
+    } else {
+        Err(format!("{}\n{}", failed.join("\n"), lines.join("\n")))
+    }
+}
+
+fn status(state: &Path, machine_toml: &Path) -> Result<String, String> {
+    let total = machine::total_memory();
+    let (machine, wrong) = Machine::in_force(machine_toml, total);
+    let effective = machine.effective(machine::cores(), total);
+    let mut lines = Vec::new();
+    if let Some(why) = wrong {
+        lines.push(format!(
+            "machine.toml is wrong, so the defaults hold: {why}"
+        ));
+    }
+    lines.push(format!(
+        "limit: {}",
+        effective
+            .limit
+            .map_or("unknown".to_string(), machine::shown)
+    ));
+    lines.push(format!("slots: {}", effective.slots));
+    lines.push(format!("reserve: {}", machine::shown(effective.reserve)));
+    lines.push(match install::record(state) {
+        Some(record) => format!(
+            "installed: the patched wave-factory {} at {}",
+            &record.patched_sha[..12],
+            record.bin.display()
+        ),
+        None => "installed: no".to_string(),
+    });
+    let on: Vec<String> = switch::enabled(state)
+        .iter()
+        .map(|e| e.root.display().to_string())
+        .collect();
+    lines.push(format!(
+        "switched on: {}",
+        if on.is_empty() {
+            "none".to_string()
+        } else {
+            on.join(", ")
+        }
+    ));
+    let file = ledger_file(state);
+    if file.exists() {
+        let ledger = Ledger::open(&file).map_err(|e| e.to_string())?;
+        for holder in holders::list(state) {
+            let tick = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            let word = match ledger.status(holder.job, holder.attempt, tick) {
+                Ok(Status::Admitted(_)) => "holding".to_string(),
+                Ok(Status::Queued(reason)) => format!("waiting ({reason})"),
+                _ => "unknown".to_string(),
+            };
+            lines.push(format!(
+                "{word}: {} for {} (agent {:?}, process {})",
+                holder.what, holder.project, holder.agent, holder.pid
+            ));
+        }
+    }
+    Ok(lines.join("\n"))
 }

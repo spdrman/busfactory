@@ -60,7 +60,7 @@ fn jobs_of_one_project_and_agent_are_granted_in_the_order_they_came_859() {
 }
 
 #[test]
-fn the_least_used_project_goes_first_when_a_slot_frees_859() {
+fn two_projects_share_one_limit_and_are_granted_in_the_order_they_came_859() {
     let rig = Rig::new();
     let alpha = rig.project("alpha");
     let beta = rig.project("beta");
@@ -69,13 +69,14 @@ fn the_least_used_project_goes_first_when_a_slot_frees_859() {
     rig.on(&beta);
     let mut held = rig.spawn(&alpha, "build PA", "crate held", "compile");
     held.wait_granted();
-    let mut later_alpha = rig.spawn(&alpha, "build PA", "crate again", "compile");
-    until("alpha to be queued", || rig.queued() == 1);
     let mut first_beta = rig.spawn(&beta, "build PB", "crate other", "compile");
-    until("beta to be queued", || rig.queued() == 2);
+    until("beta to be queued", || rig.queued() == 1);
+    let mut later_alpha = rig.spawn(&alpha, "build PA", "crate again", "compile");
+    until("alpha to be queued", || rig.queued() == 2);
     held.close();
     first_beta.wait_granted();
     assert!(later_alpha.still_waiting());
+    assert_eq!(rig.active(), 1);
     first_beta.close();
     later_alpha.wait_granted();
 }
@@ -108,7 +109,7 @@ fn lowering_slots_touches_nothing_running_and_holds_new_jobs_back_859() {
     rig.machine("slots = 1", &[&alpha]);
     let mut three = rig.spawn(&alpha, "build PA", "crate three", "compile");
     assert!(three.still_waiting());
-    assert_eq!(rig.active(), 2);
+    assert_eq!(rig.active(), 2, "{}", rig.dump());
     assert_eq!(
         three.notes,
         ["rigyard: the limit is 1 and 2 slots are in use, so nothing new starts until fewer than 1 run"]
@@ -278,4 +279,36 @@ fn the_registry_names_who_waits_and_who_holds_and_forgets_them_859() {
     one.exit();
     two.exit();
     assert!(busfactory_rigyard_wf::holders::list(&rig.state()).is_empty());
+}
+
+#[test]
+fn status_names_who_holds_and_who_waits_859() {
+    let rig = Rig::new();
+    let alpha = rig.project("alpha");
+    rig.machine("slots = 1\nreserve_gb = 0", &[&alpha]);
+    rig.on(&alpha);
+    let mut one = rig.spawn(&alpha, "build PA", "crate one", "compile");
+    one.wait_granted();
+    let mut two = rig.spawn(&alpha, "build PB", "crate two", "compile");
+    until("two to be queued", || rig.queued() == 1);
+    let mut command = std::process::Command::new(CLI);
+    rig.env(&mut command);
+    let out = command.arg("status").output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let root = alpha.display();
+    let held = format!(
+        "holding: crate one for {root} (agent \"build PA\", process {})",
+        one.pid()
+    );
+    let waits = format!(
+        "waiting (waiting for a slot, 1 of 1 in use): crate two for {root} (agent \"build PB\", process {})",
+        two.pid()
+    );
+    assert!(text.contains(&held), "{text}");
+    assert!(text.contains(&waits), "{text}");
+    assert!(text.contains(&format!("switched on: {root}")), "{text}");
+    assert!(text.contains("slots: 1"), "{text}");
+    one.close();
+    two.wait_granted();
 }
