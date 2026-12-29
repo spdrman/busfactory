@@ -18,7 +18,11 @@ Run: `sh docs/rigyard/ry-08/run-real.sh all` (red then green), depot project bus
 
 ## Verdict for line 1
 
-The probe the line asks for (start work under both owners, at every interruption point) now ran with real starts: PASS for hooked work. Work that never calls the hook is outside what the owner generation can fence, so "one owner" holds for the ledger and the native queue stays the floor under it. I keep that as the named gap and do not call it fenced.
+The probe the line asks for (start work under both owners, at every interruption point) now ran with real starts: PASS for hooked work, at the 21 points where a cutover stopped. A native session that skips the hook is not fenced by an owner change: it started on every row whoever owned admission, and only the native slots bound it. That is a named gap, not a PASS. The rows are taken after the cutover was killed, so none of them starts work while a cutover runs.
+
+## What the rows could not see (review note)
+
+Reading the drain of a cutover to Rigyard: it waits until no native slot file is locked, and a project only gets the hook once that drain is over. A native client that is still waiting in Wave Factory's own queue at that moment holds no slot lock, so the drain does not count it, and when a slot frees after the switch it starts natively, outside the ledger. That is the named gap above (work that never went through the hook), at the one moment the drain could have closed it. Wave Factory work stays inside the native slots either way, but a rigyard CLI job shares the ledger once #907 is in and takes no native slot, so the two together can go over the limit. INSPECTED, not run: the drain could also wait for Wave Factory's `wait-*` files, which needs a reading of when the pin writes and removes them (PROPOSED). Under a native owner the hook itself is off (the cutover to native switches the projects off), so a hooked start never takes that path.
 
 Lines 2 to 4 are unchanged (PASS, as in README.md).
 
