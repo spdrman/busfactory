@@ -7,13 +7,13 @@ use uuid::Uuid;
 pub type Tick = u64;
 
 const GIB: u64 = 1 << 30;
-const MIB: u64 = 1 << 20;
 const NANO: u64 = 1_000_000_000;
 
 pub fn size(bytes: u64) -> String {
-    if bytes != 0 && bytes % GIB == 0 {
+    const MIB: u64 = 1 << 20;
+    if bytes != 0 && bytes.checked_rem(GIB) == Some(0) {
         format!("{} GiB", bytes / GIB)
-    } else if bytes != 0 && bytes % MIB == 0 {
+    } else if bytes != 0 && bytes.checked_rem(MIB) == Some(0) {
         format!("{} MiB", bytes / MIB)
     } else {
         format!("{bytes} bytes")

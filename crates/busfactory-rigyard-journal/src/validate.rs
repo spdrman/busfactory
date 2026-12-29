@@ -113,8 +113,7 @@ impl Outcome {
                 bad("succeeded means exit code 0 and no signal")
             }
             OutcomeClass::CommandFailed
-                if self.signal.is_none()
-                    && !self.command_exit_code.is_some_and(|code| code != 0) =>
+                if self.signal.is_none() && self.command_exit_code.is_none_or(|code| code == 0) =>
             {
                 bad("command_failed needs a non-zero exit code or a signal")
             }
