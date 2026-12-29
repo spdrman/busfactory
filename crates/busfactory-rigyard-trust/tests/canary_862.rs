@@ -170,6 +170,35 @@ fn c10_a_canary_inside_an_allowed_file_refuses_the_job_and_leaves_nothing_behind
             format!("blob {plain_hex}\n"),
             "known secret value",
         ),
+        (
+            "notes/hex-upper.txt",
+            format!("blob {}\n", plain_hex.to_uppercase()),
+            "known secret value",
+        ),
+        (
+            "notes/b64-offset-1.txt",
+            format!(
+                "blob {}\n",
+                STANDARD.encode(format!("x{}", canary::ENV_PLAIN))
+            ),
+            "known secret value",
+        ),
+        (
+            "notes/b64-offset-2.txt",
+            format!(
+                "blob {}\n",
+                STANDARD.encode(format!("xy{}", canary::ENV_PLAIN))
+            ),
+            "known secret value",
+        ),
+        (
+            "notes/b64-offset-0-inside.txt",
+            format!(
+                "blob {}\n",
+                STANDARD.encode(format!("xyz{}tail", canary::ENV_PLAIN))
+            ),
+            "known secret value",
+        ),
     ];
     for (path, content, kind) in cases {
         let mut world = World::new();

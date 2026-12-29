@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::sync::LazyLock;
 
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use base64::Engine as _;
 use regex::Regex;
 
@@ -61,12 +61,23 @@ impl Redactor {
             if value.len() < 8 {
                 continue;
             }
-            for form in [
+            let mut forms = vec![
                 value.to_string(),
-                STANDARD.encode(value),
                 hex(value.as_bytes()),
-            ] {
-                if !self.exact.contains(&form) {
+                hex(value.as_bytes()).to_ascii_uppercase(),
+            ];
+            for offset in 0..3usize {
+                let mut padded = vec![0u8; offset];
+                padded.extend_from_slice(value.as_bytes());
+                let encoded = STANDARD_NO_PAD.encode(&padded);
+                let head = [0, 2, 3][offset];
+                let tail = usize::from(padded.len() % 3 != 0);
+                let core = encoded[head..encoded.len() - tail].to_string();
+                forms.push(core.replace('+', "-").replace('/', "_"));
+                forms.push(core);
+            }
+            for form in forms {
+                if form.len() >= 8 && !self.exact.contains(&form) {
                     self.exact.push(form);
                 }
             }

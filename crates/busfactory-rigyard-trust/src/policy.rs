@@ -28,7 +28,7 @@ impl Default for Policy {
     }
 }
 
-const SECRET_LOCATIONS: [&str; 20] = [
+const SECRET_LOCATIONS: &[&str] = &[
     "**/.git/**",
     "**/.env",
     "**/.env.*",
@@ -49,6 +49,18 @@ const SECRET_LOCATIONS: [&str; 20] = [
     "**/*.p12",
     "**/id_rsa*",
     "**/id_ed25519*",
+    "**/*.p8",
+    "**/*.jks",
+    "**/*.keystore",
+    "**/*.kdbx",
+    "**/*.tfstate",
+    "**/*.tfvars",
+    "**/credentials.json",
+    "**/service-account*.json",
+    "**/.vault-token",
+    "**/.boto",
+    "**/.terraformrc",
+    "**/.htpasswd",
 ];
 
 fn segment(pattern: &str, text: &str) -> bool {
@@ -84,13 +96,19 @@ fn reaches(pattern: &[&str], dir: &[&str]) -> bool {
 impl Policy {
     pub fn verdict(&self, relative: &str) -> Verdict {
         let path: Vec<&str> = relative.split('/').collect();
-        let matches = |pattern: &str| glob(&pattern.split('/').collect::<Vec<_>>(), &path);
-        if SECRET_LOCATIONS.iter().any(|pattern| matches(*pattern)) {
+        let lowered = relative.to_ascii_lowercase();
+        let folded: Vec<&str> = lowered.split('/').collect();
+        let matches =
+            |pattern: &str, path: &[&str]| glob(&pattern.split('/').collect::<Vec<_>>(), path);
+        if SECRET_LOCATIONS
+            .iter()
+            .any(|pattern| matches(pattern, &folded))
+        {
             Verdict::Denied
         } else if self
             .allow_paths
             .iter()
-            .any(|pattern| matches(pattern.as_str()))
+            .any(|pattern| matches(pattern.as_str(), &path))
         {
             Verdict::Allowed
         } else {

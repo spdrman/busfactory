@@ -24,6 +24,14 @@ fn p01_secret_locations_are_denied_at_any_depth_and_the_allow_list_decides_the_r
         "k/tls.key",
         "x/id_ed25519.pub",
         ".config/gh/hosts.yml",
+        ".ENV",
+        ".Ssh/id_rsa",
+        "Certs/Server.PEM",
+        "ID_RSA",
+        "infra/prod.tfvars",
+        "terraform.tfstate",
+        ".VAULT-TOKEN",
+        "deploy/Credentials.json",
         ".cargo/credentials.toml",
         ".docker/config.json",
         ".git-credentials",
@@ -41,6 +49,7 @@ fn p01_secret_locations_are_denied_at_any_depth_and_the_allow_list_decides_the_r
         "keys.md",
         "docs/ssh.md",
         "envoy/main.rs",
+        "docs/tfstate.md",
     ] {
         record(
             &format!("P02 {fine} is allowed under allow-all"),
