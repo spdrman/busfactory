@@ -1,0 +1,4 @@
+{"type":"sync_complete","schema_version":1,"rig":"syn","sandbox":"syn-sb","sync":{}}
+{"type":"run_start","schema_version":1,"run_id":1,"rig":"syn","sandbox":"syn-sb","argv":["cargo","test"]}
+{"type":"stdout","data":"line\n"}
+{"type":"error","schema_version":1,"exit_code":125,"rig":"syn","sandbox":"syn-sb","error":{"code":"transport_error","message":"ssh closed"}}

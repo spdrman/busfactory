@@ -1,0 +1,17 @@
+# trademarks
+# queried 2026-12-29T05:09Z (UTC), read-only GET attempts, one per office
+
+$ curl -A "name-availability-check/1.0" 'https://tmsearch.uspto.gov/search/search-information'
+200 text/html 160952b
+
+$ curl -A "name-availability-check/1.0" 'https://branddb.wipo.int/en/quicksearch?by=brandName&v=rigyard'
+200 text/html; charset=utf-8 1749b
+
+$ curl -A "name-availability-check/1.0" 'https://euipo.europa.eu/eSearch/#basic/1+1+1+1/100+100+100+100/rigyard'
+curl: (56) Recv failure: Connection reset by peer
+000  0b
+
+$ curl -A "name-availability-check/1.0" 'https://ised-isde.canada.ca/cipo/trademark-search/srch?type=ExactWord&text=rigyard'
+200 text/html;charset=UTF-8 73645b
+
+None of these gave a result list: USPTO and WIPO returned a page shell for a script-driven app, EUIPO reset the connection, and the CIPO page only echoed the query text back (2 occurrences of "rigyard", no result rows). No trademark result was read. Trademark status is UNKNOWN until a person runs the searches by hand.

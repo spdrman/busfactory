@@ -1,0 +1,232 @@
+STAGE pin begin
+head=37fc3e412b4085fe1c1d673aaec9d5f329b06637
+tag_v0.11.3=37fc3e412b4085fe1c1d673aaec9d5f329b06637
+STAGE pin rc=0
+STAGE release_checksums begin
+x86_64-unknown-linux-musl published=f7ea3ac8fed91e6ee53fdfb336c614aa11dc66f6a634eb1791fdd7ed810df5b2 computed=f7ea3ac8fed91e6ee53fdfb336c614aa11dc66f6a634eb1791fdd7ed810df5b2 match=yes
+aarch64-unknown-linux-musl published=4d2f270ab4d01f9abb68c007fcae697a2154a022252baaf02fc5bba83c7f2fbe computed=4d2f270ab4d01f9abb68c007fcae697a2154a022252baaf02fc5bba83c7f2fbe match=yes
+aarch64-apple-darwin published=187537f110861135e91af0b08a176cc74b24af39b3b9122d64d5cce6053bc0e0 computed=187537f110861135e91af0b08a176cc74b24af39b3b9122d64d5cce6053bc0e0 match=yes
+x86_64-apple-darwin published=8a2eb4314b97913d4674d464ec05b1ad0da69e6ef65e0998acc4b1ef9e25b65f computed=8a2eb4314b97913d4674d464ec05b1ad0da69e6ef65e0998acc4b1ef9e25b65f match=yes
+offrig-v0.11.3-aarch64-apple-darwin.tar.gz: OK
+offrig-v0.11.3-aarch64-unknown-linux-musl.tar.gz: OK
+offrig-v0.11.3-x86_64-apple-darwin.tar.gz: OK
+offrig-v0.11.3-x86_64-unknown-linux-musl.tar.gz: OK
+STAGE release_checksums rc=0
+STAGE release_contents begin
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/LICENSE
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/README.md
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/bin/offrig
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/libexec/offrigd-linux-aarch64
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/libexec/offrigd-linux-x86_64
+rel/x/offrig-v0.11.3-x86_64-unknown-linux-musl/libexec/offrigd.sha256
+6c7fd3b6aac589c9545daad3ec9e9e7b7967de731972a9688cdb51f108c3025a  offrigd-linux-aarch64
+4f671691be7cad3cdb60030fc3daf132ffa55e1960f3628864d1ab56a930c20f  offrigd-linux-x86_64
+4f671691be7cad3cdb60030fc3daf132ffa55e1960f3628864d1ab56a930c20f  offrigd-linux-x86_64
+6c7fd3b6aac589c9545daad3ec9e9e7b7967de731972a9688cdb51f108c3025a  offrigd-linux-aarch64
+release client posthog host strings: 1
+STAGE release_contents rc=0
+STAGE build begin
+info: syncing channel updates for 1.99.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-10-15 for version 1.99.1 (58cf8f9c3 2026-10-13)
+info: downloading 3 components
+warn: the missing active toolchain `1.99.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Finished `release` profile [optimized] target(s) in 47.08s
+b22acc75c9770778e27e2cb178cfd87597994c4a35f69e816ef139ccd927c076  /work/target/release/offrig
+6a8cdbbfad9335e3a6a7ff6b1a3ac3e919a48c59977e228bd41eafe80f67356a  /work/target/release/offrigd
+source client posthog host strings: 1
+source client sentry ingest strings: 0
+STAGE build rc=0
+STAGE probe_client begin
+offrig 0.11.3 (protocol v1)
+Telemetry: disabled (do_not_track)
+  Usage analytics (PostHog): disabled
+  Error reporting (Sentry):  disabled
+  Anonymous ID:              (not initialized)
+  State file:                /tmp/ry03-offrig-job.RXP3Pl/home/.state/offrig/telemetry.json
+  Spool file:                /tmp/ry03-offrig-job.RXP3Pl/home/.cache/offrig/telemetry-queue.jsonl (0 pending)
+  Compile-time keys:         posthog=false, sentry=false
+Telemetry: disabled (not_configured)
+  Usage analytics (PostHog): disabled
+  Error reporting (Sentry):  disabled
+  Anonymous ID:              (not initialized)
+  State file:                /tmp/ry03-offrig-job.RXP3Pl/home/.state/offrig/telemetry.json
+  Spool file:                /tmp/ry03-offrig-job.RXP3Pl/home/.cache/offrig/telemetry-queue.jsonl (0 pending)
+  Compile-time keys:         posthog=false, sentry=false
+STAGE probe_client rc=0
+STAGE probe_no_fallback begin
+unknown-rig exit=125 marker_present=no
+{"type":"error","schema_version":1,"exit_code":125,"rig":"ry03-does-not-exist","sandbox":null,"error":{"code":"config_error","message":"unknown Rig `ry03-does-not-exist` (run `offrig rig ls` to list configured Rigs or `offrig rig add ry03-does-not-exist ...` to configure it)"}}
+docker-unreachable exit=125 marker_present=no
+{"type":"error","schema_version":1,"exit_code":125,"rig":"ry03-docker-gone","sandbox":null,"error":{"code":"daemon_unreachable","message":"Provider daemon unreachable: DOCKER_HOST=unix:///nonexistent/ry03.sock is unreachable (No such file or directory (os error 2))"}}
+{
+  "schema_version": 1,
+  "exit_code": 125,
+  "signal": null,
+  "duration_ms": 0,
+  "rig": "ry03-docker-gone",
+  "sandbox": null,
+  "sync": null,
+  "writeback": null,
+  "telemetry": {
+    "peak_memory_bytes": null,
+    "cpu_ms": null,
+    "oom_events": [],
+    "estimated_cost_usd": null
+  },
+  "error": {
+    "code": "daemon_unreachable",
+    "message": "Provider daemon unreachable: DOCKER_HOST=unix:///nonexistent/ry03.sock is unreachable (No such file or directory (os error 2))"
+  }
+}
+{"class": "OFFRIG_ERROR", "error_code": "config_error", "events": 1, "problems": [], "process_exit": 125, "terminal_exit": 125, "unparsable_lines": []}
+{"class": "OFFRIG_ERROR", "error_code": "daemon_unreachable", "events": 1, "problems": [], "process_exit": 125, "terminal_exit": 125, "unparsable_lines": []}
+0
+STAGE probe_no_fallback rc=0
+STAGE capability_probe begin
+uid=10001
+ls: cannot access '/var/run/docker.sock': No such file or directory
+ls: cannot access '/run/podman/podman.sock': No such file or directory
+/usr/bin/unshare
+unshare: unshare failed: Operation not permitted
+user namespace: refused
+touch: cannot touch '/sys/fs/cgroup/ry03-probe': Read-only file system
+cgroup tree: read-only or refused
+/usr/bin/ssh
+STAGE capability_probe rc=0
+STAGE loopback_real_worker begin
+client host: f17a1d2d3c47
+worker-err
+worker-out
+f17a1d2d3c47
+loopback exit=7
+loopback false exit=1
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+loopback cargo pass exit=0
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+fail_one --- FAILED
+
+failures:
+
+---- fail_one stdout ----
+
+thread 'fail_one' (1322) panicked at tests/matrix.rs:58:5:
+assertion `left == right` failed: ry03 expected failure
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fail_one
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test matrix`
+loopback cargo fail exit=101
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+RY03-IDENT hostname=f17a1d2d3c47
+RY03-IDENT osrelease=6.12.122+deb13-amd64
+RY03-IDENT pid1=docker-init
+RY03-IDENT dockerenv=true
+RY03-IDENT containerenv=false
+RY03-IDENT cwd=/tmp/ry03-offrig-job.RXP3Pl/fx
+RY03-IDENT uid=10001
+RY03-IDENT run_id=
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+loopback identity exit=0
+STAGE loopback_real_worker rc=0
+STAGE upstream_unit begin
+running 27 tests
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.20s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+STAGE upstream_unit rc=0
+STAGE upstream_integration begin
+running 14 tests
+test daemon_writeback_m3::daemon_client_idle_stop_serializes_concurrent_run_and_reconcile_retains_active_provider ... ok
+test daemon_writeback_m3::daemon_client_idle_stop_drains_before_self_exit_and_pushes_supervisor_headstart ... ok
+test daemon_writeback_m3::daemon_concurrent_cold_start_status_stop_and_two_tier_idle_exit ... ok
+test daemon_writeback_m3::daemon_warm_pool_reuse_invalidate_reconnect_and_fast_watched_index ... ok
+test fake_e2e::fake_provider_e2e_sync_fastpath_cwd_env_json_report_and_exit_codes ... ok
+test daemon_writeback_m3::writeback_mutations_nonzero_exit_signal_skip_ro_pull_conflict_124_and_e1_concurrent_runs ... ok
+test loopback::silent_child_is_killed_when_worker_session_closes ... ok
+test loopback::worker_session_roundtrip_over_real_offrigd_with_injected_preamble ... ok
+test sync_m3::sync_scope_honors_git_tracked_precedence_sync_include_jail_and_offrigignore ... ok
+test sync_m3::synthesize_git_view_handles_linked_worktrees_credentials_and_git_max_bytes ... ok
+test sync_m3::writeback_temp_artifacts_and_watched_symlink_escapes_are_excluded ... ok
+test daemon_writeback_m3::daemon_version_self_heal_busy_fallback_and_recreate_refusal ... ok
+test fake_e2e::m2_closest_fallback_drift_auto_update_isolated_recreate_and_all_subcommands ... ok
+test daemon_writeback_m3::daemon_client_idle_stop_backoff_disarms_and_explicit_stop_exits_immediately ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 8.09s
+STAGE upstream_integration rc=0
+STAGE upstream_failure_detail begin
+attempt 1
+thread 'daemon_writeback_m3::writeback_mutations_nonzero_exit_signal_skip_ro_pull_conflict_124_and_e1_concurrent_runs' (4247) panicked at crates/offrig/tests/integration/daemon_writeback_m3.rs:578:5:
+assertion `left == right` failed
+  left: "a-v1"
+ right: "a-v2"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test daemon_writeback_m3::writeback_mutations_nonzero_exit_signal_skip_ro_pull_conflict_124_and_e1_concurrent_runs ... FAILED
+
+failures:
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p offrig --test integration`
+attempt 2
+thread 'daemon_writeback_m3::writeback_mutations_nonzero_exit_signal_skip_ro_pull_conflict_124_and_e1_concurrent_runs' (4278) panicked at crates/offrig/tests/integration/daemon_writeback_m3.rs:578:5:
+assertion `left == right` failed
+  left: "a-v1"
+ right: "a-v2"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test daemon_writeback_m3::writeback_mutations_nonzero_exit_signal_skip_ro_pull_conflict_124_and_e1_concurrent_runs ... FAILED
+
+failures:
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p offrig --test integration`
+umask=0022 tmp_fs=overlayfs
+STAGE upstream_failure_detail rc=0
+STAGE upstream_failure_variants begin
+TMPDIR=/dev/shm/ry03-tmp fs=tmpfs
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.26s
+STAGE upstream_failure_variants rc=0

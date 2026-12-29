@@ -1,0 +1,7 @@
+# github-repo-search-rigyard-summary
+# queried 2026-12-29T05:09Z (UTC), read-only GET api.github.com/search/repositories?q=rigyard+in:name, fields picked out
+zz990099/Rigyard | Rigyard is a CLI for reproducible containerized development workflows. It orchestrates builds, images, containers, and multi-node debugging scenarios through declarative configuration. | Python | stars 1 | created 2026-09-12T02:48:32Z | pushed 2026-12-22T16:10:36Z
+richibinte26/rigyard-server | null | JavaScript | stars 0 | created 2026-12-12T12:48:03Z | pushed 2026-12-25T10:36:53Z
+yangatekane/the-rigyard-engineering | null | HTML | stars 0 | created 2022-02-21T12:34:39Z | pushed 2022-02-21T13:45:15Z
+richibinte26/rigyard-client | null | JavaScript | stars 0 | created 2026-12-12T12:50:30Z | pushed 2026-12-25T10:35:56Z
+rigyard/rig | null | TypeScript | stars 1 | created 2026-11-27T17:52:22Z | pushed 2026-12-28T19:14:00Z

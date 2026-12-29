@@ -1,0 +1,5 @@
+# fallback-names
+# queried 2026-12-29T05:09Z (UTC), read-only GET, one line per lookup: status code
+rigyardctl: crates.io api 404, npm 404, PyPI 404, Homebrew formula 404, GitHub account 404, GitHub repo-name search total 0
+rigyard-sched: crates.io api 404, npm 404, PyPI 404, Homebrew formula 404, GitHub account 404, GitHub repo-name search total 0
+yardrig: crates.io api 404, npm 404, PyPI 404, Homebrew formula 404, GitHub account 404, GitHub repo-name search total 0
