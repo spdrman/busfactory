@@ -592,6 +592,7 @@ dependencies = [
  "busfactory-core",
  "busfactory-depot-core",
  "busfactory-mcp",
+ "busfactory-rigyard-journal",
  "bytes",
  "clap",
  "futures-util",
@@ -831,6 +832,20 @@ dependencies = [
  "ulid",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "busfactory-rigyard-journal"
+version = "0.4.2"
+dependencies = [
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

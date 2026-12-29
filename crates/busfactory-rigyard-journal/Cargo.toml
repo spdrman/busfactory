@@ -1,0 +1,24 @@
+[package]
+name = "busfactory-rigyard-journal"
+description = "Rigyard's durable job, attempt and receipt journal: versioned records, outcome taxonomy, crash-safe SQLite storage and a read-only Depot import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+depot-import = []
+
+[dependencies]
+rusqlite = { version = "0.41", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
