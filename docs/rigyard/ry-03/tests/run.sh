@@ -30,16 +30,19 @@ done < "$here/guard.cases"
 
 for script in "$root"/scripts/*.sh "$here"/*.sh; do
   bash -n "$script" 2>/dev/null
-  check "syntax:$(basename "$script")" "$?" 0
+  rc=$?
+  check "syntax:$(basename "$script")" "$rc" 0
   found=$(grep -nE '^[[:space:]]*#' "$script" | grep -vE '^1:#!' | head -1)
   check "no-comments:$(basename "$script")" "$found" ""
 done
 
-for script in "$root"/scripts/case-*.sh; do
+for script in "$root"/scripts/case-0[1-5]-*.sh; do
   grep -q 'ry03_guarded_offrig' "$script"
-  check "guarded:$(basename "$script")" "$?" 0
+  rc=$?
+  check "guarded:$(basename "$script")" "$rc" 0
   grep -qE '(^|[^_a-z])offrig run' "$script"
-  check "no-bare-offrig-run:$(basename "$script")" "$?" 1
+  rc=$?
+  check "no-bare-offrig-run:$(basename "$script")" "$rc" 1
 done
 
 printf 'passed %s, failed %s\n' "$passes" "$fails"

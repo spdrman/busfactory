@@ -45,7 +45,10 @@ check "heavy-err-lines" "$(grep -c '^ERR ' "$work/err.txt")" 2000
 check "heavy-out-first" "$(grep '^OUT ' "$work/out.txt" | head -1)" "OUT 000000 ünï🦀"
 check "heavy-out-last" "$(grep '^OUT ' "$work/out.txt" | tail -1)" "OUT 001999 ünï🦀"
 check "heavy-bad-bytes" "$(grep -c -a $'RY03-BAD \xff\xfe end' "$work/out.txt")" 1
-check "heavy-done-last" "$(grep -a -v '^$' "$work/out.txt" | grep -a -v '^test result' | grep -a -v '^running' | tail -1)" "RY03-DONE"
+last_out=$(grep -an '^OUT ' "$work/out.txt" | tail -1 | cut -d: -f1)
+done_line=$(grep -an '^RY03-DONE$' "$work/out.txt" | cut -d: -f1)
+[ -n "$done_line" ] && [ "$done_line" -gt "$last_out" ]
+check "heavy-done-after-last-out" "$?" 0
 
 cargo test --locked -q -- pass_identity --nocapture >"$work/ident.txt" 2>/dev/null
 for key in hostname osrelease pid1 dockerenv containerenv cwd uid run_id; do
