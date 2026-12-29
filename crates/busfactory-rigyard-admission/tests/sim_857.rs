@@ -44,6 +44,10 @@ fn twenty_clients_on_two_slots_never_exceed_two_857() {
     let spec = phase(2, None);
     let out = run(&spec);
     print("two_slots", &out);
+    println!(
+        "two_slots longest wait by project: {}",
+        waits_by_project(&spec, &out)
+    );
     assert_clean(&spec, &out, 2);
     assert_eq!(out.max_running, 2);
     let again = run(&spec);
@@ -55,6 +59,10 @@ fn twenty_clients_on_one_slot_never_exceed_one_857() {
     let spec = phase(1, None);
     let out = run(&spec);
     print("one_slot", &out);
+    println!(
+        "one_slot longest wait by project: {}",
+        waits_by_project(&spec, &out)
+    );
     assert_clean(&spec, &out, 1);
     assert_eq!(out.max_running, 1);
     let again = run(&spec);
@@ -66,6 +74,10 @@ fn lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857()
     let spec = phase(2, Some((6, 1)));
     let out = run(&spec);
     print("reduce", &out);
+    println!(
+        "reduce longest wait by project: {}",
+        waits_by_project(&spec, &out)
+    );
     assert_clean(&spec, &out, 2);
     let lowered_at = out
         .log
@@ -122,6 +134,12 @@ fn a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857()
     let spec = stream_with_one_large(20);
     let out = run(&spec);
     print("large_among_small", &out);
+    let (waited, bound) = bound_for(&spec, &out, 1000);
+    println!(
+        "large job waited {waited} ticks, stated bound {bound}, aging {}",
+        spec.fairness.aging_ticks
+    );
+    assert!(waited <= bound);
     assert_eq!(out.resource_violations, 0);
     assert!(out.problems.is_empty());
     let waited = out.started[&1000] - out.submitted[&1000];
@@ -144,6 +162,10 @@ fn a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857()
 fn with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857() {
     let spec = stream_with_one_large(u64::MAX);
     let out = run(&spec);
+    println!(
+        "negative control, aging off: the large job started at tick {}, the stream ended at tick 199",
+        out.started[&1000]
+    );
     assert!(
         out.started[&1000] >= 200,
         "negative control: without aging it started at {}",

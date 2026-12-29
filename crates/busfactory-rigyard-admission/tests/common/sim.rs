@@ -215,40 +215,47 @@ pub fn print(title: &str, out: &Outcome) {
     );
 }
 
-pub fn bound_violations(spec: &Spec, out: &Outcome) -> Vec<String> {
+pub fn bound_for(spec: &Spec, out: &Outcome, id: u128) -> (u64, u64) {
     let longest = spec.jobs.iter().map(|j| j.ticks).max().unwrap_or(0);
     let aging = spec.fairness.aging_ticks;
-    let index: BTreeMap<u128, usize> = out
-        .submit_order
+    let submitted = out.submitted[&id];
+    let position = out.submit_order.iter().position(|j| *j == id).unwrap();
+    let ahead = out.submit_order[..position]
         .iter()
-        .enumerate()
-        .map(|(i, id)| (*id, i))
-        .collect();
-    let mut found = Vec::new();
-    for (&id, &submitted) in &out.submitted {
-        let Some(&started) = out.started.get(&id) else {
-            found.push(format!("job {id} never started"));
-            continue;
-        };
-        let ahead = out
-            .submit_order
-            .iter()
-            .filter(|&&other| index[&other] < index[&id])
-            .filter(|other| {
-                out.started
-                    .get(*other)
-                    .map_or(true, |&s| s >= submitted + aging)
-            })
-            .count() as u64;
-        let bound = aging + (ahead + 1) * longest;
-        if started - submitted > bound {
-            found.push(format!(
-                "job {id} waited {} ticks, bound {bound} (aging {aging}, ahead {ahead}, longest {longest})",
-                started - submitted
-            ));
+        .filter(|other| {
+            out.started
+                .get(*other)
+                .map_or(true, |&s| s >= submitted + aging)
+        })
+        .count() as u64;
+    let waited = out.started.get(&id).map_or(u64::MAX, |s| s - submitted);
+    (waited, aging.saturating_add((ahead + 1) * longest))
+}
+
+pub fn bound_violations(spec: &Spec, out: &Outcome) -> Vec<String> {
+    out.submit_order
+        .iter()
+        .filter_map(|&id| {
+            let (waited, bound) = bound_for(spec, out, id);
+            (waited > bound).then(|| format!("job {id} waited {waited} ticks, bound {bound}"))
+        })
+        .collect()
+}
+
+pub fn waits_by_project(spec: &Spec, out: &Outcome) -> String {
+    let mut worst: BTreeMap<&str, u64> = BTreeMap::new();
+    for job in &spec.jobs {
+        if let Some(started) = out.started.get(&job.id) {
+            let w = started - out.submitted[&job.id];
+            let e = worst.entry(job.who.project.as_str()).or_default();
+            *e = (*e).max(w);
         }
     }
-    found
+    worst
+        .iter()
+        .map(|(p, w)| format!("{p}={w}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn trace_20() -> Vec<SimJob> {

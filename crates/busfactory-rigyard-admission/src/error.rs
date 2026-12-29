@@ -6,6 +6,8 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("id: {0}")]
+    Id(#[from] uuid::Error),
     #[error("invalid: {0}")]
     Invalid(String),
     #[error("not found: {0}")]
