@@ -419,7 +419,13 @@ async fn ry03_r2_exit_codes_through_real_worker() {
                 String::from_utf8_lossy(&out[out.len().saturating_sub(120)..])
             ),
         );
-        if got != Some(want) || !bad.is_empty() {
+        let text = String::from_utf8_lossy(&out).to_string();
+        let content_ok = match name {
+            "cargo_pass" => text.contains("1 passed"),
+            "cargo_fail" => text.contains("1 failed"),
+            _ => true,
+        };
+        if got != Some(want) || !bad.is_empty() || !content_ok {
             failures.push(name);
         }
     }
@@ -683,13 +689,13 @@ async fn ry03_r2_disconnect_before_start() {
 }
 
 #[tokio::test]
-async fn ry03_r2_disconnect_mid_run() {
+async fn ry03_r2_inprocess_abort_mid_run() {
     let base = Base::new();
     let repo = make_repo(&base.path);
     let provider = provider_in(&base.path);
     let b = &base.path;
     let script = format!(
-        "cat /proc/$PPID/comm > {b}/ppid; pwd > {b}/pwd; echo $$ > {b}/pid; touch {b}/started; echo STARTED; sleep 2; touch {b}/after",
+        "touch {b}/started; echo STARTED; sleep 2; touch {b}/after",
         b = b.display()
     );
     let run = drive_with(
@@ -703,89 +709,205 @@ async fn ry03_r2_disconnect_mid_run() {
     )
     .await;
     assert!(run.res.is_none());
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    report(
+        "inprocess_abort_mid_run",
+        &format!(
+            "outcome={} command_started={} command_ran_to_the_end={}",
+            outcome(&run),
+            b.join("started").exists(),
+            b.join("after").exists()
+        ),
+    );
+}
+
+#[tokio::test]
+async fn ry03_r2_child_client() {
+    let Ok(dir) = std::env::var("RY03_CHILD_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let mode = std::env::var("RY03_CHILD_MODE").unwrap_or_default();
+    let repo = dir.join("repo");
+    let provider = provider_in(&dir);
+    let d = dir.display();
+    let script = if mode == "mid" {
+        format!(
+            "echo $$ > {d}/pid; cat /proc/$PPID/comm > {d}/ppid; pwd > {d}/pwd; touch {d}/started; sleep 3; touch {d}/after"
+        )
+    } else {
+        format!("head -c 100000000 /dev/zero > big.bin; echo new > small.txt; touch {d}/cmd-done")
+    };
+    let _ = drive(&provider, &repo, &["sh", "-c", &script]).await;
+}
+
+fn spawn_child(dir: &Path, mode: &str) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "ry03_rung2::ry03_r2_child_client",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("RY03_CHILD_DIR", dir)
+        .env("RY03_CHILD_MODE", mode)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+async fn wait_for(path: &Path, limit_ms: u64) -> bool {
     let mut waited = 0;
-    while !b.join("started").exists() && waited < 100 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    while !path.exists() && waited < limit_ms {
+        tokio::time::sleep(Duration::from_millis(1)).await;
         waited += 1;
     }
-    let started = b.join("started").exists();
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    path.exists()
+}
+
+fn processes_mentioning(dir: &Path) -> Vec<String> {
+    let needle = dir.to_string_lossy().to_string();
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let cmdline = fs::read(format!("/proc/{name}/cmdline")).unwrap_or_default();
+        if contains(&cmdline, needle.as_bytes()) {
+            found.push(format!("{name}:{}", comm_of(&name)));
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn ry03_r2_client_killed_mid_run() {
+    let base = Base::new();
+    let repo = make_repo(&base.path);
+    let provider = provider_in(&base.path);
+    drop(provider);
+    let b = &base.path;
+    let mut child = spawn_child(b, "mid");
+    let started = wait_for(&b.join("started"), 120_000).await;
+    child.kill().unwrap();
+    let _ = child.wait();
+    tokio::time::sleep(Duration::from_secs(6)).await;
     let ppid = fs::read_to_string(b.join("ppid")).unwrap_or_default();
     let pwd = fs::read_to_string(b.join("pwd")).unwrap_or_default();
     let pid = fs::read_to_string(b.join("pid")).unwrap_or_default();
     let alive = !pid.trim().is_empty() && Path::new(&format!("/proc/{}", pid.trim())).exists();
     let after = b.join("after").exists();
     report(
-        "disconnect_mid_run",
+        "client_killed_mid_run",
         &format!(
-            "outcome={} command_started={} parent_comm={:?} cwd_inside_client_worktree={} command_alive_3s_later={} completed_marker_present={}",
-            outcome(&run),
+            "command_started={} parent_comm={:?} cwd_inside_client_worktree={} command_alive_6s_after_client_kill={} ran_to_the_end={} processes_still_mentioning_the_run_dir={:?}",
             started,
             ppid.trim(),
             pwd.trim().starts_with(repo.to_str().unwrap()),
             alive,
-            after
+            after,
+            processes_mentioning(b)
         ),
     );
-    if started {
-        assert_eq!(ppid.trim(), "offrigd");
-        assert!(!pwd.trim().starts_with(repo.to_str().unwrap()));
-    }
+    assert!(started);
+    assert_eq!(ppid.trim(), "offrigd");
+    assert!(!pwd.trim().starts_with(repo.to_str().unwrap()));
     assert!(
         !after,
-        "the remote command finished after the client went away"
+        "the remote command ran to the end after the client was killed"
     );
     assert!(!alive);
 }
 
 #[tokio::test]
-async fn ry03_r2_disconnect_during_writeback() {
-    let base = Base::new();
-    let repo = make_repo(&base.path);
-    let provider = provider_in(&base.path);
-    let run = drive_with(
-        &provider,
-        &repo,
-        &base_args(),
-        &[
-            "sh",
-            "-c",
-            "head -c 30000000 /dev/zero > big.bin; echo new > small.txt; echo CMD-END",
-        ],
-        Trip::Sentinel,
-        b"CMD-END",
-        None,
-    )
-    .await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let wb_seen = run.log.iter().any(|e| matches!(e, Ev::Wb(..)));
-    let big = fs::metadata(repo.join("big.bin")).map(|m| m.len()).ok();
-    let small = fs::read_to_string(repo.join("small.txt")).ok();
-    let a = fs::read_to_string(repo.join("a.txt")).unwrap_or_default();
-    let leftovers: Vec<String> = fs::read_dir(&repo)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.contains("tmp") || n.contains("partial") || n.contains(".offrig"))
-        .collect();
+async fn ry03_r2_client_killed_during_writeback() {
+    let mut states = Vec::new();
+    let mut bad = 0;
+    for _ in 0..5 {
+        let base = Base::new();
+        let repo = make_repo(&base.path);
+        let b = &base.path;
+        let mut child = spawn_child(b, "wb");
+        let done = wait_for(&b.join("cmd-done"), 120_000).await;
+        child.kill().unwrap();
+        let _ = child.wait();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let big = fs::metadata(repo.join("big.bin")).map(|m| m.len()).ok();
+        let small = fs::read_to_string(repo.join("small.txt")).ok();
+        let a = fs::read_to_string(repo.join("a.txt")).unwrap_or_default();
+        let leftovers: Vec<String> = fs::read_dir(&repo)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| {
+                n != ".git"
+                    && n != ".gitignore"
+                    && n != "a.txt"
+                    && n != "big.bin"
+                    && n != "small.txt"
+            })
+            .collect();
+        let partial = matches!(big, Some(len) if len != 100_000_000);
+        if !done || partial || !leftovers.is_empty() || a != "a-v1" {
+            bad += 1;
+        }
+        states.push(format!(
+            "cmd_done={done} big={big:?} small={small:?} a={a:?} leftovers={leftovers:?}"
+        ));
+    }
     report(
-        "disconnect_during_writeback",
+        "client_killed_during_writeback",
+        &format!("runs=5 unsafe_states={bad} states={states:?}"),
+    );
+    assert_eq!(bad, 0);
+}
+
+#[tokio::test]
+async fn ry03_r2_two_lanes() {
+    let base = Base::new();
+    let lane_a = base.path.join("lane-a");
+    let lane_b = base.path.join("lane-b");
+    fs::create_dir_all(&lane_a).unwrap();
+    fs::create_dir_all(&lane_b).unwrap();
+    let repo_a = make_repo(&lane_a);
+    let repo_b = make_repo(&lane_b);
+    fs::write(repo_a.join("a.txt"), b"lane-A-dirty").unwrap();
+    fs::write(repo_b.join("a.txt"), b"lane-B-dirty").unwrap();
+    fs::write(repo_a.join("only-a.txt"), b"only-in-A").unwrap();
+    let provider = provider_in(&base.path);
+    let script_a = "sleep 0.3; cat a.txt; echo; ls; echo cwd=$PWD; echo made-by-a > made-by-a.txt";
+    let script_b = "sleep 0.3; cat a.txt; echo; ls; echo cwd=$PWD; echo made-by-b > made-by-b.txt";
+    let (ra, rb) = tokio::join!(
+        drive(&provider, &repo_a, &["sh", "-c", script_a]),
+        drive(&provider, &repo_b, &["sh", "-c", script_b])
+    );
+    let ta = String::from_utf8_lossy(&streams(&ra).0).to_string();
+    let tb = String::from_utf8_lossy(&streams(&rb).0).to_string();
+    let a_has_b = repo_a.join("made-by-b.txt").exists();
+    let b_has_a = repo_b.join("made-by-a.txt").exists();
+    report(
+        "two_lanes",
         &format!(
-            "outcome={} writeback_complete_seen={} local_big_bytes={:?} local_small={:?} a_txt={:?} temp_leftovers={:?}",
-            outcome(&run),
-            wb_seen,
-            big,
-            small,
-            a,
-            leftovers
+            "a_outcome={} b_outcome={} a_sees={:?} b_sees={:?} a_got_b_file={} b_got_a_file={} a_got_own={} b_got_own={}",
+            outcome(&ra),
+            outcome(&rb),
+            ta.lines().collect::<Vec<_>>(),
+            tb.lines().collect::<Vec<_>>(),
+            a_has_b,
+            b_has_a,
+            repo_a.join("made-by-a.txt").exists(),
+            repo_b.join("made-by-b.txt").exists()
         ),
     );
-    assert!(run.res.is_none());
-    assert_eq!(a, "a-v1");
-    assert!(leftovers.is_empty());
-    if let Some(len) = big {
-        assert_eq!(len, 30_000_000);
-    }
+    assert!(ta.contains("lane-A-dirty") && !ta.contains("lane-B-dirty"));
+    assert!(tb.contains("lane-B-dirty") && !tb.contains("lane-A-dirty"));
+    assert!(!tb.contains("only-a.txt"));
+    assert!(!a_has_b && !b_has_a);
 }
 
 #[tokio::test]

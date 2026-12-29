@@ -39,7 +39,7 @@ compile() {
 }
 
 mine() {
-  RY03_BASE=$1 cargo test --locked --manifest-path src/Cargo.toml -p offrig --test integration -- ry03_rung2 --nocapture --test-threads=1 2>&1 \
+  RY03_BASE=$1 cargo test --locked --manifest-path src/Cargo.toml -p offrig --test integration -- "$2" --nocapture --test-threads=1 2>&1 \
     | grep -E 'RY03R2\||^test |test result|panicked|left:|right:|assertion|^error' | cut -c1-900 | head -n 200
 }
 
@@ -53,7 +53,17 @@ upstream_writeback_repeat() {
 stage pin pin_checkout
 stage filesystems filesystems
 stage compile compile
-stage mine_tmp_overlay mine /tmp
-stage mine_dev_shm mine /dev/shm
-stage mine_tmp_again mine /tmp
+upwb_patch() {
+  sed -i 's/a-v2/a-v22/g' src/crates/offrig/tests/integration/daemon_writeback_m3.rs || return 1
+  git -C src diff --stat -- crates/offrig/tests/integration/daemon_writeback_m3.rs
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    cargo test --locked --manifest-path src/Cargo.toml -p offrig --test integration -- writeback_mutations_nonzero_exit 2>&1 \
+      | grep -E 'test result' | head -n 1
+  done
+}
+
+stage mine_tmp_overlay mine /tmp ry03_rung2
+stage mine_dev_shm mine /dev/shm ry03_r2_same_size
+stage mine_tmp_again mine /tmp ry03_rung2
 stage upstream_writeback_repeat upstream_writeback_repeat
+stage upstream_writeback_longer_content upwb_patch
