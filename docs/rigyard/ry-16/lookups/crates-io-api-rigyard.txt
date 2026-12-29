@@ -1,0 +1,9 @@
+# crates-io-api-rigyard
+# queried 2026-12-29T05:09Z (UTC), read-only GET, user agent "name-availability-check/1.0"
+$ curl -sS -A "name-availability-check/1.0" -D - 'https://crates.io/api/v1/crates/rigyard'
+HTTP/2 404 
+content-type: application/json
+server: Heroku
+date: Tue, 29 Dec 2026 05:09:51 GMT
+
+{"errors":[{"detail":"crate `rigyard` does not exist"}]}

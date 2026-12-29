@@ -1,0 +1,9 @@
+# npm-search-rigyard
+# queried 2026-12-29T05:09Z (UTC), read-only GET, user agent "name-availability-check/1.0"
+$ curl -sS -A "name-availability-check/1.0" -D - 'https://registry.npmjs.org/-/v1/search?text=rigyard&size=10'
+HTTP/2 200 
+date: Tue, 29 Dec 2026 05:09:52 GMT
+content-type: application/json
+server: cloudflare
+
+{"objects":[],"total":0,"time":"2026-12-29T05:09:52.184Z"}

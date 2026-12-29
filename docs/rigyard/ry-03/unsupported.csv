@@ -1,0 +1,13 @@
+id,combination,why,kind,harness_guard
+U01,"--tty / -t",PTY output merges stdout and stderr so the stream proof and the exit classification lose their inputs,INSPECTED,rejected
+U02,"-p / --port / -R / --reverse-port",forwards bind loopback on the client and keep a listener alive; nothing in a test run needs them,INSPECTED,rejected
+U03,"--isolated / --recreate",ephemeral sandbox deletion and reset semantics for snapshots are UNKNOWN,INSPECTED,rejected
+U04,"--secret NAME and -e KEY without a value",inherits or injects local secrets; transfer rules are RY-10's to define,INSPECTED,rejected
+U05,"no --rig or --rig local",resolves through config to the implicit local container rig; a rig name must always be explicit,INSPECTED,rejected
+U06,"_loopback",runs the command on the client through a local worker,INSPECTED,rejected
+U07,"shim install or the bare offrig <cmd> form",shim in auto mode falls back to the host and the bare form depends on the reserved subcommand list,INSPECTED,rejected
+U08,"--json or --json=summary or no --report-file",no per-event stream or no report file to classify,INSPECTED,rejected
+U09,"shell and mcp subcommands",interactive or agent-facing surfaces outside the proof,INSPECTED,rejected
+U10,"--conflict overwrite or keep-local",would hide the 124 case; only the default fail policy is proven,PROPOSED,constrained (the guard allows the flag so the case script can set it; RY-11 should pin fail)
+U11,"detached or reattached runs",no run id handle; a client crash kills the remote command,INSPECTED,not expressible
+U12,"non-loopback port bind",rejected by Offrig itself,INSPECTED,rejected by Offrig

@@ -1,0 +1,175 @@
+depot: packed 3296 files, 22745999 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3296 files, luggage a2c0caeaab7a457f5f8a322488dc7f4137a8c5615945fab592180269462d7f55
+depot: passenger 01a2c220-eb52-73fa-8127-aae35da15b5b
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded itoa v1.0.18
+  Downloaded proc-macro2 v1.0.107
+  Downloaded errno v0.3.14
+  Downloaded cfg_aliases v0.2.2
+  Downloaded dyn-clone v1.0.20
+  Downloaded cpufeatures v0.2.17
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded zmij v1.0.23
+  Downloaded version_check v0.9.5
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded thiserror-impl v2.0.21
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded fallible-iterator v0.3.0
+  Downloaded digest v0.10.7
+  Downloaded unicode-ident v1.0.27
+  Downloaded tempfile v3.27.0
+  Downloaded signal-hook v0.3.18
+  Downloaded uuid v1.29.2
+  Downloaded serde v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded fastrand v2.5.0
+  Downloaded bitflags v2.13.2
+  Downloaded serde_derive v1.0.230
+  Downloaded getrandom v0.4.3
+  Downloaded smallvec v1.16.5
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded schemars_derive v1.2.3
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded shlex v2.0.1
+  Downloaded generic-array v0.14.7
+  Downloaded thiserror v2.0.21
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded serde_json v1.0.157
+  Downloaded hashbrown v0.17.1
+  Downloaded rusqlite v0.41.1
+  Downloaded cc v1.11.1
+  Downloaded sha2 v0.10.9
+  Downloaded vcpkg v0.2.15
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded quote v1.0.47
+  Downloaded syn v3.0.9
+  Downloaded pkg-config v0.3.34
+  Downloaded foldhash v0.2.0
+  Downloaded ref-cast v1.0.27
+  Downloaded nix v0.31.3
+  Downloaded cfg-if v1.0.5
+  Downloaded rustix v1.1.6
+  Downloaded block-buffer v0.10.4
+  Downloaded crypto-common v0.1.7
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling cfg-if v1.0.5
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cc v1.11.1
+   Compiling vcpkg v0.2.15
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling bitflags v2.13.2
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde v1.0.230
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling thiserror v2.0.21
+   Compiling cfg_aliases v0.2.2
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling nix v0.31.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling errno v0.3.14
+   Compiling cpufeatures v0.2.17
+   Compiling smallvec v1.16.5
+   Compiling signal-hook v0.3.18
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling schemars v1.2.3
+   Compiling rusqlite v0.41.1
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.8
+   Compiling uuid v1.29.2
+   Compiling rustix v1.1.6
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c220-eb53-72b4-adfb-59acf96ffa03/src/crates/busfactory-rigyard-journal)
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c220-eb53-72b4-adfb-59acf96ffa03/src/crates/busfactory-rigyard-offrig)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.42s
+     Running tests/settle_order_861.rs (/tmp/depot/01a2c220-eb53-72b4-adfb-59acf96ffa03/target/debug/deps/settle_order_861-1728691a547179c4)
+
+running 4 tests
+test a_kill_between_the_handle_and_the_receipt_never_leaves_a_run_finished_without_a_receipt_861 ... FAILED
+test settle_child ... ok
+test the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861 ... FAILED
+test a_reader_that_sees_the_handle_finished_finds_the_receipt_861 ... FAILED
+
+failures:
+
+---- a_kill_between_the_handle_and_the_receipt_never_leaves_a_run_finished_without_a_receipt_861 stdout ----
+
+thread 'a_kill_between_the_handle_and_the_receipt_never_leaves_a_run_finished_without_a_receipt_861' panicked at crates/busfactory-rigyard-offrig/tests/settle_order_861.rs:141:5:
+kill at close:begin: the handle is Finished and the journal has no receipt
+kill at close:begin: after recovery the journal has 0 receipts, expected 1
+kill at close:begin: after recovery the handle is Finished with class None, expected Unknown with Unknown
+kill at close:after_receipt: the handle is Finished and the journal has no receipt
+kill at close:after_receipt: after recovery the journal has 0 receipts, expected 1
+kill at close:after_receipt: after recovery the handle is Finished with class None, expected Unknown with Unknown
+kill at close:after_update: the handle is Finished and the journal has no receipt
+kill at close:after_update: after recovery the journal has 0 receipts, expected 1
+kill at close:after_update: after recovery the handle is Finished with class None, expected Unknown with Unknown
+kill at close:before_commit: the handle is Finished and the journal has no receipt
+kill at close:before_commit: after recovery the journal has 0 receipts, expected 1
+kill at close:before_commit: after recovery the handle is Finished with class None, expected Unknown with Unknown
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861 stdout ----
+
+thread 'the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861' panicked at crates/busfactory-rigyard-offrig/tests/settle_order_861.rs:197:9:
+assertion `left == right` failed: run 0: wrapper stderr: the client could not be started: No such file or directory (os error 2)
+
+  left: 70
+ right: 0
+
+---- a_reader_that_sees_the_handle_finished_finds_the_receipt_861 stdout ----
+
+thread 'a_reader_that_sees_the_handle_finished_finds_the_receipt_861' panicked at crates/busfactory-rigyard-offrig/tests/settle_order_861.rs:170:5:
+assertion `left == right` failed: the handle said Finished before the receipt existed, 150 times in 150 runs
+  left: 150
+ right: 0
+
+
+failures:
+    a_kill_between_the_handle_and_the_receipt_never_leaves_a_run_finished_without_a_receipt_861
+    a_reader_that_sees_the_handle_finished_finds_the_receipt_861
+    the_restart_scenario_repeated_never_shows_finished_before_the_receipt_861
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test settle_order_861`
+depot: collecting: the command ended; waiting for its container to stop
+depot: failed
+depot: passenger 01a2c220-eb52-73fa-8127-aae35da15b5b ended failed 

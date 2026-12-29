@@ -1,0 +1,27 @@
+ok run --rig ry03 --json=stream --report-file out/r.json --no-daemon -- cargo test
+ok run --rig ry03 --json=stream --report-file out/r.json -- cargo test
+ok run --rig ry03 --json=stream --report-file out/r.json --no-daemon -e RY03_RUN_ID=abc -- cargo test
+ok run --rig ry03 --json=stream --report-file out/r.json --no-daemon --conflict fail -- cargo test
+ok run --rig ry03 --json=stream --report-file out/r.json --no-daemon -- cargo test -- -t --nocapture
+reject --rig ry03 --json=stream --report-file out/r.json -- cargo test
+reject run --json=stream --report-file out/r.json -- cargo test
+reject run --rig local --json=stream --report-file out/r.json -- cargo test
+reject run --rig --json=stream --report-file out/r.json -- cargo test
+reject _loopback -- cargo test
+reject run _loopback -- cargo test
+reject shim install
+reject shell --rig ry03
+reject mcp
+reject run --rig ry03 --json=stream --report-file out/r.json -t -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json --tty -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json -p 8080 -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json --port 8080 -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json -R 9000 -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json --isolated -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json --recreate -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json --secret TOKEN -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json -e HOME -- cargo test
+reject run --rig ry03 --json=summary --report-file out/r.json -- cargo test
+reject run --rig ry03 --json --report-file out/r.json -- cargo test
+reject run --rig ry03 --json=stream -- cargo test
+reject run --rig ry03 --json=stream --report-file out/r.json
