@@ -61,23 +61,6 @@ fn client_home() {
     });
 }
 
-fn git_root(root: &Path) {
-    for args in [
-        vec!["init", "--quiet", "."],
-        vec!["config", "user.email", "ry11@example.invalid"],
-        vec!["config", "user.name", "ry11"],
-        vec!["commit", "--quiet", "--allow-empty", "-m", "start"],
-    ] {
-        let status = Command::new("git")
-            .current_dir(root)
-            .args(&args)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    }
-}
-
 struct Spy {
     stop: Arc<AtomicBool>,
     handle: JoinHandle<BTreeSet<String>>,
@@ -119,7 +102,20 @@ fn run_real(
 ) -> (Lab, uuid::Uuid, i32, usize) {
     client_home();
     let mut lab = Lab::new(&[(rig, Mode::Absent, "m1")], 2);
-    git_root(&lab.root);
+    for args in [
+        vec!["init", "--quiet", "."],
+        vec!["config", "user.email", "ry11@example.invalid"],
+        vec!["config", "user.name", "ry11"],
+        vec!["commit", "--quiet", "--allow-empty", "-m", "start"],
+    ] {
+        let status = Command::new("git")
+            .current_dir(&lab.root)
+            .args(&args)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
     lab.adapter.offrig = client.to_path_buf();
     lab.adapter.pin = Pin {
         version: VERSION.into(),

@@ -27,6 +27,6 @@ Lines 1 and 3 against a real worker, and a real rig that disappears under a run:
 
 ## WRAPPER-CHECK
 
-No new fn, struct or const outside tests. In `tests/real_863.rs`: `Spy` (grouping of the stop flag and the thread handle), `spy` and `run_real` (reuse, two callers each), `given`, `sha_of`, `client_home` (reuse, 2 or more callers), `git_root` (one caller, kept because it is four git calls in a loop inside a helper that has to exist before the dispatch; inline if you prefer).
+No new fn, struct or const outside tests. In `tests/real_863.rs`: `Spy` (grouping of the stop flag and the thread handle), `spy` and `run_real` (reuse, two callers each), `given`, `sha_of`, `client_home` (reuse, 2 or more callers), the one-caller git setup is inlined into `run_real`.
 
 No UI, so no contrast figures. No benchmark or timed measurement was run.
