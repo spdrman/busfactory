@@ -64,7 +64,7 @@ No benchmark and no timed measurement. Nothing was sent upstream. No UI, so the 
 New real-worker facts from RY-03's rung 2 tests (docs/rigyard/ry-03/RUNG-2.md, jobs 01a2c357-53e3-7604-be32-aad8a8debd4f and 01a2c368-dd11-75c9-bf8d-bd44c587ab9a), the real client library against a real `offrigd`:
 
 - The client as its own process, killed with SIGKILL while the command runs: the command is gone within 6 s and does not reach its last line (the marker at its end was never written). Dropping the run future inside one process instead leaves the command running to the end. So only a wrapper process that owns the Offrig child can cancel, which is what this design has.
-- Killed during write-back, 5 runs: nothing written back, no partial file, no leftover. This is one more "unknown outcome" shape for the table: the command finished, its results did not arrive.
+- Killed during write-back: nothing written back in any run, but 5 of 20 review reruns (01a2c3ae-59e5-76d7-839a-d3f45b50f357: 1 of 5, 01a2c3b3-4587-7229-a908-e062d0d5ab73: 4 of 15) left a hidden staging file `.offrig-writeback-stage.<pid>.<n>` in the client's worktree, so "no leftover" holds only for the first runs. The wrapper has to clean those up (or the attempt stays dirty) after a kill. This is one more "unknown outcome" shape for the table: the command finished, its results did not arrive.
 - Write-back can drop a same-size edit made inside one timestamp tick of the sync, silently. An attempt that ends Finished must not mean "outputs arrived": the receipt compares output digests from the rig side.
 
 No verdict in acceptance.csv changes. Lines 1 and 4 stay UNPROVEN: no network partition and no Rigyard wrapper in the loop with a real worker.
