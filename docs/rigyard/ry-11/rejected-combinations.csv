@@ -17,7 +17,7 @@ pin,binary_missing,the pinned path is not a readable file,nothing to verify,a_mi
 pin,pin_mismatch,a binary whose sha256 differs from the pin,an unpinned or modified binary is never executed,a_binary_with_one_extra_byte_is_refused_and_never_executed_863
 pin,version_mismatch,a binary that hashes right but reports another version,the pin names a version and a checksum together,a_binary_that_hashes_right_but_reports_another_version_is_refused_863
 wrapper,rig_mismatch,a --rig flag or argv rig that is not the rig in the persisted intent,the destination is fixed before launch and checked by the process that launches,the_wrapper_refuses_a_rig_that_is_not_the_one_in_the_persisted_intent_863
-job,staging_refused,a worktree with a secret shaped value or a link that leaves it or a required input the deny list holds back,the rig only ever gets a staged copy and the copy is never built from something unsafe,a_symlink_that_leaves_the_worktree_is_refused_before_launch_862
+job,staging_refused,a worktree with a secret shaped value or a link that leaves it or a required input the deny list holds back or a git repository above the staged copy,the rig only ever gets a staged copy and the copy is never built from something unsafe,a_symlink_that_leaves_the_worktree_is_refused_before_launch_862
 argv,bare_or_shim_form,the shim and the bare offrig form,the shim in auto mode and the bare form can fall back to the host,rejects_bare_or_shim_form
 argv,loopback,offrig _loopback,runs the command on the client through a local worker,rejects_loopback
 argv,shell_or_mcp,offrig shell and offrig mcp,interactive and server surfaces have no run to track,rejects_shell_or_mcp

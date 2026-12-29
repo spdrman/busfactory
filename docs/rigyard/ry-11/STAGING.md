@@ -13,8 +13,8 @@ Dispatch used to hand the client the worktree itself. It now hands it a staged c
 - `stage` only built a manifest. Nothing wrote a directory from it, so there was nothing to hand to a client. Added `materialize` (copies each entry and refuses a file whose digest changed after the scan).
 - `Staged`, `Entry` and `Kind` were not serializable, so a restarted Rigyard could not find the base of an attempt. They now derive serde, and the manifest is a file.
 - `apply` took a list of changes but nothing produced one from a directory. Added `diff`, which also skips Offrig's own `.offrig-writeback-stage.*` leftovers so they never travel into the worktree.
-- Not fixed: `apply` writes its temporary files (`.<name>.rigyard-<pid>-<n>`) inside the worktree for the atomic rename, so a SIGKILL of Rigyard itself between the temp write and the rename can leave one there. UNPROVEN, no test covers it.
-- Not fixed: the staged copy has no `.git`, so what a real Offrig does with a project root without `.git` is UNKNOWN. Empty directories are not staged.
+- Not fixed: `apply` writes its temporary files (`.<name>.rigyard-<pid>-<n>`) inside the worktree for the atomic rename, so a SIGKILL of Rigyard itself between the temp write and the rename can leave one there. It's untracked and not ignored, so `git add -A` would commit it; its content is rig output that already passed the scan, so it's mess, not a leak. Worse: `apply` renames one file at a time, so a kill or a rename error after the first rename leaves a half-applied write-back with no record of it. A temp can only live outside the worktree on the same filesystem, because rename can't cross one: the work dir when its device matches the worktree's, else the repository's git dir, plus a sweep of stale temp names at the next write-back. PROPOSED, UNPROVEN, no test covers it.
+- The staged copy has no `.git`. Read in the pinned source (`WorktreeLayout::discover` in crates/offrig/src/sync/mod.rs at 37fc3e4): Offrig takes the nearest folder above its cwd that has a `.git` as the project root, and only treats the cwd as a standalone non-git worktree when there is none. So a work dir under any repository (a dotfiles repo in the home folder, a work dir inside the project) would make Offrig sync that repository instead of the copy. Dispatch now refuses with `staging_refused` when a folder above the copy holds a `.git`. Without one, a tool that needs git on the rig (`git status`, `git describe`, a build script that reads the repo, a verification step that runs git) finds no repository: UNPROVEN until a real worker runs, and a fresh `git init` in the copy is PROPOSED (write-back would then have to skip `.git`). Empty directories are not staged.
 
 ## Existing tests that changed, and why
 
@@ -33,6 +33,22 @@ Dispatch used to hand the client the worktree itself. It now hands it a staged c
 - `Plan.relative` replaces `Plan.cwd`, same field count.
 - Test and fixture items: `local_effect_files` (reuse, 2 callers), `copy_tree` (recursive), `leave_offrig_stage` (reuse, 2 callers), `put`, `below`, `synced`, `staged`, `entries`, `lab` (reuse).
 
+## Review (security seat)
+
+Two holes I found and fixed, red first (red 56610ff0, job 01a2c3fb-1019-70be-9e37-ba2b1174cbec, 2 of 9 staging tests failing; fix da858453):
+
+- A link that climbs out of the worktree and comes back in, like `../root/.env` or more `..` than the path is deep followed by the worktree's own path, resolved inside the worktree and was staged as is. In the copy under `work/<attempt>/stage` the same target points somewhere else, the second one straight back at the real worktree's `.env`. `escapes` now also refuses a target whose `..` goes above the worktree at any point.
+- A `.git` above the copy (see above), refused now.
+
+New tests besides those two: every deny-listed location by case and depth (14 of them, plus names with a dash and a newline), a file that changes, appears or is swapped for a link after the scan, and for write-back a conflict with both versions kept, a user edit the rig did not touch, a delete plus a rename plus a mode change, and the size limit. With the deny list switched off (a mutant in the same job) the two deny tests fail, so they bite.
+
+Not covered, said plainly: a hard link to a file outside the worktree is staged like any file and only the content scan stands in the way (refusing hard links would break pnpm stores); names the deny list doesn't know, like `prod.env`, `secrets.env`, a bare `credentials`, `.yarnrc.yml` or `kubeconfig`, pass when the allow-list lets them (adding `**/*.env` and `**/credentials` is PROPOSED); write-back limits bytes but not the number of files.
+
 ## Verdicts
 
-See the PR description. Everything that ran is rung 3 (the fake client). A real Offrig worker does not exist in the depot (#879, #882).
+Everything that ran is rung 3 (the fake client). A real Offrig worker does not exist in the depot (#879, #882).
+
+- #862 line 1, no canary on the rig: PASS at rung 3 for Rigyard as built, UNPROVEN against a real worker.
+- #855 line 6, same-size edit: FAIL for a real worker (INSPECTED). The loss happens on the rig: at write-back the worker skips a file whose size and mtime equal the stat it took after writing it (offrigd sync.rs L741-L744, recorded in `build_recorded_state`), so the edit never reaches the staged copy, and the digest compare of the copy against the manifest has nothing to see. The rung 3 test shows something narrower: an edit that did arrive in the copy with its size and timestamp kept is still written back, so Rigyard doesn't add a second loss of its own. What could close the gap, none of it done: end the remote command with a touch of every file in the sandbox so the worker has to hash each one, or have the wrapper print rig side digests and compare them to the copy, marking the attempt incomplete on a mismatch.
+- #861, kill in write-back: PASS at rung 3, the leftover lands in the copy and is never written back, and a killed client is never written back at all. UNPROVEN with the real client.
+- #863 lines 1 and 3: TESTED at rung 3, UNPROVEN with a real worker.
