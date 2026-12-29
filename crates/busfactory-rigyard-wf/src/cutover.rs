@@ -257,7 +257,124 @@ pub fn cutover(run: &mut Run, to: Owner, admit: &Path) -> Result<String, String>
     let text = serde_json::to_string_pretty(&journal).map_err(|e| e.to_string())?;
     write_atomic(&journal_file(state), text.as_bytes())?;
     run.mark("journal written");
-    match go(run, &mut ledger, &journal, admit) {
+    let outcome = (|| -> Result<String, (bool, String)> {
+        ledger
+            .set_closed(true, now())
+            .map_err(|e| early(e.to_string()))?;
+        run.mark("ledger closed to new starts");
+        owner::write(
+            state,
+            &Custody {
+                owner: to.other(),
+                generation: journal.base,
+                draining: true,
+            },
+        )
+        .map_err(early)?;
+        run.mark("owner marked draining");
+        let end = Instant::now() + run.drain_wait;
+        loop {
+            holders::sweep(state, &mut ledger, "");
+            let tick = now();
+            let running: Vec<String> = holders::list(state)
+                .into_iter()
+                .filter(|holder| {
+                    holder.is_alive()
+                        && matches!(
+                            ledger.status(holder.job, holder.attempt, tick),
+                            Ok(Status::Admitted(_))
+                        )
+                })
+                .map(|holder| format!("{} for {}", holder.what, holder.project))
+                .collect();
+            let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
+            let native = match (to, runtime) {
+                (Owner::Rigyard, Some(dir)) => {
+                    fs::read_dir(PathBuf::from(dir).join("wave-factory")).map_or(0, |entries| {
+                        entries
+                            .filter_map(Result::ok)
+                            .filter(|entry| {
+                                entry.file_name().to_string_lossy().starts_with("slot-")
+                            })
+                            .filter(|entry| {
+                                File::open(entry.path()).is_ok_and(|slot| {
+                                    matches!(slot.try_lock(), Err(TryLockError::WouldBlock))
+                                })
+                            })
+                            .count()
+                    })
+                }
+                _ => 0,
+            };
+            if running.is_empty() && native == 0 {
+                break;
+            }
+            if Instant::now() >= end {
+                return Err(early(format!(
+                "drain: after {} s, {} still hold a Rigyard slot ({}) and {} still hold a native slot",
+                run.drain_wait.as_secs(),
+                running.len(),
+                running.join(", "),
+                native
+            )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        run.mark("drained");
+        match to {
+            Owner::Rigyard => {
+                for kept in &journal.projects {
+                    if switch::is_on(state, &kept.root.to_string_lossy()) {
+                        continue;
+                    }
+                    switch::enable(state, run.machine_toml, &kept.root, admit).map_err(early)?;
+                    run.mark(&format!("settings switched on for {}", kept.root.display()));
+                }
+            }
+            Owner::Native => {
+                let tick = now();
+                for holder in holders::list(state) {
+                    if matches!(
+                        ledger.status(holder.job, holder.attempt, tick),
+                        Ok(Status::Queued(_) | Status::Ready)
+                    ) {
+                        let _ = ledger.cancel(holder.job, holder.attempt, tick);
+                    }
+                }
+                run.mark("queued tickets cancelled");
+            }
+        }
+        let generation = ledger
+            .claim_generation(now())
+            .map_err(|e| early(e.to_string()))?;
+        let tick = now();
+        for held in ledger.active().map_err(|e| early(e.to_string()))? {
+            let _ = ledger.release(&held.reservation_id, tick);
+        }
+        run.mark("generation claimed, stale reservations released");
+        owner::write(
+            state,
+            &Custody {
+                owner: to,
+                generation,
+                draining: false,
+            },
+        )
+        .map_err(early)?;
+        run.mark("owner switched");
+        finish(run, &mut ledger, &journal).map_err(|why| (true, why))?;
+        Ok(format!(
+        "admission on this computer is now owned by {to}: generation {} to {generation}, {} project(s) {}",
+        journal.base,
+        journal.projects.len(),
+        if to == Owner::Rigyard {
+            "switched on"
+        } else {
+            "switched off"
+        }
+    ))
+    })();
+    match outcome {
         Ok(report) => Ok(report),
         Err((false, why)) => match restore(run, &mut ledger, &journal) {
             Ok(done) => Err(format!("{why}; rolled back: {done}")),
@@ -269,128 +386,6 @@ pub fn cutover(run: &mut Run, to: Owner, admit: &Path) -> Result<String, String>
             "{why}. The owner is already switched; `rigyard-wf cutover --recover` finishes it"
         )),
     }
-}
-
-fn go(
-    run: &mut Run,
-    ledger: &mut Ledger,
-    journal: &Journal,
-    admit: &Path,
-) -> Result<String, (bool, String)> {
-    let state = run.state;
-    let to = journal.to;
-    ledger
-        .set_closed(true, now())
-        .map_err(|e| early(e.to_string()))?;
-    run.mark("ledger closed to new starts");
-    owner::write(
-        state,
-        &Custody {
-            owner: to.other(),
-            generation: journal.base,
-            draining: true,
-        },
-    )
-    .map_err(early)?;
-    run.mark("owner marked draining");
-    let end = Instant::now() + run.drain_wait;
-    loop {
-        holders::sweep(state, ledger, "");
-        let tick = now();
-        let running: Vec<String> = holders::list(state)
-            .into_iter()
-            .filter(|holder| {
-                holder.is_alive()
-                    && matches!(
-                        ledger.status(holder.job, holder.attempt, tick),
-                        Ok(Status::Admitted(_))
-                    )
-            })
-            .map(|holder| format!("{} for {}", holder.what, holder.project))
-            .collect();
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
-        let native = match (to, runtime) {
-            (Owner::Rigyard, Some(dir)) => fs::read_dir(PathBuf::from(dir).join("wave-factory"))
-                .map_or(0, |entries| {
-                    entries
-                        .filter_map(Result::ok)
-                        .filter(|entry| entry.file_name().to_string_lossy().starts_with("slot-"))
-                        .filter(|entry| {
-                            File::open(entry.path()).is_ok_and(|slot| {
-                                matches!(slot.try_lock(), Err(TryLockError::WouldBlock))
-                            })
-                        })
-                        .count()
-                }),
-            _ => 0,
-        };
-        if running.is_empty() && native == 0 {
-            break;
-        }
-        if Instant::now() >= end {
-            return Err(early(format!(
-                "drain: after {} s, {} still hold a Rigyard slot ({}) and {} still hold a native slot",
-                run.drain_wait.as_secs(),
-                running.len(),
-                running.join(", "),
-                native
-            )));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    run.mark("drained");
-    match to {
-        Owner::Rigyard => {
-            for kept in &journal.projects {
-                if switch::is_on(state, &kept.root.to_string_lossy()) {
-                    continue;
-                }
-                switch::enable(state, run.machine_toml, &kept.root, admit).map_err(early)?;
-                run.mark(&format!("settings switched on for {}", kept.root.display()));
-            }
-        }
-        Owner::Native => {
-            let tick = now();
-            for holder in holders::list(state) {
-                if matches!(
-                    ledger.status(holder.job, holder.attempt, tick),
-                    Ok(Status::Queued(_) | Status::Ready)
-                ) {
-                    let _ = ledger.cancel(holder.job, holder.attempt, tick);
-                }
-            }
-            run.mark("queued tickets cancelled");
-        }
-    }
-    let generation = ledger
-        .claim_generation(now())
-        .map_err(|e| early(e.to_string()))?;
-    let tick = now();
-    for held in ledger.active().map_err(|e| early(e.to_string()))? {
-        let _ = ledger.release(&held.reservation_id, tick);
-    }
-    run.mark("generation claimed, stale reservations released");
-    owner::write(
-        state,
-        &Custody {
-            owner: to,
-            generation,
-            draining: false,
-        },
-    )
-    .map_err(early)?;
-    run.mark("owner switched");
-    finish(run, ledger, journal).map_err(|why| (true, why))?;
-    Ok(format!(
-        "admission on this computer is now owned by {to}: generation {} to {generation}, {} project(s) {}",
-        journal.base,
-        journal.projects.len(),
-        if to == Owner::Rigyard {
-            "switched on"
-        } else {
-            "switched off"
-        }
-    ))
 }
 
 fn finish(run: &mut Run, ledger: &mut Ledger, journal: &Journal) -> Result<(), String> {
