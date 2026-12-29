@@ -1,0 +1,530 @@
+{
+ "clients": [
+  {
+   "client": "c01",
+   "jobs": [
+    {
+     "job": "c01-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c01-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 4
+    },
+    {
+     "job": "c01-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 4
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c02",
+   "jobs": [
+    {
+     "job": "c02-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 9
+    },
+    {
+     "job": "c02-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 9
+    },
+    {
+     "job": "c02-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c03",
+   "jobs": [
+    {
+     "job": "c03-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c03-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 2
+    },
+    {
+     "job": "c03-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 4
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c04",
+   "jobs": [
+    {
+     "job": "c04-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 12
+    },
+    {
+     "job": "c04-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 9
+    },
+    {
+     "job": "c04-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 12
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c05",
+   "jobs": [
+    {
+     "job": "c05-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 3
+    },
+    {
+     "job": "c05-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 3
+    },
+    {
+     "job": "c05-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 3
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c06",
+   "jobs": [
+    {
+     "job": "c06-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 12
+    },
+    {
+     "job": "c06-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 12
+    },
+    {
+     "job": "c06-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c07",
+   "jobs": [
+    {
+     "job": "c07-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 3
+    },
+    {
+     "job": "c07-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 3
+    },
+    {
+     "job": "c07-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 2
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c08",
+   "jobs": [
+    {
+     "job": "c08-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 6
+    },
+    {
+     "job": "c08-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 12
+    },
+    {
+     "job": "c08-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c09",
+   "jobs": [
+    {
+     "job": "c09-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c09-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 4
+    },
+    {
+     "job": "c09-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 3
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c10",
+   "jobs": [
+    {
+     "job": "c10-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 6
+    },
+    {
+     "job": "c10-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 6
+    },
+    {
+     "job": "c10-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 6
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c11",
+   "jobs": [
+    {
+     "job": "c11-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c11-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 3
+    },
+    {
+     "job": "c11-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 4
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c12",
+   "jobs": [
+    {
+     "job": "c12-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 9
+    },
+    {
+     "job": "c12-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 9
+    },
+    {
+     "job": "c12-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 6
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c13",
+   "jobs": [
+    {
+     "job": "c13-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 2
+    },
+    {
+     "job": "c13-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 3
+    },
+    {
+     "job": "c13-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 2
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c14",
+   "jobs": [
+    {
+     "job": "c14-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 6
+    },
+    {
+     "job": "c14-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 12
+    },
+    {
+     "job": "c14-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c15",
+   "jobs": [
+    {
+     "job": "c15-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c15-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 2
+    },
+    {
+     "job": "c15-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 4
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c16",
+   "jobs": [
+    {
+     "job": "c16-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 9
+    },
+    {
+     "job": "c16-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 6
+    },
+    {
+     "job": "c16-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 12
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c17",
+   "jobs": [
+    {
+     "job": "c17-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 3
+    },
+    {
+     "job": "c17-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 2
+    },
+    {
+     "job": "c17-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 4
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c18",
+   "jobs": [
+    {
+     "job": "c18-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 12
+    },
+    {
+     "job": "c18-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 6
+    },
+    {
+     "job": "c18-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  },
+  {
+   "client": "c19",
+   "jobs": [
+    {
+     "job": "c19-1",
+     "mem_mb": 1024,
+     "step": "check",
+     "ticks": 4
+    },
+    {
+     "job": "c19-2",
+     "mem_mb": 1024,
+     "step": "test",
+     "ticks": 2
+    },
+    {
+     "job": "c19-3",
+     "mem_mb": 1024,
+     "step": "test-all",
+     "ticks": 3
+    }
+   ],
+   "project": "A"
+  },
+  {
+   "client": "c20",
+   "jobs": [
+    {
+     "job": "c20-1",
+     "mem_mb": 3072,
+     "step": "check",
+     "ticks": 12
+    },
+    {
+     "job": "c20-2",
+     "mem_mb": 3072,
+     "step": "test",
+     "ticks": 12
+    },
+    {
+     "job": "c20-3",
+     "mem_mb": 3072,
+     "step": "test-all",
+     "ticks": 9
+    }
+   ],
+   "project": "B"
+  }
+ ],
+ "fixture_digests": {
+  "large": "18ba173fcb64c4e2be65de9453c1bbbb4d71ed3b0b39bfadc6667bc0769f653b",
+  "small": "e948f8ff081105513b30c4b7876b41e034edad7d692fdc0469318a6d93de8278"
+ },
+ "name": "rigyard-ry01-20-client-trace",
+ "phases": {
+  "one_slot": {
+   "limit": 1
+  },
+  "reduce": {
+   "after_jobs_done": 6,
+   "limit": 2,
+   "lower_to": 1
+  },
+  "two_slots": {
+   "limit": 2
+  }
+ },
+ "pins": {
+  "depot_commit": "a773aaf17ece85e9f49323e526e1b73f50576d1f",
+  "python": "3.11",
+  "toolchain": "1.89.0"
+ },
+ "projects": {
+  "A": {
+   "crates": 3,
+   "fixture": "small",
+   "mem_mb": 1024,
+   "ticks": [
+    2,
+    3,
+    4
+   ]
+  },
+  "B": {
+   "crates": 12,
+   "fixture": "large",
+   "mem_mb": 3072,
+   "ticks": [
+    6,
+    9,
+    12
+   ]
+  }
+ },
+ "seed": 20261228
+}

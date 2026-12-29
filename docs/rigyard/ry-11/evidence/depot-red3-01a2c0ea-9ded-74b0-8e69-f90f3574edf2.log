@@ -1,0 +1,55 @@
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0ea-9ded-74b0-8e69-f91007a6d6f5/src/crates/busfactory-rigyard-offrig)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.16s
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0ea-9ded-74b0-8e69-f91007a6d6f5/src/crates/busfactory-rigyard-offrig)
+warning: variable does not need to be mutable
+   --> crates/busfactory-rigyard-offrig/tests/dispatch_863.rs:291:10
+    |
+291 |     let (mut lab, attempt) = replay("unreachable", "ry03-docker-gone", 13, recorded);
+    |          ----^^^
+    |          |
+    |          help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` on by default
+
+warning: `busfactory-rigyard-offrig` (test "dispatch_863") generated 1 warning (run `cargo fix --test "dispatch_863"` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.81s
+     Running tests/dispatch_863.rs (/tmp/depot/01a2c0ea-9ded-74b0-8e69-f91007a6d6f5/target/debug/deps/dispatch_863-9c1255c066ae6a5f)
+
+running 2 tests
+test the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863 ... FAILED
+test the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863 ... FAILED
+
+failures:
+
+---- the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863 stdout ----
+
+thread 'the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863' panicked at crates/busfactory-rigyard-offrig/tests/dispatch_863.rs:269:5:
+assertion `left == right` failed: unreachable
+  left: 0
+ right: 10
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863 stdout ----
+
+thread 'the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863' panicked at crates/busfactory-rigyard-offrig/tests/dispatch_863.rs:269:5:
+assertion `left == right` failed: unknown rig
+  left: 0
+ right: 10
+
+
+failures:
+    the_recorded_real_client_error_for_an_unknown_rig_ends_rejected_863
+    the_recorded_real_client_error_for_an_unreachable_engine_ends_rejected_863
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.32s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test dispatch_863`
+     Running tests/unsupported_863.rs (/tmp/depot/01a2c0ea-9ded-74b0-8e69-f91007a6d6f5/target/debug/deps/unsupported_863-fc06a4bc32fcf5cb)
+
+running 1 test
+test a_job_the_ledger_placed_on_another_host_is_not_sent_to_the_rig_it_named_863 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.36s
+
+error: 1 target failed:
+    `-p busfactory-rigyard-offrig --test dispatch_863`
