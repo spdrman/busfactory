@@ -11,7 +11,7 @@ pub mod transcript;
 mod compact;
 pub mod done;
 
-pub use budget::Budgets;
+pub use budget::{Budgets, RunCost};
 pub use compact::{AutoTransfer, ModelCompactor};
 pub use fallback::Fallback;
 pub use loop_::{

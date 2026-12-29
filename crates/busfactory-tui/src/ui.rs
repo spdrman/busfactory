@@ -1047,6 +1047,9 @@ pub struct Ui {
     /// The depot screen's state (#421).
     pub depot: crate::depot::Depot,
     pub telemetry: crate::telemetry_screen::TelemetryScreen,
+    /// One tab per Journey (#800), and a counter that moves when they have to be drawn again.
+    pub tabs: crate::journeys::Tabs,
+    pub tabs_rev: u64,
 }
 
 /// What a frame was drawn from, to tell whether the next one would differ.
@@ -1069,6 +1072,7 @@ struct State {
     toast: Option<String>,
     depot: u64,
     telemetry: u64,
+    tabs: u64,
 }
 
 impl Ui {
@@ -1117,6 +1121,8 @@ impl Ui {
             draws: 0,
             depot: crate::depot::Depot::default(),
             telemetry: crate::telemetry_screen::TelemetryScreen::default(),
+            tabs: crate::journeys::Tabs::default(),
+            tabs_rev: 0,
         }
     }
 
@@ -1194,6 +1200,7 @@ impl Ui {
                 .as_deref()
                 .filter(|m| *m == "telemetry")
                 .map_or(0, |_| self.telemetry.rev()),
+            tabs: self.tabs_rev,
         };
         if !self.animating {
             state.chrome.tick = chrome.tick / crate::prompt::BLINK_TICKS;
@@ -1225,8 +1232,28 @@ impl Ui {
         };
         let mut drawn = None;
         let mut cuts = Vec::new();
+        let mut below = (!self.tabs.is_empty()).then(|| {
+            Buffer::empty(Rect {
+                y: 1,
+                height: size.height.saturating_sub(1),
+                ..Rect::new(0, 0, size.width, size.height)
+            })
+        });
         term.draw(|f| {
-            let buf = f.buffer_mut();
+            let whole = f.buffer_mut();
+            if below.is_some() {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                self.tabs.render(whole.area, whole, &self.theme, now_ms);
+                if self.theme.ascii {
+                    glyphs::sweep(whole);
+                }
+                if self.tabs.selected() != crate::journeys::Selected::Main {
+                    return;
+                }
+            }
+            let buf = below.as_mut().unwrap_or(whole);
             drawn = Some(render(buf, &scene));
             if chrome.modal.as_deref() == Some("telemetry") {
                 let full = buf.area;
@@ -1262,6 +1289,12 @@ impl Ui {
                 }
                 if self.theme.ascii {
                     glyphs::sweep(buf);
+                }
+            }
+            if let Some(below) = &below {
+                let whole = f.buffer_mut();
+                for at in below.area.positions() {
+                    whole[at] = below[at].clone();
                 }
             }
         })?;

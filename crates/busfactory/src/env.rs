@@ -11,7 +11,7 @@ use busfactory_core::BusfactoryError;
 pub fn apply_limits(
     cfg: &mut Config,
     get: impl Fn(&str) -> Option<String>,
-) -> Result<(), BusfactoryError> {
+) -> Result<Option<f64>, BusfactoryError> {
     let number = |var: &str| -> Result<Option<u32>, BusfactoryError> {
         match get(var).filter(|v| !v.trim().is_empty()) {
             None => Ok(None),
@@ -38,10 +38,9 @@ pub fn apply_limits(
         }
         cfg.limits.max_concurrent_shifts = n;
     }
-    // The most one shift may cost, in dollars: how `busfactory mcp --allow run` passes the budget that is
-    // left to the run it starts.
+    let mut max_cost_usd = None;
     if let Some(v) = get("BUSFACTORY_MAX_COST_USD").filter(|v| !v.trim().is_empty()) {
-        cfg.limits.max_cost_usd = v
+        let usd = v
             .trim()
             .parse::<f64>()
             .ok()
@@ -51,8 +50,10 @@ pub fn apply_limits(
                     "BUSFACTORY_MAX_COST_USD={v}: want a positive number"
                 ))
             })?;
+        cfg.limits.max_cost_usd = usd;
+        max_cost_usd = Some(usd);
     }
-    Ok(())
+    Ok(max_cost_usd)
 }
 
 /// The outcome for the transfer: `--outcome`, else `BUSFACTORY_OUTCOME` (it answers the outcome prompt

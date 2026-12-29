@@ -78,8 +78,10 @@ Event schema (one JSON object per line, `type` discriminated, same names as `Msg
 {"type":"InstructorSpoke","checkpoint":"before_plan","advice":"plan skips auth","tokens_read":122000}
 {"type":"PermissionNeeded","id":"01JC…","run":"01JC…","tool":"bash","input":{"command":"cargo test"}}
 {"type":"ShiftFinished","run":"01JC…","status":"completed","turns":7,"usage":{"input_tokens":41200,"output_tokens":3100,"cost_usd":0.19},"summary":"…"}
-{"type":"SessionEnd","session":"01JC…","exit_code":0,"transfer":"thoughts/shared/transfers/general/2026-11-07_23-52_review.yaml"}
+{"type":"SessionEnd","session":"01JC…","exit_code":0,"transfer":"thoughts/shared/transfers/general/2026-11-07_23-52_review.yaml","cost_usd":0.19}
 ```
+
+`cost_usd` of `SessionEnd` is what the whole run cost: the lead, the drivers it started and the live CLIs.
 
 Without `--json`, `run` prints the lead's text to stdout as it streams and the final summary, with tool calls as one-line notices on stderr.
 
@@ -100,6 +102,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | 6 | a tool was denied or blocked and the run could not proceed | `Denied` |
 | 7 | interrupted (SIGINT/SIGTERM, `Ctrl+c` twice) | `Interrupted` |
 | 8 | token or cost budget exceeded | `Budget` |
+| 9 | the journey of `route run` or `route resume` needs a person | `NeedsPerson` |
 | 10 | the lead run ended `Failed`, `Partial` or `Cancelled` | `Run` |
 | 11 | `doctor` found problems | |
 | 12 | `driver validate`, `route validate`, or `route plan`, `diff`, `manifest` or `export` found errors (the route gets no plan) | |
@@ -121,6 +124,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | `route diff` | `{same, a, b, changes:[{path, a, b}]}`, `a` and `b` the two plan hashes |
 | `route manifest` | `journey-manifest.json`, `docs/schemas/route/journey-manifest-v2.json` (always JSON) |
 | `route export` | `{dir, files, diff, hash}`, or `{written}` with `--apply` |
+| `route ps` | `[{journey, route, state, waits:[{stop, reason}]}]`, `waits` being the stops that need an approval |
 | `account list` | `[{name, provider, label, auth:"keyring|env|file|none", default_model, status}]` |
 | `account test` | `{name, ok, label, org, models:[..], latency_ms}` or `{name, ok:false, error:{kind, message}}` |
 | `session list` | `[{id, started_at, ended_at, topic, runs, outcome, cost_usd}]` |

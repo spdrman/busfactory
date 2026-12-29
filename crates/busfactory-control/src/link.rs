@@ -55,7 +55,7 @@ fn token(dir: &Path, id: &str, owner: u32) -> io::Result<String> {
 /// library does not offer them yet, so a tokio stream borrows a duplicate of the descriptor for
 /// the question; the throwaway runtime is shut down in the background, which is allowed even
 /// inside the server's own runtime.
-fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .build()?;

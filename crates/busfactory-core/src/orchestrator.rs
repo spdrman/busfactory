@@ -237,6 +237,7 @@ struct Inner {
 }
 
 pub struct Orchestrator {
+    pub live: std::sync::OnceLock<Arc<crate::live::Journeys>>,
     limits: Limits,
     tx: mpsc::Sender<Msg>,
     inner: Mutex<Inner>,
@@ -249,10 +250,15 @@ fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 impl Orchestrator {
     pub fn new(limits: Limits, tx: mpsc::Sender<Msg>) -> Arc<Self> {
         Arc::new(Self {
+            live: std::sync::OnceLock::new(),
             limits,
             tx,
             inner: Mutex::new(Inner::default()),
         })
+    }
+
+    pub(crate) fn clis(&self) -> u32 {
+        self.live.get().map_or(0, |j| j.clis() as u32)
     }
 
     pub fn limits(&self) -> &Limits {
@@ -350,6 +356,11 @@ impl Orchestrator {
             count("done"),
             count("failed"),
         );
+        if let Some(journeys) = self.live.get() {
+            journeys
+                .other_shifts
+                .store(running as usize, std::sync::atomic::Ordering::Relaxed);
+        }
         let mut g = lock(&self.inner);
         g.tally = Tally {
             active: running,
@@ -404,9 +415,10 @@ impl Orchestrator {
         again: Option<ShiftId>,
     ) -> Result<(ShiftId, Option<oneshot::Receiver<Waited>>), String> {
         let l = &self.limits;
+        let clis = self.clis();
         let mut g = lock(&self.inner);
         let pending = g.pending.len() as u32;
-        if g.tally.active + g.tally.queued + pending >= l.max_concurrent_shifts {
+        if g.tally.active + g.tally.queued + pending + clis >= l.max_concurrent_shifts {
             return Err(format!(
                 "concurrent shift limit reached ({})",
                 l.max_concurrent_shifts

@@ -11,6 +11,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+mod destination;
+mod queue;
+
+pub use queue::Exporter;
+
 /// Where to send, set by the user. `endpoint` is the full OTLP/HTTP traces URL, for a collector
 /// usually `http://host:4318/v1/traces`. `headers` carry auth (Langfuse takes a basic-auth header).
 #[derive(Clone)]

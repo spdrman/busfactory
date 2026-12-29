@@ -171,6 +171,10 @@ fn reported(v: &Value, name: &str, unit: &str, source: &str) -> Metric {
 }
 
 impl Normalizer {
+    pub fn stop_result(&mut self, completed: bool) {
+        self.last_result_error = Some(!completed);
+    }
+
     /// A normaliser whose ids come from `ids`, so a writer resuming a run orders after the earlier one.
     pub fn with_ids(attempt: AttemptRef, ids: EventIds) -> Self {
         Self {

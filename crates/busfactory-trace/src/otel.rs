@@ -91,7 +91,7 @@ fn nanos(ts: &str) -> Option<u64> {
     secs.checked_mul(1_000_000_000)?.checked_add(ns)
 }
 
-fn span_id(run: Uuid, kind: &str, key: &[&str]) -> [u8; 8] {
+pub(crate) fn span_id(run: Uuid, kind: &str, key: &[&str]) -> [u8; 8] {
     let mut h = Sha256::new();
     h.update(run.as_bytes());
     h.update(kind.as_bytes());
@@ -102,7 +102,7 @@ fn span_id(run: Uuid, kind: &str, key: &[&str]) -> [u8; 8] {
     h.finalize()[..8].try_into().expect("8 of 32 bytes")
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

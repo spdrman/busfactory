@@ -140,6 +140,7 @@ fn exit_codes_follow_06_section_3() {
         (ProviderError::new(ProviderErrorKind::Server, "x").into(), 5),
         (BusfactoryError::Denied("x".into()), 6),
         (BusfactoryError::Interrupted, 7),
+        (BusfactoryError::NeedsPerson(String::new()), 9),
         (BusfactoryError::Budget("x".into()), 8),
         (
             ShiftError {

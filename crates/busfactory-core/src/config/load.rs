@@ -4,7 +4,7 @@
 //! hold it: a syntax or type error, a `key = "..."` under `auth`, and unknown keys (warnings).
 //! The merge works on the TOML tables before they become a `Config`: tables merge, arrays
 //! replace, `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]` and `tools.depot_local` come from the
-//! user file only, and the `[hooks]` arrays and `tools.depot_switchboard` concatenate.
+//! user file only, as does `limits.max_project_entries`, and the `[hooks]` arrays and `tools.depot_switchboard` concatenate.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -188,6 +188,10 @@ fn merge(user: Table, project: Table) -> Table {
                 }
                 deep(&mut out, key, Value::Table(tools));
             }
+            ("limits", Value::Table(mut limits)) => {
+                limits.remove("max_project_entries");
+                deep(&mut out, key, Value::Table(limits));
+            }
             ("hooks", Value::Table(hooks)) => {
                 let slot = out
                     .entry("hooks")
@@ -242,12 +246,15 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
                     find_line(&text, "control").unwrap_or(1)
                 ));
             }
-            if t.get("tools").and_then(|v| v.get("depot_local")).is_some() {
-                warnings.push(format!(
-                    "{}:{}: tools.depot_local is user-only, ignored here",
-                    path.display(),
-                    find_line(&text, "tools.depot_local").unwrap_or(1)
-                ));
+            for (table, key) in [("tools", "depot_local"), ("limits", "max_project_entries")] {
+                if t.get(table).and_then(|v| v.get(key)).is_some() {
+                    let key = format!("{table}.{key}");
+                    warnings.push(format!(
+                        "{}:{}: {key} is user-only, ignored here",
+                        path.display(),
+                        find_line(&text, &key).unwrap_or(1)
+                    ));
+                }
             }
             table = merge(table, t);
             warnings.extend(w);

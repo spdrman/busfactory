@@ -466,6 +466,13 @@
               "string",
               "null"
             ]
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       }

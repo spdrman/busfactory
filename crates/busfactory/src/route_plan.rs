@@ -54,7 +54,7 @@ fn read(path: &Path) -> Result<String, BusfactoryError> {
     std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))
 }
 
-fn drivers(g: &Global) -> Result<IndexMap<DriverName, DriverDef>, BusfactoryError> {
+pub(crate) fn drivers(g: &Global) -> Result<IndexMap<DriverName, DriverDef>, BusfactoryError> {
     Ok(crate::driver_cmd::Env::load(g)?.discover(g)?.drivers)
 }
 
@@ -87,7 +87,7 @@ fn refuse(g: &Global, path: &Path, errors: &[Problem]) -> u8 {
 }
 
 /// Compiles `target`. `Err(code)` is a route that got no plan, already reported.
-fn plan_of(
+pub(crate) fn plan_of(
     g: &Global,
     target: &str,
     drivers: &IndexMap<DriverName, DriverDef>,

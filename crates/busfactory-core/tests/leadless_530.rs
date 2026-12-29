@@ -623,3 +623,47 @@ async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
     assert_eq!(listed_as(&rig, a, "completed").await.journal, Some(first));
     assert_eq!(listed_as(&rig, b, "completed").await.journal, Some(second));
 }
+
+#[tokio::test]
+async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stops() {
+    use busfactory_core::route::compile::compile;
+    use busfactory_core::route::{durable, Route};
+    const LIVE: &str = "[live]\n[approvals]\nrequired_for = [\"repo_read\"]\n[[stop]]\nid = \"a\"\ndriver = \"general\"\nruntime = \"cli.claude\"\nlive = true\nprompt = \"x\"\n";
+    let r = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    let wf = Route::parse("att", LIVE).unwrap();
+    let plan = compile(&wf, LIVE, &drivers(), &Redactor::new()).unwrap();
+    let id = {
+        let run = durable::Run::create(&r.dir.path().join("runs"), &plan).unwrap();
+        run.journey_id()
+    };
+    let stop = CancellationToken::new();
+    for answer in [vec![], vec![("a".to_owned(), false)]] {
+        let why = r.tool.resume_without_lead(id, &answer, &stop).unwrap_err();
+        assert!(why.contains("an attached client does not"), "{why}");
+        let command = format!(
+            "Stop a needs a person at a keyboard: busfactory route resume {id} --approve a"
+        );
+        assert!(why.contains(&command), "{why}");
+    }
+    let runs = r.dir.path().join("runs");
+    std::fs::write(runs.join(id.to_string()).join("headless"), "").unwrap();
+    let both = || {
+        let attached = r.tool.resume_without_lead(id, &[], &stop).unwrap_err();
+        [attached, r.tool.carry_on(id, &stop).unwrap_err()]
+    };
+    let command = format!(
+        "Stop a needs a person at a keyboard: busfactory route resume {id} --headless --approve a"
+    );
+    for why in both() {
+        assert!(why.contains("went on headless"), "{why}");
+        assert!(why.contains(&command), "{why}");
+        assert!(!why.contains("with y"), "{why}");
+    }
+    let by = "me".to_owned();
+    let mut run = durable::Run::open(&runs, id).unwrap();
+    run.apply(durable::Input::Cancel { by }).unwrap();
+    drop(run);
+    for why in both() {
+        assert!(why.contains("is cancelled, so nothing is left"), "{why}");
+    }
+}

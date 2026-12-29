@@ -92,6 +92,7 @@ A day in the life: I run `ticket=$(busfactory depot submit --profile build -- ca
 | Gate | A condition or a permission a Journey has to pass | `gate` entries in a route file |
 | Approval | A person saying yes at a Gate | the permission modal |
 | Route Bundle | A Route packed to share | `route_pack`, `route_install` |
+| Live CLI | An interactive `claude` process in a terminal that busfactory owns, working on one Stop Attempt ([design](spec/live-clis.md)) | `live = true` on a stop, `cli` in the CLI journal |
 | Journey Manifest | What is needed to reproduce a Journey | `route_manifest` |
 | Timetable | A recurring schedule for starting a Route | `busfactory timetable ...`, `[[timetable]]`, `timetable_print` |
 | Logbook | The continuity notes inside one session. It is not a raw log | `busfactory logbook ...`, `/logbook`, `logbooks/`, `logbook_show` |

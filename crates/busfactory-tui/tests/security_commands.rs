@@ -53,6 +53,7 @@ fn with_env<T>(f: impl FnOnce(&Env) -> T) -> T {
         mcp: true,
         account_names: &accounts,
         attached_routes: &[],
+        without_lead: &[],
     })
 }
 

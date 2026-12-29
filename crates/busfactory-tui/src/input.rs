@@ -109,6 +109,8 @@ pub struct Context {
     pub routes: Vec<String>,
     /// The routes whose every step is `runtime = "attached"` (#529).
     pub attached_routes: Vec<String>,
+    /// Those and the ones with live stops (#800).
+    pub without_lead: Vec<String>,
     /// The rows of `/route list`, broken files included.
     pub route_rows: Vec<String>,
     /// Every run, oldest first, with its driver (the `@target` of a command).
@@ -272,11 +274,15 @@ impl Context {
             .filter(|w| matches!(get(w, "error"), None | Some(Value::Null)))
             .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let attached_routes = route_values
-            .iter()
-            .filter(|w| matches!(get(w, "all_attached"), Some(Value::Bool(true))))
-            .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
-            .collect();
+        let marked = |mark: &str| {
+            route_values
+                .iter()
+                .filter(|w| matches!(get(w, mark), Some(Value::Bool(true))))
+                .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
+                .collect()
+        };
+        let attached_routes = marked("all_attached");
+        let without_lead = marked("without_lead");
         let runs: Vec<(ShiftId, String)> = g
             .read_key(SHIFTS_ORDER)
             .map_or(&[][..], as_list)
@@ -333,6 +339,7 @@ impl Context {
             drivers,
             routes,
             attached_routes,
+            without_lead,
             route_rows,
             runs,
             states,
@@ -356,6 +363,7 @@ impl Context {
             mcp: true,
             account_names: &self.account_names,
             attached_routes: &self.attached_routes,
+            without_lead: &self.without_lead,
         }
     }
 

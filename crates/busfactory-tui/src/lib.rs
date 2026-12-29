@@ -13,6 +13,7 @@ pub mod flowview;
 pub mod glyphs;
 pub mod hit;
 pub mod input;
+pub mod journeys;
 pub mod keys;
 pub mod layout;
 pub mod prompt;

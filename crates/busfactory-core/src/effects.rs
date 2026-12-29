@@ -150,7 +150,8 @@ impl Effects {
         // oldest first), so taking no more than the free slots keeps the limit.
         let num = |k: &str, of: &str| graph.read_key(k).and_then(|v| get(v, of)).and_then(as_i64);
         let room = num(LIMITS, "max_concurrent_shifts").unwrap_or(8)
-            - num(ORCH_COUNTS, "running").unwrap_or(0);
+            - num(ORCH_COUNTS, "running").unwrap_or(0)
+            - self.wired.as_ref().map_or(0, |w| i64::from(w.orch.clis()));
         for v in read(ORCH_RUNNABLE).iter().take(room.max(0) as usize) {
             if let Some(spec) = spawn_spec(v) {
                 found.push((format!("shift:{}", spec.shift).into(), Effect::Spawn(spec)));

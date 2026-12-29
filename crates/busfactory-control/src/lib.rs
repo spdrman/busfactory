@@ -15,10 +15,14 @@
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
+mod journey;
+#[cfg(unix)]
 mod link;
 
 #[cfg(unix)]
 pub use endpoint::Endpoint;
+#[cfg(unix)]
+pub use journey::{JourneyClient, JourneyLink, Operator};
 #[cfg(unix)]
 pub use link::Link;
 
@@ -102,7 +106,10 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
         match std::fs::symlink_metadata(d) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 use std::os::unix::fs::DirBuilderExt;
-                std::fs::DirBuilder::new().mode(0o700).create(d)?;
+                match std::fs::DirBuilder::new().mode(0o700).create(d) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    made => made?,
+                }
             }
             Err(e) => return Err(e),
             Ok(_) => {}

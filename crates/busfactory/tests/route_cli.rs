@@ -163,7 +163,7 @@ fn a_gate_that_blocks_ends_the_chain_early() {
         Text("I stopped"), Stop(EndTurn),
     ]"#;
     let out = run(h, script, &["--route", "fix", "login fails"]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(10), "{}", stderr(&out));
     let lines = ndjson(&out);
     assert_eq!(started(&lines), ["lead", "explore", "plan"]);
     let last = lines

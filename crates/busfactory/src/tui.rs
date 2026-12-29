@@ -123,6 +123,8 @@ pub fn options(
         stops: None,
         remote_kick: None,
         attach_pool: None,
+        live: None,
+        ending: None,
         leadless: None,
         journals: Some(paths.state.join("route-runs")),
         project: Some(env.cwd.clone()),
@@ -447,6 +449,15 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
     let mut opts = opts;
     opts.stops = ctx.attached_stops.take();
     opts.attach_pool = ctx.attach_pool.take();
+    opts.live = ctx.journeys.clone();
+    if let Some(mut signals) = ctx.signals.take() {
+        let ending = tokio_util::sync::CancellationToken::new();
+        opts.ending = Some(ending.clone());
+        rt.spawn(async move {
+            while signals.recv().await != crate::signals::Signal::Stop {}
+            ending.cancel();
+        });
+    }
     // What the runs the orchestrator starts say arrives here, and the first prompt starts the
     // lead through the launcher like any other run.
     opts.msgs = ctx.rx.take();
@@ -591,7 +602,10 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
                 let run = *lead
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(mail) = run.and_then(|r| o.mailbox(r)) {
+                let beside = route_tool.clone().filter(|t| t.runs_beside(name));
+                if let Some(tool) = beside {
+                    tool.run_without_lead(name, input, &session_stop);
+                } else if let Some(mail) = run.and_then(|r| o.mailbox(r)) {
                     let call = serde_json::json!({"name": name, "input": input});
                     let _ = mail.try_send(ShiftMail::Call {
                         tool: "route".into(),
@@ -654,7 +668,29 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
             error: String::new(),
         });
     }
+    #[cfg(unix)]
+    debug_assert!(
+        !busfactory_supervisor::pty::ScreenBuffer::any_yet(),
+        "the terminal UI installs its panic hook before the first screen buffer"
+    );
     let ran = rt.block_on(busfactory_tui::app::run(app, opts));
+    if let Some(journeys) = &ctx.journeys {
+        let going = |j: &busfactory_core::live::Journey| {
+            let ended = |s: &busfactory_core::live::CliState| {
+                matches!(s, busfactory_core::live::CliState::Ended { .. })
+            };
+            j.clis.values().filter(|c| !ended(&c.state)).count()
+        };
+        let clis: usize = journeys.snapshot().values().map(going).sum();
+        if clis > 0 {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "busfactory: stopping {clis} live CLIs, which can take a few seconds"
+            );
+        }
+        rt.block_on(journeys.quit());
+    }
     stop.cancel();
     if let Some(orch) = &ctx.orch {
         orch.cancel_all();

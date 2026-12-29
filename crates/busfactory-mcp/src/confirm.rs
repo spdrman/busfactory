@@ -32,7 +32,11 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{json, Value};
 
+use busfactory_core::driver::{DriverDef, Role};
 use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
+use busfactory_core::route;
+use busfactory_core::route::cost_words::{stops_once, CostOf};
+use busfactory_core::tools::effective_tools;
 
 use crate::Server;
 
@@ -182,7 +186,7 @@ impl Server {
             properties["max_cost_usd"] = json!({
                 "type": "number",
                 "title": "Cost cap (USD)",
-                "description": format!("The most this run may spend, at most {cap} USD."),
+                "description": format!("{} {cap} USD is the highest limit you can give.", self.cost_holds(tool, args)),
                 "minimum": 0,
                 "maximum": cap,
             });
@@ -260,14 +264,12 @@ impl Server {
         own.map(str::to_owned)
     }
 
-    /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
-    /// result and names the user's choice.
     pub fn confirmation_check(
         &self,
         tool: &str,
         args: &Value,
         answer: &ElicitResult,
-    ) -> Result<(), String> {
+    ) -> Result<Option<f64>, String> {
         match answer.action {
             ElicitationAction::Accept => {}
             ElicitationAction::Decline => {
@@ -286,22 +288,62 @@ impl Server {
                 false => "the name typed in the confirmation is not the route's name, so nothing was written or started".into(),
             });
         }
-        if let Some(cap) = self
-            .confirm
-            .config
-            .run_cap_usd
-            .filter(|_| cost_capped(tool))
-        {
-            let cost = content
-                .and_then(|c| c.get("max_cost_usd"))
-                .and_then(Value::as_f64);
-            if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
-                return Err(format!(
-                    "the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started"
-                ));
+        self.confirmed_cost(tool, content.and_then(|c| c.get("max_cost_usd")))
+    }
+
+    fn cost_holds(&self, tool: &str, args: &Value) -> String {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let runs = self.runs.as_ref();
+        let resumed = text("journey_id").parse().ok().zip(runs);
+        let plan = match tool {
+            "route_run" => {
+                let dirs = route::dirs(&self.project, Some(&self.config));
+                let found = route::list(&dirs)
+                    .into_iter()
+                    .find(|f| f.name == text("name"));
+                found.and_then(|found| {
+                    let parsed = route::Route::parse(&found.name, found.text.as_ref()?).ok()?;
+                    self.plan_for(&parsed, found.text.as_ref()?).ok()
+                })
             }
+            _ => resumed.and_then(|(id, runs)| runs.plan_of(id)),
+        };
+        let starts_no_route = |def: &DriverDef| {
+            let tools = effective_tools(def, Role::Lead, 0, true, 0);
+            !tools.allow.iter().any(|allowed| allowed.tool == "route")
+        };
+        let alone = tool == "driver_run"
+            && self.drivers().is_ok_and(|all| {
+                let def = all
+                    .drivers
+                    .iter()
+                    .find(|(name, _)| name.as_str() == text("name"));
+                def.is_some_and(|(_, def)| starts_no_route(def))
+            });
+        let of = match &plan {
+            Some(plan) => CostOf::Run {
+                plan,
+                headless: resumed.is_some_and(|(id, runs)| runs.is_headless(id)),
+            },
+            None if alone => CostOf::OneDriver,
+            None => CostOf::Unknown,
+        };
+        let mut says = stops_once("this", &of);
+        if tool == "journey_resume" {
+            says.push_str(" What was spent before the resume doesn't count for it.");
         }
-        Ok(())
+        self.redactor.redact(&says).into_owned()
+    }
+
+    fn confirmed_cost(&self, tool: &str, typed: Option<&Value>) -> Result<Option<f64>, String> {
+        let cap = self.confirm.config.run_cap_usd;
+        let Some(cap) = cap.filter(|_| cost_capped(tool)) else {
+            return Ok(None);
+        };
+        let typed = typed.and_then(Value::as_f64);
+        typed.filter(|usd| *usd > 0.0 && *usd <= cap).map(Some).ok_or_else(|| {
+            format!("the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started")
+        })
     }
 
     /// The `2026-07-28` first leg: the form and a sealed `requestState`.
@@ -336,7 +378,7 @@ impl Server {
         client: Option<&Implementation>,
         state: &str,
         answers: Option<&InputResponses>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<f64>, String> {
         let nonce = self
             .confirm
             .codec
@@ -362,18 +404,13 @@ impl Server {
         self.confirmation_check(tool, args, &answer)
     }
 
-    /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
-    /// the whole answer (`input_required`, or an `isError` result that says why).
-    ///
-    /// A client that did not declare `elicitation` is never asked, and a client that did is refused
-    /// when the form can't name the target. A call to a tool that is off is let through (the `-32602` for that comes from `call`).
     pub(crate) async fn confirm(
         &self,
         request: &CallToolRequestParams,
         context: &RequestContext<RoleServer>,
         client: Option<&Implementation>,
         addr: Option<SocketAddr>,
-    ) -> Option<CallToolResponse> {
+    ) -> Result<Option<f64>, CallToolResponse> {
         let tool = request.name.as_ref();
         if !self.confirm.config.elicit
             || !gated(tool)
@@ -383,11 +420,11 @@ impl Server {
                 .iter()
                 .any(|t| t.name == tool)
         {
-            return None;
+            return Ok(None);
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
         if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            return None;
+            return Ok(None);
         }
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
@@ -403,7 +440,7 @@ impl Server {
                 false,
                 started.elapsed(),
             );
-            return Some(CallToolResponse::from(CallToolResult::error(vec![
+            return Err(CallToolResponse::from(CallToolResult::error(vec![
                 ContentBlock::text(
                     "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), so nothing was written or started",
                 ),
@@ -416,7 +453,9 @@ impl Server {
         let verdict = if stateless {
             match request.request_state.as_deref() {
                 None => {
-                    let asked = self.confirmation_ask(tool, &args, client)?;
+                    let Some(asked) = self.confirmation_ask(tool, &args, client) else {
+                        return Ok(None);
+                    };
                     self.audit.record(
                         client,
                         addr,
@@ -428,7 +467,7 @@ impl Server {
                         true,
                         started.elapsed(),
                     );
-                    return Some(CallToolResponse::InputRequired(asked));
+                    return Err(CallToolResponse::InputRequired(asked));
                 }
                 Some(state) => self.confirmation_resume(
                     tool,
@@ -447,24 +486,19 @@ impl Server {
                 )),
             }
         };
-        match verdict {
-            Ok(()) => None,
-            Err(why) => {
-                self.audit.record(
-                    client,
-                    addr,
-                    "confirm/refused",
-                    Some(tool),
-                    None,
-                    None,
-                    &args,
-                    false,
-                    started.elapsed(),
-                );
-                Some(CallToolResponse::from(CallToolResult::error(vec![
-                    ContentBlock::text(why),
-                ])))
-            }
-        }
+        verdict.map_err(|why| {
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(why)]))
+        })
     }
 }

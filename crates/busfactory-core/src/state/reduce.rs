@@ -1803,6 +1803,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     ("runner", w.runner.as_deref().map_or(Value::Null, s)),
                     ("bundle", w.bundle.as_deref().map_or(Value::Null, s)),
                     ("all_attached", Value::Bool(w.all_attached)),
+                    ("without_lead", Value::Bool(w.without_lead)),
                 ])
             };
             r.put(ROUTES, list(rows.iter().map(row).collect()));
