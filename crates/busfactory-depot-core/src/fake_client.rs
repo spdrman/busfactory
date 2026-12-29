@@ -455,6 +455,7 @@ impl DepotClient for FakeClient {
             chunks,
             next_cursor,
             truncated: false,
+            purged_by: None,
         })
     }
 

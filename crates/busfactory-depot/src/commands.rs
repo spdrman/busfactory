@@ -1844,9 +1844,16 @@ async fn follow(
         if !quiet || (to == To::Pages && (page.eof || !forever)) {
             print(&page, to);
         }
-        if page.truncated && !cut {
+        if (page.truncated || page.purged_by.is_some()) && !cut {
             cut = true;
-            eprintln!("depot: some output was dropped to stay inside the fleet's log limit");
+            match &page.purged_by {
+                Some(limit) => eprintln!(
+                    "depot: the output and parcels were purged by the cleanup, limit {limit}"
+                ),
+                None => {
+                    eprintln!("depot: some output was dropped to stay inside the fleet's log limit")
+                }
+            }
         }
         cursor = page.next_cursor;
         if page.eof || (quiet && !forever) {

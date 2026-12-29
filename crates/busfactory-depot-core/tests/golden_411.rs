@@ -182,6 +182,7 @@ fn api_bodies() {
             next_cursor: 1,
             eof: true,
             truncated: false,
+            purged_by: None,
         },
     );
     golden(

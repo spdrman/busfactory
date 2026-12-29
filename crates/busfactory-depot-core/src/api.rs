@@ -127,8 +127,9 @@ pub struct LogPage {
     pub next_cursor: u64,
     /// The trip is over and nothing follows.
     pub eof: bool,
-    /// Output was dropped to stay inside the log limit.
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purged_by: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -494,6 +495,8 @@ pub struct FleetStatus {
     pub stale_reads: Vec<String>,
     #[serde(default)]
     pub placement_wait: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_over_ceiling: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
