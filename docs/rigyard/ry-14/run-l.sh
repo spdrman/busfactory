@@ -50,11 +50,14 @@ cargo build --locked -p busfactory-rigyard-wf -p busfactory-rigyard-cli -p busfa
 status=0
 cargo test --locked -p busfactory-rigyard-compat --test compat_866 --no-fail-fast "$@" -- --nocapture --test-threads=1 > "$OUT/run.log" 2>&1 || status=1
 grep '^ROW ' "$OUT/run.log" | sed 's/^ROW //' | sort > "$OUT/matrix.psv" || true
+cargo clippy --locked --no-deps -p busfactory-rigyard-compat --all-targets -- -D warnings > "$OUT/clippy.log" 2>&1 || status=1
 cargo test --locked -p busfactory-rigyard-compat --test docs_866 --no-fail-fast -- --nocapture --test-threads=1 > "$OUT/docs.log" 2>&1 || status=1
 echo "=== MATRIX"
 cat "$OUT/matrix.psv"
 echo "=== TEST RESULT LINES"
 grep -E '^(test |running |test result)' "$OUT/run.log" || true
+echo "=== CLIPPY"
+tail -n 25 "$OUT/clippy.log" | cut -c1-300
 echo "=== DOCS TESTS"
 grep -E '^(test |test result)' "$OUT/docs.log" || true
 echo "=== FAILURES"

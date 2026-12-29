@@ -20,7 +20,7 @@ fn twenty(builds: &Builds, hooked: bool) -> Seen {
         &["alpha", "beta"],
     );
     let before = oom_kills();
-    let sampler = Sampler::start();
+    let sampler = Sampler::start(world.log());
     let seen = trace(&world, &[("alpha", 10), ("beta", 10)], "0.15");
     let peak_procs = sampler.stop();
     let after = oom_kills();

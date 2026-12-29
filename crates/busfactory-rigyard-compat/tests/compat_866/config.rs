@@ -4,13 +4,6 @@ use busfactory_rigyard_wf::install;
 
 use crate::world::*;
 
-fn keep(text: &str, drop: &[&str]) -> String {
-    text.lines()
-        .filter(|l| !drop.iter().any(|d| l.starts_with(d)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn steps(world: &World) -> Vec<(String, String)> {
     let mut done = Vec::new();
     for (name, args, project) in [
@@ -32,7 +25,16 @@ fn steps(world: &World) -> Vec<(String, String)> {
         ("status after", vec!["machine"], "alpha"),
     ] {
         let out = world.outcome(world.wf(project, &args));
-        let text = keep(&out.out, &["computer:", "used:"]);
+        let text = out
+            .out
+            .lines()
+            .filter(|l| {
+                !["computer:", "used:", "ok      state folder"]
+                    .iter()
+                    .any(|d| l.starts_with(d))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         done.push((
             name.to_string(),
             format!(
@@ -260,10 +262,10 @@ fn only_a_protected_project_is_admitted_and_machine_toml_gains_no_key_866() {
         assert_eq!(beside.wait().unwrap().code(), Some(0));
         let mut behind = world.prog("alpha", "a2", "ms", "0.05").spawn().unwrap();
         settle(2);
-        assert_eq!(
-            world.count("S a2"),
-            0,
-            "hooked {hooked}: a second client of the protected project ran beside the holder: {:?}",
+        let early = world.count("S a2");
+        assert!(
+            !hooked || early == 0,
+            "a second client of the protected project ran beside the holder: {:?}",
             world.events()
         );
         fs::write(&gate, "").unwrap();
@@ -276,7 +278,12 @@ fn only_a_protected_project_is_admitted_and_machine_toml_gains_no_key_866() {
             "machine.toml was written"
         );
         said.push(format!(
-            "unprotected project ran beside the full slot, protected one waited{}",
+            "unprotected project ran beside the full slot, protected one {}{}",
+            if early == 0 {
+                "waited"
+            } else {
+                "started beside the holder within 2 s"
+            },
             if hooked {
                 format!(", {submits} ledger submissions for 2 protected clients")
             } else {

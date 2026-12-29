@@ -120,12 +120,17 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn start() -> Sampler {
+    pub fn start(log: PathBuf) -> Sampler {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let handle = std::thread::spawn(move || {
             let mut most = 0;
             while !flag.load(Ordering::SeqCst) {
+                let ended: Vec<String> = fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("E ").map(str::to_string))
+                    .collect();
                 let mut now = 0;
                 for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
                     let name = entry.file_name();
@@ -137,7 +142,13 @@ impl Sampler {
                         continue;
                     }
                     let line = fs::read(entry.path().join("cmdline")).unwrap_or_default();
-                    if String::from_utf8_lossy(&line).contains("ry14-prog.sh") {
+                    let line = String::from_utf8_lossy(&line).into_owned();
+                    let mut words = line.split('\0');
+                    let tag = words
+                        .by_ref()
+                        .find(|w| w.ends_with("ry14-prog.sh"))
+                        .and_then(|_| words.next());
+                    if tag.is_some_and(|t| !ended.iter().any(|e| e == t)) {
                         now += 1;
                     }
                 }
@@ -172,7 +183,7 @@ impl Outcome {
 }
 
 pub struct World {
-    pub dir: TempDir,
+    _dir: TempDir,
     pub base: PathBuf,
     pub hooked: bool,
     pub xdg: bool,
@@ -220,7 +231,7 @@ impl World {
         )
         .unwrap();
         let world = World {
-            dir,
+            _dir: dir,
             base,
             hooked,
             xdg,

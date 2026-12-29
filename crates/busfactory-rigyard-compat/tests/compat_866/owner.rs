@@ -154,14 +154,26 @@ fn one_owner_at_a_time_with_a_generation_a_drain_a_fence_a_degraded_mode_and_a_r
     let hand = cli(&world, &["cutover", "--to", "native", "--drain-wait", "30"]);
     assert_eq!(hand.code, Some(0), "{}", hand.said());
     assert_ne!(files(&world), before_cutover, "the cutover changed no file");
+    let after_native = files(&world);
     let undone = cli(&world, &["cutover", "--rollback"]);
     assert_eq!(undone.code, Some(0), "{}", undone.said());
-    let after_rollback = files(&world);
-    for (n, (a, b)) in before_cutover.iter().zip(after_rollback.iter()).enumerate() {
+    assert_eq!(
+        files(&world),
+        after_native,
+        "a rollback with no cutover under way changed a file: {}",
+        undone.said()
+    );
+    let round = cli(
+        &world,
+        &["cutover", "--to", "rigyard", "--drain-wait", "30"],
+    );
+    assert_eq!(round.code, Some(0), "{}", round.said());
+    let after_round = files(&world);
+    for (n, (x, y)) in before_cutover.iter().zip(after_round.iter()).enumerate() {
         assert_eq!(
-            String::from_utf8_lossy(a),
-            String::from_utf8_lossy(b),
-            "file {n} (0 alpha settings, 1 beta settings, 2 machine.toml) is not as it was after the rollback"
+            String::from_utf8_lossy(x),
+            String::from_utf8_lossy(y),
+            "file {n} (0 alpha settings, 1 beta settings, 2 machine.toml) differs after the round trip"
         );
     }
     let (restored_owner, _) = owner(&world);
@@ -172,9 +184,9 @@ fn one_owner_at_a_time_with_a_generation_a_drain_a_fence_a_degraded_mode_and_a_r
         "host-wide owner generation, drain, fencing, degraded mode, recoverable rollback",
         "native owner: a client is granted at once and the ledger is not touched (submissions unchanged at the check)",
         &format!(
-            "generation {first} then {second} then {third}; a request under a wrong generation ended 75 and made no ticket; with 2 running, a cutover to native drained, 3 new clients waited ({started_while_draining} started in 3 s of watching) and ran after it; a ledger that cannot be opened ended a job with 75 and started nothing; the job ran again once it was back; a cutover and its rollback put 2 settings files and machine.toml back byte for byte; ledger check empty"
-        ),
+            "generation {first} then {second} then {third}; a request under a wrong generation ended 75 and made no ticket; with 2 running, a cutover to native drained, 3 new clients waited ({started_while_draining} started in 3 s of watching) and ran after it; a ledger that cannot be opened ended a job with 75 and started nothing; the job ran again once it was back; a rollback with no cutover under way changed nothing (said: {:?}); a round trip to native and back put 2 settings files and machine.toml back byte for byte; ledger check empty"
+        , undone.out.trim()),
         "PASS",
-        "tests/compat_866/owner.rs; RY-08 (#898) walks every kill point of the cutover, this is the same ladder with real Wave Factory clients",
+        "tests/compat_866/owner.rs; RY-08 (#898) walks every kill point of the cutover, this is the same ladder with real Wave Factory clients. A rollback of a cutover that has finished is a no-op (the journal is gone): the byte for byte check is the round trip",
     );
 }
