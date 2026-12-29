@@ -174,7 +174,7 @@ Build everything from one commit: the coordinator and client binary (`tools/depo
 
 To upgrade:
 
-1. Wait for running passengers to finish. A runner that loses the coordinator stops sending output for good.
+1. Wait for running passengers to finish if you can. If you can't, keep the gap under a minute: a runner that loses the coordinator keeps its output, sends it again once the coordinator is back, and holds a finished result for `limits.report_retry_seconds` (30 minutes). What doesn't survive is a passenger that is downloading its source at that moment, submit that one again. `run`, `wait` and `logs --follow` give up after a minute, though the passenger goes on.
 2. Back up as above, and keep the old binary (`busfactory.superseded`).
 3. Push the new runner image and put its digest in the coordinator's config.
 4. Install the new binary and start the service. A journal written by an older release (user_version 1 to 99) is refused, untouched, until it has been converted; later migrations run at start.

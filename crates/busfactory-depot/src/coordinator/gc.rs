@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode, TicketId};
@@ -10,6 +12,7 @@ const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 24 * HOUR_MS;
 const MIN_RESULT_AGE_MS: u64 = DAY_MS;
 const MIN_LUGGAGE_IDLE_MS: u64 = HOUR_MS;
+const UPLOADS_SETTLED_MS: u64 = HOUR_MS;
 const PURGED_BY_AGE: i64 = 2;
 const PURGED_BY_CEILING: i64 = 3;
 
@@ -46,7 +49,9 @@ fn unsigned(v: i64) -> u64 {
 }
 
 impl Coordinator {
-    fn stored_results(&self, db: &Connection) -> Result<Vec<StoredResult>, DepotError> {
+    fn stored_results(&self, db: &Connection, now: u64) -> Result<Vec<StoredResult>, DepotError> {
+        let mut known_bytes = lock(&self.settled_parcel_bytes);
+        let mut settled_bytes = HashMap::new();
         let mut statement = db
             .prepare(
                 "SELECT a.id, a.ticket_id, a.number, a.log_bytes,
@@ -58,16 +63,26 @@ impl Coordinator {
         let rows = statement
             .query_map([], |r| {
                 let trip: String = r.get(0)?;
+                let over_ms = r.get::<_, Option<i64>>(4)?.map(unsigned);
+                let parcel_bytes = known_bytes
+                    .get(&trip)
+                    .copied()
+                    .unwrap_or_else(|| dir_bytes(&self.parcel_dir(&trip)));
+                if over_ms.is_some_and(|at| at + UPLOADS_SETTLED_MS <= now) {
+                    settled_bytes.insert(trip.clone(), parcel_bytes);
+                }
                 Ok(StoredResult {
-                    bytes: unsigned(r.get(3)?) + dir_bytes(&self.parcel_dir(&trip)),
+                    bytes: unsigned(r.get(3)?) + parcel_bytes,
                     trip,
                     passenger: r.get(1)?,
                     number: r.get(2)?,
-                    over_ms: r.get::<_, Option<i64>>(4)?.map(unsigned),
+                    over_ms,
                 })
             })
             .map_err(internal)?;
-        rows.collect::<Result<_, _>>().map_err(internal)
+        let results = rows.collect::<Result<_, _>>().map_err(internal)?;
+        *known_bytes = settled_bytes;
+        Ok(results)
     }
 
     pub(super) fn gc(&self) -> Result<Vec<String>, DepotError> {
@@ -78,7 +93,7 @@ impl Coordinator {
         let db = lock(&self.db);
 
         let (expired_results, results): (Vec<_>, Vec<_>) = self
-            .stored_results(&db)?
+            .stored_results(&db, now)?
             .into_iter()
             .partition(|r| r.over_ms.is_some_and(|at| at < expiry));
         let (mut doomed_luggage, luggage): (Vec<_>, Vec<_>) = stored_luggage(&db, expiry)?

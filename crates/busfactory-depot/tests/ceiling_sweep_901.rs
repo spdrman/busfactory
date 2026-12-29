@@ -7,7 +7,7 @@ use busfactory_depot::doctor::examine;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::luggage::{pack, PackOptions};
 use busfactory_depot_core::{PassengerState, TicketId};
-use rig::{chunk, digest, info, operator, request, rig_with, Rig};
+use rig::{chunk, digest, info, operator, request, rig_with, Rig, Trip};
 
 const HOUR_MS: u64 = 3_600_000;
 const CHILD: &str = "CEILING_SWEEP_901_CHILD";
@@ -233,6 +233,104 @@ async fn an_unfinished_trip_and_its_luggage_count_and_are_never_touched_901() {
         .unwrap();
     assert_eq!(output.chunks.len(), 1);
     assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+}
+
+async fn start_unfinished(rig: &Rig, luggage: Option<&str>, extra: Option<&str>) -> Trip {
+    let mut wanted = request("unfinished", &[("out", false)]);
+    wanted.luggage = luggage.map(str::to_owned);
+    if let Some(extra) = extra {
+        wanted.extra_luggage.insert("OTHER".into(), extra.into());
+    }
+    wanted.execution_timeout_seconds = 80_000;
+    rig.start(wanted).await
+}
+
+fn forget_how_it_ended(rig: &Rig, state: &str) {
+    rusqlite::Connection::open(rig.dir.path().join("state/journal.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE trips SET state = ?1, finished_ms = NULL, gone = 1, created_ms = 1, updated_ms = 1",
+            [state],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_unfinished_trip_keeps_its_output_however_old_it_is_901() {
+    for state in ["running", "collecting", "outcome_unknown"] {
+        let rig = fleet("1000B").await;
+        let passenger = finish(&rig, "a", None, 4000).await;
+        forget_how_it_ended(&rig, state);
+        rig.clock.advance(30 * 24 * HOUR_MS);
+        rig.coordinator.reconcile().await.unwrap();
+        assert!(is_kept(&rig, passenger).await, "{state}");
+    }
+}
+
+#[tokio::test]
+async fn luggage_of_an_unfinished_trip_outlives_the_retention_901() {
+    let rig = fleet("50GiB").await;
+    let luggage = stage(&rig, "source", 1000);
+    finish(&rig, "a", Some(&luggage), 10).await;
+    forget_how_it_ended(&rig, "outcome_unknown");
+    rig.clock.advance(30 * 24 * HOUR_MS);
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+}
+
+#[tokio::test]
+async fn luggage_shared_with_an_unfinished_trip_stays_901() {
+    let rig = fleet("1000B").await;
+    let shared = stage(&rig, "shared", 5000);
+    finish(&rig, "done", Some(&shared), 10).await;
+    start_unfinished(&rig, Some(&shared), None).await;
+    rig.clock.advance(3 * HOUR_MS);
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(rig.coordinator.has_luggage(&shared).unwrap());
+}
+
+#[tokio::test]
+async fn extra_luggage_of_an_unfinished_trip_stays_901() {
+    let rig = fleet("1000B").await;
+    let extra = stage(&rig, "extra", 5000);
+    start_unfinished(&rig, None, Some(&extra)).await;
+    rig.clock.advance(3 * HOUR_MS);
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(rig.coordinator.has_luggage(&extra).unwrap());
+}
+
+#[tokio::test]
+async fn the_parcels_of_a_settled_trip_are_measured_once_901() {
+    let rig = fleet("10000B").await;
+    let passenger = finish(&rig, "a", None, 4000).await;
+    rig.clock.advance(25 * HOUR_MS);
+    rig.tick().await;
+    let trip = rig.status(passenger).trip.id;
+    let parcels = rig.dir.path().join(format!("state/parcels/{trip}"));
+    std::fs::write(parcels.join("grown"), vec![b'x'; 20_000]).unwrap();
+    for _ in 0..3 {
+        rig.clock.advance(60_000);
+        rig.tick().await;
+    }
+    assert!(
+        is_kept(&rig, passenger).await,
+        "the directory was read again"
+    );
+}
+
+#[tokio::test]
+async fn the_parcels_of_an_unfinished_trip_are_measured_again_901() {
+    let rig = fleet("10000B").await;
+    let old = finish(&rig, "old", None, 4000).await;
+    rig.clock.advance(30 * HOUR_MS);
+    let running = start_unfinished(&rig, None, None).await;
+    rig.clock.advance(2 * HOUR_MS);
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(is_kept(&rig, old).await);
+    let parcel = vec![b'y'; 8000];
+    rig.upload(&running, &digest(&parcel), &parcel).await;
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(!is_kept(&rig, old).await, "the new upload counts");
 }
 
 #[tokio::test]
