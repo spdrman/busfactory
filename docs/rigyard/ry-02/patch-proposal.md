@@ -1,10 +1,23 @@
 # RY-02 patch proposal: a default-off admission step in `in_slot`
 
-Status: PROPOSED. Nothing here is built, run or filed. It is text for RY-07 to implement and test, and for the upstream repository to take or leave later. Pin: Wave Factory `709816c`. Every statement about today's code is INSPECTED with a permalink, every statement about behaviour at run time is UNPROVEN.
+Status: PROPOSED, with a real patch file beside this text (`wave-factory-admit.patch`). The file is TESTED only for applying cleanly at the pin (one depot job, below). It is not compiled and its behaviour is not run: that is RY-07, which applies the file, builds it and runs the tests. Nothing is filed anywhere, and nothing waits for upstream: Rigyard carries the file itself. Pin: Wave Factory `709816c`. Every statement about today's code is INSPECTED with a permalink, every statement about behaviour at run time is UNPROVEN.
 
 ## Short answer
 
 No existing seam is enough, so I propose one. The only hook Wave Factory has is the kept wrapper, and it runs after the native wait: [src/machine/slot.rs:56-60](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L56-L60) builds the program as `kept wrapper + compiler`, [src/machine/slot.rs:187-199](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L187-L199) then waits for a native slot and only then starts that program in [src/machine/slot.rs:245-253](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L245-L253). Rigyard as the user's previous wrapper would therefore hold a native slot while it waits for Rigyard, which is what the EPIC contract forbids.
+
+## The patch file
+
+`wave-factory-admit.patch` is a `git diff` against `709816c`: 2 files, 58 insertions, 4 deletions (`machine/slot.rs` and `machine/runtime.rs`). It has no comments, as the rest of this repository.
+
+| claim | label | evidence |
+|---|---|---|
+| the two input files are the pinned blobs | TESTED | depot passenger `01a2c04a-0800-70e8-8b67-def74402f7ea`: `git hash-object` gave `bb9be1ca` (slot.rs) and `ad8a0cba` (runtime.rs), the same ids as the `index` lines of the patch |
+| `git apply --check` accepts the file at the pin | TESTED | same passenger, exit 0, output in `apply-check.txt` |
+| it compiles, the existing suite stays green, T-A1 to T-A12 | UNPROVEN | RY-07 |
+| the extra failed open in `say_left` (one more key to look for in the runtime folder, on every protected command, also with the variable unset) changes nothing visible | UNPROVEN | RY-07 test T-A1 compares output and folder listing |
+
+The command that ran in the passenger, from the worktree root: `busfactory depot run --project busfactory --profile unit-test --timeout 20m --cache-key ry-02-apply-check -- sh -c '<script>'`. The script copies the two pinned files of `pin-709816c/` (committed here as the fixture with a `.pinned` suffix so the repository hook does not format them, upstream licence MIT or Apache-2.0) to a temp folder outside any repository, under their real names and runs `git apply --check -v` and `git apply --stat` there.
 
 ## The seams I looked at
 
@@ -50,16 +63,16 @@ fn in_slot(words: &[OsString], what: String, tests: Option<Program>) -> Res<u8> 
 }
 ```
 
-`admit` has one caller, so in a real patch its body is written inline at that spot.
+The sketch hides the body of the new branch. The patch file has it inline, because it has one caller.
 
 ### The handshake
 
 1. `in_slot` starts `$WAVE_FACTORY_ADMIT` as a child with three pipes: stdin is the lease, stdout is the answer, stderr is inherited. The environment the child gets is the slot's own plus `WAVE_FACTORY_ADMIT_KIND=compile|test` and `WAVE_FACTORY_ADMIT_WHAT=<what>`, where `what` is the same text the native holder file carries ([src/machine/slot.rs:212-221](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L212-L221)).
-2. While it waits, `in_slot` runs the same parent watch as the native wait ([src/machine/slot.rs:300-308](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L300-L308)), so a compiler whose cargo has gone does not keep a place in Rigyard's line. The child is started with the death signal set, as the program is at [src/machine/child.rs:60-65](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/child.rs#L60-L65).
-3. The child writes lines on stdout. `note <text>` is passed to `note(key, text)` so cargo's replay of compiler output works as it does for the native notes ([src/machine/runtime.rs:66-79](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/runtime.rs#L66-L79)). `granted` ends the wait.
+2. While it waits, `in_slot` runs the same parent watch as the native wait ([src/machine/slot.rs:300-308](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L300-L308)), so a compiler whose cargo has gone does not keep a place in Rigyard's line. A killed slot needs no death signal for the child: its end of the lease pipe closes with it, and the child ends on the end of file (item 4).
+3. The child writes lines on stdout. `note <text>` is passed to `note(key, text)` under a new key (`ADMISSION`, which `say_left` also says later), so cargo's replay of compiler output works as it does for the native notes ([src/machine/runtime.rs:66-79](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/runtime.rs#L66-L79)). `granted` ends the wait.
 4. The slot keeps the write end of the lease pipe until `in_slot` returns. When the program has ended, or the slot process is killed, the kernel closes it, the child sees end of file on stdin and releases. That is the same trick the native queue relies on with flock: a killed holder frees its place ([src/machine/queue.rs:1-3](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/queue.rs#L1-L3)).
 5. Only after `granted` does the native wait start. A job never holds a native slot while it waits for Rigyard.
-6. If the child exits before `granted`: exit 75 means refused, `in_slot` prints the last `note` and ends with 75 without starting the program; any other status or a missing answer is a broken setup, exit 2 (the code the CLI already uses for that, [src/cli.rs:20](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/cli.rs#L20)). **Neither falls through to the native fail-open path** at [src/machine/slot.rs:201-209](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L201-L209). That choice is U11, open until the revised ticket text settles it.
+6. If the child exits before `granted`: exit 75 means refused, `in_slot` prints the last `note` and ends with 75 without starting the program; any other status or a missing answer is a broken setup, exit 2 (the code the CLI already uses for that, [src/cli.rs:20](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/cli.rs#L20)). **Neither falls through to the native fail-open path** at [src/machine/slot.rs:201-209](https://github.com/georgwinter89-cloud/wave-factory/blob/709816c7d34da9d44b962ac74896719bfb0a7aa1/crates/wave-factory/src/machine/slot.rs#L201-L209). RY-07 settles this with T-A3 and T-A4 (U11).
 
 ### What `unset` means for older binaries that share `machine.toml`
 
@@ -88,8 +101,8 @@ The patch adds no key and writes nothing. `machine.toml` is byte for byte what i
 
 ## Not covered by this patch
 
-Gate and precheck steps that are not cargo (node, Playwright, scripts) never reach `in_slot` (matrix row G03). The only way to admit them is S-C, and I have not found a form that keeps the recorded `run` text unchanged and also avoids double admission for cargo steps. Parity for those steps stays BLOCKED for gate L (U13).
+Gate and precheck steps that are not cargo (node, Playwright, scripts) never reach `in_slot` (matrix row G03). The only way to admit them is S-C, and I have not found a form that keeps the recorded `run` text unchanged and also avoids double admission for cargo steps. Those steps stay outside admission, and RY-12 lists the path as rejected by name with the reason, which is a finished state and holds nothing back (U13).
 
 ## Filing
 
-Not filed anywhere. The issue text says no pull request, push, issue or comment on any Wave Factory repository, and I kept to that. The draft macOS proposal on the upstream repository is a proposal only and nothing here depends on it (U10).
+Not filed anywhere. The issue text says no pull request, push, issue or comment on any Wave Factory repository, and I kept to that. Offering the patch upstream is a courtesy that stays with the owner, and nothing here or in RY-07 waits for it. At every later pin move Rigyard re-checks that the file applies (U08). The draft macOS proposal on the upstream repository is a proposal only and nothing here depends on it (U10).
