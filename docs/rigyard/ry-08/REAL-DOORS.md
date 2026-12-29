@@ -7,7 +7,7 @@ RY-08 left line 1 UNPROVEN because the probe's native voice was a read of the ow
 Run: `sh docs/rigyard/ry-08/run-real.sh all` (red then green), depot project busfactory, cache key ry08real.
 
 - Red: both tests fail because no Wave Factory binary is given (RIGYARD_WF_REQUIRE set), job 01a2c359-ec7e-72f3-9bff-ba5d349b49f5. Its green stage failed twice on faults of mine in the probe (see below), kept as `evidence/real-doors-first-...log`.
-- Green: 2 passed, 0 failed, 38 s, job 01a2c386-e92b-768d-ba3c-13f860fb8592, all 21 rows in `real-doors.csv` (log in `evidence/`).
+- Green: 2 passed, 0 failed, job 01a2c386-e92b-768d-ba3c-13f860fb8592 (21 rows). Final run on the head after I inlined the one-caller probe: 2 passed, 0 failed, job 01a2c38f-1af3-7333-8a4a-fa8d0bcb6825, the 21 rows of `real-doors.csv` and the log in `evidence/` come from it.
 
 ## What the 21 rows show
 
@@ -29,6 +29,6 @@ Lines 2 to 4 are unchanged (PASS, as in README.md).
 
 ## WRAPPER-CHECK
 
-In `cutover_860.rs`, all test support: `real_patched` (reuse, two tests), `real_patched` (reuse, two tests), `Host::real` (reuse, two starts), `Host::real_slot` (called for both doors, one fn for what differs only by the hook), `real_native_start` and `real_rigyard_start` (reuse, passed as the two starts), `real_door_matrix` (reuse, two callers). I inlined the one-caller `Probed` and `probe_both_doors` into `real_door_matrix`. Clippy was not run on this change.
+In `cutover_860.rs`, all test support: `real_patched` (reuse, two tests), `Host::real` (reuse, two starts), `Host::real_slot` (called for both doors, one fn for what differs only by the hook), `real_native_start` and `real_rigyard_start` (reuse, passed as the two starts), `real_door_matrix` (reuse, two callers). I inlined the one-caller `Probed` and `probe_both_doors` into `real_door_matrix`. Clippy was not run on this change.
 
 No UI, so no contrast figures.
