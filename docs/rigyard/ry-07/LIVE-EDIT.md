@@ -24,6 +24,6 @@ Lines 1 and 5 are unchanged: line 1 needs a live agent session to show that the 
 
 ## WRAPPER-CHECK
 
-`meminfo_bytes`: reuse, two callers inside `reserve_gb_live_edit`... it has one caller function (`reserve_gb_live_edit`) that reads it twice, so it is a helper for two calls of the same read and stays. `reserve_gb_live_edit(hook)`: reuse, two callers (the native and the hook test). Everything is in `tests/`. Clippy was not run on this change.
+I inlined the one-caller `meminfo_bytes` into `reserve_gb_live_edit`. `reserve_gb_live_edit(hook)`: reuse, two callers (the native and the hook test).
 
 No UI, so no contrast figures.

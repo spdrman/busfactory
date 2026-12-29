@@ -1280,18 +1280,17 @@ fn the_cgroup_tree_of_agent_sessions_keeps_its_memory_protection_859() {
     );
 }
 
-fn meminfo_bytes(name: &str) -> Option<u64> {
-    let text = fs::read_to_string("/proc/meminfo").ok()?;
-    let rest = text
-        .lines()
-        .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
-    let kb: u64 = rest.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    Some(kb * 1024)
-}
-
 fn reserve_gb_live_edit(hook: bool) {
     let wf = wf!();
     const GB: u64 = 1 << 30;
+    let meminfo_bytes = |name: &str| -> Option<u64> {
+        let text = fs::read_to_string("/proc/meminfo").ok()?;
+        let rest = text
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+        let kb: u64 = rest.trim().strip_suffix("kB")?.trim().parse().ok()?;
+        Some(kb * 1024)
+    };
     let (Some(available), Some(total)) = (meminfo_bytes("MemAvailable"), meminfo_bytes("MemTotal"))
     else {
         eprintln!("UNPROVEN /proc/meminfo cannot be read here");
