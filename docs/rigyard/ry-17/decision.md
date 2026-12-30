@@ -4,24 +4,34 @@ Decision: defer
 
 Gate S: UNPROVEN
 
-This is the panel's recommendation to me, not my decision yet: it is in force once I record it on #869, which stays open until then.
+Recorded on #869 as the decision of this ticket.
 
-Recorded on 2026-12-29 by the ten-seat review panel of #852 (release manager, scheduler engineer, security reviewer, product voice, skeptic for irreversible actions, evidence auditor, developer-experience lead, upstream maintainer, SRE, estimator). I did not make this call and I did not sign it. It is the panel's reading of [parity.csv](parity.csv) and of the rehearsal in [runbook.md](runbook.md). Nothing was removed, stopped or torn down, and nothing in this folder does that.
+By the rule of #852 the decision on this ticket is the review panel's, and it is in force as written here. The ticket closes on this record. Removing Swarm code, images or a running Swarm is no part of it: each of those stays a separate step that only I start, none is scheduled, and nothing in the EPIC waits for one.
+
+Made on 2026-12-29 by the ten-seat review panel of #852 (release manager, scheduler engineer, security reviewer, product voice, skeptic for irreversible actions, evidence auditor, developer-experience lead, upstream maintainer, SRE, estimator). I did not make this call and I did not sign it. It is the panel's reading of [parity.csv](parity.csv) and of the rehearsal in [runbook.md](runbook.md). Nothing was removed, stopped or torn down, and nothing in this folder does that.
 
 ## What the decision says
 
 Swarm is not retired now, and it is not kept for good either. The Depot with its Swarm backend stays the way my builds and tests run, exactly as it is today, until the conditions under "Remaining blockers" are met. Then this record is read again. Removing Swarm code, images or a running Swarm stays a separate step that only I start.
 
-The vote on the whole question was retire 1, defer 8, keep 1.
+There are two counts in this file and they count different things.
+
+Seats on the whole question, ten seats: 1 retire, 8 defer, 1 keep.
+
+Rows by decision, 28 rows: 21 defer, 5 retire, 2 keep.
+
+The first is the ten seats voting once on "what happens to Swarm now". The second is how many of the 28 workflows in the table ended on each word, where every row had its own vote of ten seats (the Votes column). So "1, 8, 1" and "5, 21, 2" do not contradict each other: one adds up to ten seats, the other to 28 rows.
 
 ## The evidence it rests on
 
-- **Parity is not there.** Of the 28 workflows in the table, 8 are PASS, 13 are FAIL and 7 are UNPROVEN. Every PASS is for one local Linux host (one depot passenger, see RY-13 and RY-14), and every PASS rests on the job of an earlier ticket (RY-04, RY-05, RY-13, RY-14) that was not run again for this one. The thing I use the Depot for every day is the other half: several machines, images, caches, disk seats, the bench host. That half is FAIL or UNPROVEN in every row (W07 to W13, W16, W21, W27, W28).
+- **Parity is not there.** The counts are on their own line under this list. Every PASS is for one local Linux host (one depot passenger, see RY-13). The first version of this record leaned on the jobs of earlier tickets without running them again. For the second reading I ran the tests behind every PASS row again through the depot, on main `8995fb0a` plus the test commit of this change, one job per earlier ticket (RY-04, RY-05, RY-13). The jobs, commands and counts are in [reruns.csv](reruns.csv), and a row is PASS only if its job there has no failure. What I did not run again is said in the row and under "What stays UNPROVEN". The thing I use the Depot for every day is the other half: several machines, images, caches, disk seats, the bench host. That half is FAIL or UNPROVEN in every row (W07 to W13, W16, W21, W27, W28).
 - **The remote path has never met a real worker.** Gate R's real worker lines are UNPROVEN because a depot passenger cannot host a two-ended Offrig rig (issue 882, and 879 next to it). What ran is a simulator and a fake Offrig (RY-03, RY-09, RY-11).
-- **The functional line of gate F is not recorded.** RY-15 (#867) is open and has not run. Gate S cannot pass without it, whatever else is true.
+- **The functional line of gate F is UNPROVEN.** RY-15 (#867) ran its functional pilot after the first version of this record and closed with that verdict: the local half is PASS, the remote half is UNPROVEN because the far end was the rung 3 fake and no real Offrig worker can ride the depot (issues 879 and 882). Its timed rows T01 to T12 never ran and are UNPROVEN, they belong to the last phase of the EPIC (B3 to B5). See [the RY-15 record](../ry-15/README.md). Gate S cannot pass without the functional line of F, whatever else is true. The deferral does not wait for the timed rows: a missing number is a reason to defer, never a reason to retire, and B6 reads this record again once the numbers exist.
 - **The fleet is growing, not shrinking.** My own rule since 2026-12-26 sends every build and test of every repository through `busfactory depot`. Issues 873 to 877, 879, 882, 886 and 900 ask for more from the Depot, and 894 wants the coordinator on a router. Retiring the backend under that would cut the branch I sit on.
 - **The way out and the way back both work on a fixture fleet.** The runbook (drain, settle, stop, copy, import, verify) and the rollback (start again, compare, check in, run one passenger) ran against a fleet built by the fixtures on the fake backend. The Depot journal, its copy and the config file kept their hashes. So deferring costs nothing in readiness: when the conditions are met, the steps are known. The job ids are in [README.md](README.md).
 - **The migration page is tested as written.** Every Depot action has a line, every Rigyard word in it answers, and the first job and the way back run as the page says.
+
+Parity, 28 rows: 8 PASS, 13 FAIL, 7 UNPROVEN.
 
 INSPECTED at the pin: the Swarm backend is [swarm.rs](https://github.com/spdrman/busfactory/blob/a773aaf17ece85e9f49323e526e1b73f50576d1f/crates/busfactory-depot/src/swarm.rs) with `impl Backend for SwarmBackend` at [line 1720](https://github.com/spdrman/busfactory/blob/a773aaf17ece85e9f49323e526e1b73f50576d1f/crates/busfactory-depot/src/swarm.rs#L1720). RY-01's map flags 304 of 1108 public items as retire items that exist because of Swarm. They all stay.
 
@@ -60,7 +70,7 @@ Votes are retire / defer / keep out of ten seats. "Retire" on a row means: when 
 | W27 | Benchmarks on the bench host, one at a time, with the rest paused | FAIL | defer | 0/7/3 | Leave benchmarks outside both products for good (the queue script) | Build the quiet host receipt into Rigyard first and move benchmarks there |
 | W28 | Point a client at a fleet, with a token, over TLS | UNPROVEN | defer | 0/9/1 | One user, one machine, no tokens | Keep the Depot client config as the Rigyard remote config |
 
-Counts: 21 defer, 5 retire, 2 keep.
+The count of these rows by decision is the second line under "What the decision says". It counts rows, not seats.
 
 ## What happens to the defects
 
@@ -91,12 +101,26 @@ I looked for other Swarm-only defects in the open issues on 2026-12-29 and found
 - **Fixing 823 in code that may go away.** The estimator called it wasted work. The SRE answered that the leak is on the fleet today. No vote, it is the owner's backlog, and the table above just says the excuse is gone.
 - **How much the fixture rehearsal proves.** The auditor and the SRE agree it proves the journal steps and nothing about Docker: services, labels, volumes, images and secrets of a real Swarm were not touched by the fake backend. Those steps are listed in the runbook as not rehearsed.
 
+## What stays UNPROVEN
+
+Written down so nobody reads a PASS wider than it is.
+
+- Everything on more than one machine: W08, W09, W13, W16, W28, and the bench host rule in W10. No real Offrig worker has run (issues 879 and 882).
+- W14: the allow list is tested, the CLI cannot reach it.
+- The RY-10 jobs those rows cite were not run again for this record. The rows are UNPROVEN with or without them, so a rerun would change no verdict.
+- The Depot side of every row ("existing Depot tests, not rerun here") is INSPECTED. It is the system I run every day and no verdict of this table rests on those tests.
+- The RY-14 passenger named in W01 and the 20 client dump of RY-08 named in W05 were not run again. Each row has its own rerun job, the extra evidence is only quoted.
+- The runbook and the rollback beyond the fixture fleet: what Docker does on a real Swarm, and a journal of the live fleet.
+- The timed rows T01 to T12 of RY-15 and the whole phase B1 to B6. No timed run was made for this ticket and none is waited for.
+- A real client session on the MCP tools (W24 is PASS for scripted sessions only).
+- `rigyard run --priority` end to end. W04 is PASS on the ledger's priority order (`priority_goes_before_the_size_class_and_the_turn_857` in the RY-05 rerun); the flag's way into the ledger is INSPECTED in the CLI, no CLI test passes it.
+
 ## Remaining blockers
 
 All of these before the decision can become "retire". None of them is waited for by this ticket.
 
 1. Gate R with a real worker: issues 879 and 882, then the UNPROVEN lines of RY-03, RY-09 and RY-11.
-2. The functional line of gate F from RY-15 (#867), with zero duplicates, leaks, false passes and unsafe fallbacks.
+2. The functional line of gate F at PASS. RY-15 (#867) recorded it UNPROVEN: zero duplicates, leaks, false passes and unsafe fallbacks for the two candidate arms against fixtures, and nothing against a real worker.
 3. Every row at FAIL or UNPROVEN with the decision defer has either a tested equivalent or a written drop: W06 to W14, W16, W20, W21, W27, W28.
 4. A `rigyard journal import` command. RY-16 names it and the library call behind it is tested, but nobody can run it from a shell today.
 5. One import and one rehearsal against a copy of the live fleet's journal and config. Today's rehearsal is fixture only.

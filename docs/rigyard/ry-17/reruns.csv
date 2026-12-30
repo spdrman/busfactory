@@ -1,0 +1,4 @@
+job,ticket,commit,command,passed,failed,rows
+01a2c44e-25e1-7737-af08-f0af46bbe1ef,RY-04,eb7dc4ffa207bee4a0a2301dd0c2a4372895443f,cargo test --locked -p busfactory-rigyard-journal --all-features -- --test-threads=1; cargo test --locked -p busfactory-depot --test rigyard_import_856 -- --test-threads=1,38,0,W26
+01a2c458-85c3-74a5-a601-f5f7a4f3d3e1,RY-13,e6437eebe3727a1696464f76fa3cba94ecd9e496,cargo build --locked -p busfactory-rigyard-launch && cargo test --locked -p busfactory-rigyard-cli --test cli_865 --test exit_865 --test mcp_865 --test route_865 --test tui_865 --no-fail-fast -- --test-threads=1,64,0,W01 W02 W04 W23 W24 W25
+01a2c45c-37ab-767f-9d13-15588e95638f,RY-05,e6437eebe3727a1696464f76fa3cba94ecd9e496,cargo test --locked -p busfactory-rigyard-admission --test ledger_857 --test props_857 --test sim_857 --test fairness_857 --test reasons_857 --test procs_857 --no-fail-fast -- --test-threads=1,68,0,W04 W05 W09 W10 W11

@@ -1,6 +1,6 @@
 # RY-17: Swarm retirement, the decision and what it rests on
 
-Part of #852, sub-issue #869. The panel recommends **defer** and I have not recorded my decision yet, gate S is **UNPROVEN**, and nothing was removed. The record is [decision.md](decision.md).
+Part of #852, sub-issue #869. The decision is **defer**, recorded on #869, gate S is **UNPROVEN**, and nothing was removed. The record is [decision.md](decision.md).
 
 Pins: Depot main `a773aaf17ece85e9f49323e526e1b73f50576d1f`, Offrig v0.11.3 `37fc3e4`, Wave Factory `709816c`. The Rigyard crates do not exist at the Depot pin, so I read them at the base of this branch, main `e52deb1e0456de38cd324c68a4cb2be01e01d111`. Evidence kinds are kept apart: INSPECTED (read in source), TESTED (run through the depot, job id given), PROPOSED, UNKNOWN. No Offrig binary was run for this ticket.
 
@@ -12,6 +12,7 @@ Pins: Depot main `a773aaf17ece85e9f49323e526e1b73f50576d1f`, Offrig v0.11.3 `37f
 | The decision, the defects, the alternatives, the disagreements, the blockers, gate S | [decision.md](decision.md) |
 | Instructions for people on the Depot today | [migration.md](migration.md) |
 | Retirement runbook and rollback | [runbook.md](runbook.md), steps in [runbook-steps.csv](runbook-steps.csv) |
+| The jobs of earlier tickets run again for the PASS rows | [reruns.csv](reruns.csv) |
 | The rehearsal and the table checks | `crates/busfactory-depot/tests/retire_869.rs` |
 | The migration page run as written | `crates/busfactory-rigyard-cli/tests/migration_869.rs` |
 | Depot logs | [evidence/](evidence/) |
@@ -56,16 +57,31 @@ STEP B5 ok: a second import took the 1 new passenger and skipped the 6 it had
 - The parity table: every row has a verdict of PASS, FAIL or UNPROVEN, a decision of retire, defer or keep that is the largest of ten votes, two alternatives, evidence, and every path it names exists. A PASS without a depot job id fails the test. Every action of `busfactory depot` and every flag of `busfactory depot run`, read from the real argument parser, has to be named by a row, so a new command cannot stay outside the table.
 - The decision file: one line with the decision, one with gate S, and the three sections the issue asks for.
 - The migration page: all 30 Depot actions are named, every Rigyard word answers `--help`, every dropped word ends with exit 220, and the three command blocks run as written.
-- Not checked by any test: that the verdicts are right. They are my reading of the evidence each row links, and the PASS rows lean on the jobs of RY-04, RY-05, RY-10 and RY-13, which I did not run again.
+- Since the second reading: a PASS row has to name a job in [reruns.csv](reruns.csv) that ran again for this record with no failure, and decision.md has to carry the parity count, the count of rows by decision (both computed from the table), the vote of the ten seats and the line that the decision is recorded on #869.
+- Not checked by any test: that the verdicts are right. They are my reading of the evidence each row links.
+
+### Second reading: the earlier tickets run again
+
+The first version said PASS on eight rows from jobs of RY-04, RY-05 and RY-13 that nobody had run again. I ran them again through the depot, one job per ticket, on main `8995fb0a` plus the commits of this change (which touch one test file and this folder only).
+
+| Ticket | Depot job | Result | Rows |
+|---|---|---|---|
+| RY-04 (journal crate and the Depot import) | 01a2c44e-25e1-7737-af08-f0af46bbe1ef | 38 passed, 0 failed, 3 ignored. The same job ran the new checks of `retire_869` red: 2 failed, on the missing reruns.csv and the missing count lines | W26 |
+| RY-13 (`cli_865`, `exit_865`, `mcp_865`, `route_865`, `tui_865`) | 01a2c458-85c3-74a5-a601-f5f7a4f3d3e1 | 64 passed, 0 failed | W01, W02, W04, W23, W24, W25 |
+| RY-05 (`ledger_857`, `props_857`, `sim_857`, `fairness_857`, `reasons_857`, `procs_857`) | 01a2c45c-37ab-767f-9d13-15588e95638f | 68 passed, 0 failed | W04, W05, and the tested halves of W09, W10, W11 |
+
+Then the checks of this folder, same command as above: job 01a2c45f-fba2-7604-a445-903516af5d85, 8 tests, 8 passed (5 in retire_869 with all twelve steps of the rehearsal, 3 in migration_869), on commit 42d7d9b2. The commit after it only adds its log and this sentence.
+
+No row changed its verdict: 8 PASS, 13 FAIL, 7 UNPROVEN. All three ran on one arm64 passenger. Not run again: the RY-10 trust tests (cited only by rows that are UNPROVEN anyway), the RY-14 passenger, the RY-08 dump and the Depot's own tests. I read the INSPECTED claims of the FAIL rows again at `8995fb0a` (no disk field in the admission model, `gpus: 0` and `image_alias: None` in the CLI's jobs.rs, no profile, env or platform flag, the import only as a library call) and they hold.
 
 ## Acceptance
 
 | Line | Verdict | Evidence |
 |---|---|---|
-| A parity table with PASS, FAIL or UNPROVEN per retained workflow and the evidence link | PASS | [parity.csv](parity.csv), checked by job 01a2c35b-e028-7530-a7ef-958f44b8b743. The scope asked for evidence from RY-15: there is none, RY-15 (#867) has not run, and the rows that would lean on it (W08, W09, W13, W28) are UNPROVEN and say so. |
+| A parity table with PASS, FAIL or UNPROVEN per retained workflow and the evidence link | PASS | [parity.csv](parity.csv), checked by job 01a2c35b-e028-7530-a7ef-958f44b8b743 and, with the rerun rule, by 01a2c45f-fba2-7604-a445-903516af5d85. Every PASS row has a rerun job in [reruns.csv](reruns.csv). The scope asked for evidence from RY-15: its functional pilot recorded the remote half UNPROVEN, so the rows that lean on it (W08, W09, W13, W28) are UNPROVEN and say so. |
 | Migration instructions in the repository docs and a recorded rehearsal of them, of the retirement runbook and of the rollback | PASS for a fixture fleet | [migration.md](migration.md), [runbook.md](runbook.md), job 01a2c35b-e028-7530-a7ef-958f44b8b743, log in [evidence/](evidence/). UNPROVEN beyond the fixtures: everything Docker does on a real Swarm, and a journal of the live fleet (listed in the runbook under "Not rehearsed"). |
-| The decision is recorded: retire, defer or keep, with the evidence, two alternatives and the remaining blockers | PASS | [decision.md](decision.md): defer, 1 to 8 to 1, two alternatives, eight blockers. |
-| Gate S is recorded as PASS, FAIL or UNPROVEN | PASS, and the record is UNPROVEN | [decision.md](decision.md). S cannot pass without the functional line of F (RY-15, not run) and parity (8 of 28). |
+| The decision is recorded: retire, defer or keep, with the evidence, two alternatives and the remaining blockers | PASS | [decision.md](decision.md): defer, recorded on #869. Ten seats on the whole question voted 1 retire, 8 defer, 1 keep. Of the 28 rows, 21 ended on defer, 5 on retire, 2 on keep. Two alternatives, eight blockers. |
+| Gate S is recorded as PASS, FAIL or UNPROVEN | PASS, and the record is UNPROVEN | [decision.md](decision.md). S cannot pass without the functional line of F (RY-15 recorded it UNPROVEN) and parity (8 of 28). |
 
 ## What I found on the way
 
