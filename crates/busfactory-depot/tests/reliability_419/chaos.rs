@@ -1,8 +1,3 @@
-//! A [`Driver`] that breaks on request, around the fake fleet or a real one: the manager goes
-//! away, an answer to `create` gets lost, status stops moving, one removal keeps failing, or a call
-//! never returns, which is how a test kills the coordinator at that exact point. It also keeps a journal of every
-//! call that could change the fleet, which is what the duplicate and foreign-deletion checks read.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
