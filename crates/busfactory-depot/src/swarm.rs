@@ -1708,6 +1708,7 @@ impl SwarmDriver {
     async fn read_logs(
         &self,
         name: &str,
+        after_seq: u64,
         max_bytes: u32,
         tail: Option<u32>,
     ) -> Result<(Vec<LogChunk>, bool), DriverError> {
@@ -1728,9 +1729,10 @@ impl SwarmDriver {
         };
         let mut stream = self.docker().await?.service_logs(name, Some(options));
         let read = async {
-            let mut chunks = Vec::new();
+            let mut chunks: Vec<LogChunk> = Vec::new();
             let mut cut = false;
             let mut left = max_bytes as usize;
+            let mut seen = 0u64;
             while let Some(item) = stream.next().await {
                 let item = match item {
                     Err(e)
@@ -1738,12 +1740,14 @@ impl SwarmDriver {
                             .contains("invalid multiplexed frame header: [3,") =>
                     {
                         tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
-                        chunks.push(LogChunk {
-                            seq: chunks.len() as u64 + 1,
-                            stream: LogStream::Stderr,
-                            data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
-                            at_ms: SystemClock.now_ms(),
-                        });
+                        if seen + 1 > after_seq {
+                            chunks.push(LogChunk {
+                                seq: seen + 1,
+                                stream: LogStream::Stderr,
+                                data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
+                                at_ms: SystemClock.now_ms(),
+                            });
+                        }
                         break;
                     }
                     item => item.map_err(unavailable("read logs"))?,
@@ -1758,14 +1762,21 @@ impl SwarmDriver {
                     }
                     bollard::container::LogOutput::StdIn { .. } => continue,
                 };
+                seen += 1;
+                if seen <= after_seq {
+                    continue;
+                }
                 let data = String::from_utf8_lossy(&bytes).into_owned();
-                let Some(rest) = left.checked_sub(data.len()) else {
-                    cut = true;
-                    break;
-                };
-                left = rest;
+                match left.checked_sub(data.len()) {
+                    Some(rest) => left = rest,
+                    None if chunks.is_empty() => left = 0,
+                    None => {
+                        cut = true;
+                        break;
+                    }
+                }
                 chunks.push(LogChunk {
-                    seq: chunks.len() as u64 + 1,
+                    seq: seen,
                     stream: kind,
                     data,
                     at_ms: SystemClock.now_ms(),
@@ -1987,6 +1998,16 @@ impl Driver for SwarmDriver {
         }
         if !spec.image.contains("@sha256:") {
             return Err(rejected("the image is not pinned by digest"));
+        }
+        for (needed, declared, what) in [
+            (spec.gpus > 0, self.declared.gpus, "gpus"),
+            (!spec.caches.is_empty(), self.declared.volumes, "volumes"),
+            (!spec.secrets.is_empty(), self.declared.secret_files, "secret files"),
+            (spec.bus.is_none(), self.declared.own_queue, "a queue of its own"),
+        ] {
+            if needed && !declared {
+                return Err(rejected(&format!("this driver does not declare {what}")));
+            }
         }
         let (Ok(nano_cpus), Ok(memory)) = (
             i64::try_from(spec.resources.nano_cpus),
@@ -2226,15 +2247,12 @@ impl Driver for SwarmDriver {
         after_seq: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DriverError> {
-        let (chunks, truncated) = self.read_logs(name, max_bytes, None).await?;
-        Ok(LogPage {
-            chunks: chunks.into_iter().filter(|c| c.seq > after_seq).collect(),
-            truncated,
-        })
+        let (chunks, truncated) = self.read_logs(name, after_seq, max_bytes, None).await?;
+        Ok(LogPage { chunks, truncated })
     }
 
     async fn tail(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, DriverError> {
-        Ok(self.read_logs(name, 4 << 20, Some(lines)).await?.0)
+        Ok(self.read_logs(name, 0, 4 << 20, Some(lines)).await?.0)
     }
 
     /// Succeeds only once the manager has no task record left, which is when the container is
