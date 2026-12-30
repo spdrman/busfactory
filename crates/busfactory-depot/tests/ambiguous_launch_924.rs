@@ -4,7 +4,6 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
@@ -72,18 +71,9 @@ impl Fleet {
         self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn name(&self, passenger: TicketId) -> String {
-        service_name("local", passenger, 1)
-    }
-
     async fn tick(&self) {
         self.coordinator.reconcile().await.unwrap();
         self.coordinator.reconcile().await.unwrap();
-    }
-
-    async fn reserved_nano_cpus(&self) -> u64 {
-        let reply = self.coordinator.buses().await;
-        reply.buses[0].reserved.unwrap_or_default().nano_cpus
     }
 }
 
@@ -111,4 +101,21 @@ async fn a_lost_launch_answer_with_the_job_found_is_adopted_924() {
     }
     assert_eq!(fleet.backend.creates(), 1);
     assert_eq!(fleet.state(passenger), PassengerState::Running);
+}
+
+#[tokio::test]
+async fn a_quarantined_launch_holds_its_seat_against_the_next_passenger_924() {
+    let fleet = fleet();
+    fleet.backend.lose_next_launch_request();
+    let first = fleet.submit("a");
+    for _ in 0..3 {
+        fleet.tick().await;
+    }
+    assert_eq!(fleet.state(first), PassengerState::OutcomeUnknown);
+    let second = fleet.submit("b");
+    for _ in 0..3 {
+        fleet.tick().await;
+    }
+    assert_eq!(fleet.state(second), PassengerState::Queued);
+    assert_eq!(fleet.backend.creates(), 0);
 }

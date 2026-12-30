@@ -36,7 +36,10 @@ fn fleet() -> Fleet {
             memory_bytes: 8 * GIB,
         },
     );
-    let mut config = DepotConfig::default();
+    let mut config = DepotConfig::parse(
+        "[buses.w1]\ndisk_slots = 1\n[profiles.build]\ncpu = \"4\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\ndisk_use = \"heavy\"\n",
+    )
+    .unwrap();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),
@@ -62,6 +65,7 @@ impl Fleet {
             "resources": {"nano_cpus": 4_000_000_000u64, "memory_bytes": GIB},
             "execution_timeout_seconds": 600,
             "idempotency_key": key,
+            "profile": "build",
         }))
         .unwrap();
         self.coordinator
@@ -83,9 +87,17 @@ impl Fleet {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    async fn reserved_nano_cpus(&self) -> u64 {
+    async fn reserved(&self) -> ResourceRequest {
         let reply = self.coordinator.buses().await;
-        reply.buses[0].reserved.unwrap_or_default().nano_cpus
+        reply.buses[0].reserved.unwrap_or_default()
+    }
+
+    fn reason(&self, passenger: TicketId) -> String {
+        self.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .reason
+            .unwrap_or_default()
     }
 }
 
@@ -97,13 +109,14 @@ async fn a_forced_cancel_settles_an_unknown_trip_and_frees_its_seat_872() {
     fleet.tick().await;
     assert_eq!(fleet.state(first), PassengerState::Running);
     assert_eq!(fleet.state(second), PassengerState::Queued);
+    assert!(fleet.reason(second).contains("waits for disk on w1"));
     let name = fleet.name(first);
     fleet.backend.stick_removal(&name);
     fleet.backend.set_task(&name, TaskState::Orphaned, None);
     fleet.backend.set_availability("w1", Availability::Down);
     fleet.tick().await;
     assert_eq!(fleet.state(first), PassengerState::OutcomeUnknown);
-    assert!(fleet.reserved_nano_cpus().await > 0);
+    assert!(fleet.reserved().await.nano_cpus > 0);
 
     let reply = fleet
         .coordinator
@@ -111,7 +124,8 @@ async fn a_forced_cancel_settles_an_unknown_trip_and_frees_its_seat_872() {
         .await
         .unwrap();
     assert_eq!(reply.state, PassengerState::Cancelled);
-    assert_eq!(fleet.reserved_nano_cpus().await, 0);
+    let freed = fleet.reserved().await;
+    assert_eq!((freed.nano_cpus, freed.memory_bytes), (0, 0));
 
     fleet.backend.set_availability("w1", Availability::Ready);
     fleet.backend.unstick_removal(&name);
@@ -146,4 +160,48 @@ async fn the_forced_settle_leaves_an_audit_row_with_who_and_why_872() {
     assert_eq!(row.detail["state"], "outcome_unknown");
     assert_eq!(row.detail["settled"], true);
     assert!(row.detail["why"].as_str().is_some_and(|w| !w.is_empty()));
+}
+
+#[tokio::test]
+async fn a_bus_that_comes_back_with_the_job_still_running_keeps_its_seat_counted_872() {
+    let fleet = fleet();
+    let first = fleet.submit("a");
+    let second = fleet.submit("b");
+    fleet.tick().await;
+    let name = fleet.name(first);
+    fleet.backend.stick_removal(&name);
+    fleet.backend.set_task(&name, TaskState::Orphaned, None);
+    fleet.backend.set_availability("w1", Availability::Down);
+    fleet.tick().await;
+    fleet
+        .coordinator
+        .cancel_force(&alice(), first)
+        .await
+        .unwrap();
+    fleet.backend.set_task(&name, TaskState::Running, None);
+    fleet.backend.set_availability("w1", Availability::Ready);
+    fleet.tick().await;
+    assert_eq!(fleet.reserved().await.nano_cpus, 4_000_000_000);
+    assert_eq!(fleet.state(second), PassengerState::Queued);
+    assert_eq!(fleet.backend.creates(), 1);
+}
+
+#[tokio::test]
+async fn a_retry_after_a_forced_settle_does_not_bring_the_orphan_back_into_the_books_872() {
+    let fleet = fleet();
+    let first = fleet.submit("a");
+    fleet.tick().await;
+    let name = fleet.name(first);
+    fleet.backend.stick_removal(&name);
+    fleet.backend.set_task(&name, TaskState::Orphaned, None);
+    fleet.backend.set_availability("w1", Availability::Down);
+    fleet.tick().await;
+    fleet
+        .coordinator
+        .cancel_force(&alice(), first)
+        .await
+        .unwrap();
+    fleet.coordinator.retry(&alice(), first, false).unwrap();
+    fleet.tick().await;
+    assert_eq!(fleet.reserved().await.nano_cpus, 0);
 }
