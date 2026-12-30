@@ -75,6 +75,7 @@ pub struct SwarmDriver {
     not_yet_listed: Mutex<HashSet<String>>,
     pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
+    declared: Capabilities,
 }
 
 #[derive(Default)]
@@ -467,7 +468,27 @@ impl SwarmDriver {
             not_yet_listed: Mutex::default(),
             pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
+            declared: Capabilities {
+                contract: CONTRACT,
+                delivery: Delivery::Runner,
+                own_queue: true,
+                bus_gate: true,
+                reports_reservations: true,
+                gpus: true,
+                sidecars: false,
+                volumes: true,
+                secret_files: true,
+                hard_limits: true,
+                nested_engine: false,
+                quiet_host: false,
+                outlives_driver: true,
+            },
         }
+    }
+
+    pub fn with_capabilities(mut self, declared: Capabilities) -> Self {
+        self.declared = declared;
+        self
     }
 
     pub fn with_stale_limit(mut self, limit: Duration) -> Self {
@@ -1764,21 +1785,7 @@ impl SwarmDriver {
 #[async_trait]
 impl Driver for SwarmDriver {
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            contract: CONTRACT,
-            delivery: Delivery::Runner,
-            own_queue: true,
-            bus_gate: true,
-            reports_reservations: true,
-            gpus: true,
-            sidecars: false,
-            volumes: true,
-            secret_files: true,
-            hard_limits: true,
-            nested_engine: false,
-            quiet_host: false,
-            outlives_driver: true,
-        }
+        self.declared
     }
 
     fn readings(&self) -> Health {

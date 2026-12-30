@@ -33,7 +33,7 @@ bus() {
   dk run -d --rm --privileged --name "$1" --hostname "$1" --label depot.lab="$LAB_ID" --platform "$platform" \
     --network "$NET" --ip "$2" --cpuset-cpus "$3" --cpus "$4" --memory "$5" --memory-swap "$5" \
     -e DOCKER_TLS_CERTDIR= ${store[@]+"${store[@]}"} "$image" \
-    dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375 --insecure-registry="$REG_ADDR" >/dev/null
+    dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375 --host=tcp://$2:2375 --insecure-registry="$REG_ADDR" >/dev/null
   arm_ttl "$1"
 }
 bus "$BUS_A" "$IP_A" "$CPUSET_A" 1.5 2g "$PLATFORM_A" "$DIND_A"
