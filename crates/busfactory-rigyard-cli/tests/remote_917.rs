@@ -178,6 +178,42 @@ fn an_edit_the_worker_never_delivers_is_named_and_not_reported_as_success_917() 
         "",
         "nothing is applied when the set is incomplete"
     );
+    let job = far.latest();
+    assert_eq!(job["state"], "unknown", "{job}");
+    let id = job["job_id"].as_str().unwrap().to_owned();
+    assert_eq!(code_of(&far.rig.run(&["wait", &id])), 227);
+    assert_eq!(far.rig.json(&["report"])["held"], 1);
+    assert!(far.rig.ok(&["hosts"]).contains("0 of 1 slots in use"));
+    let again = far.run(&["sh", "-c", "printf 'CCCC\\n' > a.txt"]);
+    assert_eq!(code_of(&again), 227, "{}", dump(&again));
+    assert_eq!(far.rig.json(&["report"])["held"], 2);
+}
+
+#[test]
+fn a_user_file_named_like_the_old_listing_is_left_alone_917() {
+    let far = Far::new("up");
+    far.put("a.txt", "AAAA\n");
+    far.put(".rigyard-outputs.sha256", "mine\n");
+    let out = far.run(&["sh", "-c", "printf 'BBBB\\n' > a.txt"]);
+    assert_eq!(code_of(&out), 0, "{}", dump(&out));
+    assert_eq!(far.read("a.txt"), "BBBB\n");
+    assert_eq!(far.read(".rigyard-outputs.sha256"), "mine\n");
+    let mut names: Vec<String> = fs::read_dir(far.rig.dir("work"))
+        .unwrap()
+        .map(|item| item.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".rigyard-outputs.sha256", "a.txt"]);
+}
+
+#[test]
+fn exit_225_says_a_run_that_never_started_is_a_known_non_run_917() {
+    let row = busfactory_rigyard_cli::exit::TABLE
+        .iter()
+        .find(|row| row.0 == 225)
+        .unwrap();
+    assert!(row.2.contains("never started"), "{}", row.2);
+    assert!(!row.2.contains("may be unknown"), "{}", row.2);
 }
 
 #[test]
@@ -201,11 +237,9 @@ fn a_far_end_that_is_down_is_a_recorded_outcome_and_frees_the_slot_917() {
         let out = far.run(&["echo", "never"]);
         assert_eq!(code_of(&out), 225, "{}", dump(&out));
         assert!(started.elapsed() < Duration::from_secs(60));
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("daemon_unreachable"),
-            "{}",
-            dump(&out)
-        );
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("daemon_unreachable"), "{}", dump(&out));
+        assert!(said.contains("never started"), "{}", dump(&out));
     }
     let jobs = far.rig.json(&["list"]);
     let states: Vec<&Value> = jobs
