@@ -129,7 +129,7 @@ async fn a_fleet_without_runners_cannot_call_a_required_parcel_collected() {
     rig.tick().await;
     rig.tick().await;
     rig.backend.finish(
-        &busfactory_depot_core::backend::service_name("local", passenger, 1),
+        &busfactory_depot_core::driver::service_name("local", passenger, 1),
         0,
     );
     rig.tick().await;

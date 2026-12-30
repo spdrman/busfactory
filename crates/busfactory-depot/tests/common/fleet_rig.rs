@@ -6,10 +6,10 @@ use std::sync::Arc;
 use busfactory_depot::auth::{Principal, Tokens};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 pub const GIB: u64 = 1 << 30;
@@ -32,14 +32,14 @@ pub fn alice() -> Principal {
 pub struct Fleet {
     pub dir: tempfile::TempDir,
     pub clock: Arc<FakeClock>,
-    pub backend: Arc<FakeBackend>,
+    pub backend: Arc<FakeDriver>,
     pub coordinator: Arc<Coordinator>,
 }
 
 pub fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(START));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for (id, total) in buses {
         backend.add_bus(id, *total);
     }

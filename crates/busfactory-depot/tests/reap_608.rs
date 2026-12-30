@@ -6,16 +6,24 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{service_name, Backend, BackendErrorKind, TaskState};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, DriverErrorKind, Leftover, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
 const GIB: u64 = 1 << 30;
+
+fn leftover(bus: &str, container: &str) -> Leftover {
+    Leftover {
+        service: String::new(),
+        bus: bus.into(),
+        container: container.into(),
+    }
+}
 
 fn alice() -> Principal {
     Principal {
@@ -25,7 +33,7 @@ fn alice() -> Principal {
 }
 
 struct Fleet {
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
     _dir: tempfile::TempDir,
 }
@@ -33,7 +41,7 @@ struct Fleet {
 fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -137,7 +145,7 @@ fn container(id: &str, fleet: &str) -> serde_json::Value {
     json!({"Id": id, "Config": {"Labels": {"depot.managed": "true", "depot.fleet": fleet}}})
 }
 
-async fn rig(containers: Vec<serde_json::Value>) -> (SwarmBackend, Shared) {
+async fn rig(containers: Vec<serde_json::Value>) -> (SwarmDriver, Shared) {
     let manager: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
         buses: vec![bus("n1", 4, 8)],
@@ -146,7 +154,7 @@ async fn rig(containers: Vec<serde_json::Value>) -> (SwarmBackend, Shared) {
     let bus_engine: Shared = Arc::new(Mutex::new(engine(containers)));
     let manager_at = docker_api::serve(manager).await;
     let engine_at = docker_api::serve(bus_engine.clone()).await;
-    let backend = SwarmBackend::new(Some(manager_at), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(manager_at), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_at)]);
     (backend, bus_engine)
 }
@@ -154,7 +162,7 @@ async fn rig(containers: Vec<serde_json::Value>) -> (SwarmBackend, Shared) {
 #[tokio::test]
 async fn a_container_of_this_fleet_is_removed_through_its_buses_engine_with_force() {
     let (backend, engine) = rig(vec![container("abc", "local")]).await;
-    backend.remove_container("n1", "abc").await.unwrap();
+    backend.reap(&leftover("n1", "abc")).await.unwrap();
     let removed = engine.lock().unwrap().removed_containers.clone();
     assert_eq!(removed.len(), 1, "{removed:?}");
     assert!(
@@ -166,15 +174,15 @@ async fn a_container_of_this_fleet_is_removed_through_its_buses_engine_with_forc
 #[tokio::test]
 async fn a_container_that_is_not_this_fleets_is_left_alone() {
     let (backend, engine) = rig(vec![container("foreign", "somebody-else")]).await;
-    let refused = backend.remove_container("n1", "foreign").await.unwrap_err();
-    assert_eq!(refused.kind, BackendErrorKind::NotOwned, "{refused}");
+    let refused = backend.reap(&leftover("n1", "foreign")).await.unwrap_err();
+    assert_eq!(refused.kind, DriverErrorKind::NotOwned, "{refused}");
     assert!(engine.lock().unwrap().removed_containers.is_empty());
 }
 
 #[tokio::test]
 async fn a_bus_without_an_engine_address_is_refused() {
     let (backend, engine) = rig(vec![container("abc", "local")]).await;
-    let refused = backend.remove_container("n2", "abc").await.unwrap_err();
-    assert_eq!(refused.kind, BackendErrorKind::Rejected, "{refused}");
+    let refused = backend.reap(&leftover("n2", "abc")).await.unwrap_err();
+    assert_eq!(refused.kind, DriverErrorKind::Rejected, "{refused}");
     assert!(engine.lock().unwrap().removed_containers.is_empty());
 }

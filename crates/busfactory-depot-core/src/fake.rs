@@ -3,16 +3,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 
-use crate::backend::{
-    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, FleetObservation,
-    Leftover, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState,
-};
 use crate::bus::{Availability, BusInfo, Platform};
 use crate::clock::{Clock, FakeClock};
+use crate::driver::{
+    looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
+    FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
+    TaskState, CONTRACT,
+};
 use crate::report::{LogChunk, LogStream};
 use crate::resources::ResourceRequest;
 
-pub struct FakeBackend {
+pub struct FakeDriver {
     clock: Arc<FakeClock>,
     state: Mutex<State>,
 }
@@ -22,7 +23,7 @@ struct State {
     buses: Vec<BusInfo>,
     services: BTreeMap<String, Service>,
     unavailable: bool,
-    next_create: Option<BackendErrorKind>,
+    next_create: Option<DriverErrorKind>,
     creates: usize,
     stuck: Vec<String>,
     removals: usize,
@@ -49,7 +50,7 @@ struct State {
 }
 
 struct Service {
-    spec: ServiceSpec,
+    spec: Launch,
     task: TaskState,
     bus: Option<String>,
     exit_code: Option<i32>,
@@ -93,9 +94,9 @@ impl State {
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
-                .constraints
+                .bus
                 .iter()
-                .filter_map(|c| c.strip_prefix("node.id=="))
+                .map(String::as_str)
                 .collect();
             let candidates: Vec<&BusInfo> = self
                 .buses
@@ -130,8 +131,8 @@ impl State {
         }
     }
 
-    fn observe(name: &str, s: &Service) -> ServiceObservation {
-        ServiceObservation {
+    fn observe(name: &str, s: &Service) -> Observation {
+        Observation {
             name: name.to_string(),
             labels: s.spec.labels(),
             task: s.task,
@@ -150,7 +151,7 @@ impl State {
     }
 }
 
-impl FakeBackend {
+impl FakeDriver {
     pub fn new(clock: Arc<FakeClock>) -> Self {
         Self {
             clock,
@@ -177,12 +178,12 @@ impl FakeBackend {
             .collect()
     }
 
-    fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
+    fn up(&self) -> Result<MutexGuard<'_, State>, DriverError> {
         let mut state = self.lock();
         state.calls += 1;
         if state.unavailable {
-            return Err(BackendError::new(
-                BackendErrorKind::Unavailable,
+            return Err(DriverError::new(
+                DriverErrorKind::Unavailable,
                 "fake manager is unavailable",
             ));
         }
@@ -403,7 +404,7 @@ impl FakeBackend {
         }
     }
 
-    pub fn fail_next_create(&self, kind: BackendErrorKind) {
+    pub fn fail_next_create(&self, kind: DriverErrorKind) {
         self.lock().next_create = Some(kind);
     }
 
@@ -423,7 +424,7 @@ impl FakeBackend {
         self.lock().creates
     }
 
-    pub fn spec(&self, name: &str) -> Option<ServiceSpec> {
+    pub fn spec(&self, name: &str) -> Option<Launch> {
         self.lock().services.get(name).map(|s| s.spec.clone())
     }
 
@@ -463,8 +464,8 @@ impl FakeBackend {
     }
 }
 
-impl FakeBackend {
-    fn exact_bus(&self, name: &str) -> Result<(), BackendError> {
+impl FakeDriver {
+    fn exact_bus(&self, name: &str) -> Result<(), DriverError> {
         let state = self.lock();
         let near = state
             .buses
@@ -472,8 +473,8 @@ impl FakeBackend {
             .any(|w| w.hostname.eq_ignore_ascii_case(name));
         let exact = state.buses.iter().any(|w| w.hostname == name);
         if near && !exact {
-            return Err(BackendError::new(
-                BackendErrorKind::Rejected,
+            return Err(DriverError::new(
+                DriverErrorKind::Rejected,
                 format!("no bus named {name}"),
             ));
         }
@@ -482,33 +483,47 @@ impl FakeBackend {
 }
 
 #[async_trait]
-impl Backend for FakeBackend {
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)?;
-        Self::label(&mut self.lock(), |bus| bus.hostname == hostname, true);
-        Ok(())
+impl Driver for FakeDriver {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            contract: CONTRACT,
+            delivery: Delivery::Runner,
+            own_queue: true,
+            bus_gate: true,
+            reports_reservations: true,
+            gpus: true,
+            sidecars: false,
+            volumes: true,
+            secret_files: true,
+            hard_limits: true,
+            nested_engine: false,
+            quiet_host: false,
+            outlives_driver: true,
+        }
     }
 
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
         self.exact_bus(hostname)?;
         let mut state = self.lock();
-        state.labels_dropped.push(hostname.to_owned());
-        Self::label(&mut state, |bus| bus.hostname == hostname, false);
+        if !open {
+            state.labels_dropped.push(hostname.to_owned());
+        }
+        Self::label(&mut state, |bus| bus.hostname == hostname, open);
         Ok(())
     }
 
-    async fn health(&self) -> Result<String, BackendError> {
+    async fn health(&self) -> Result<String, DriverError> {
         self.lag("health");
-        self.up().map(|_| "fake backend".to_string())
+        self.up().map(|_| "fake driver".to_string())
     }
 
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         self.stall().await;
         let state = self.up()?;
         Ok(self.buses_of(&state))
     }
 
-    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, DriverError> {
         Ok(self
             .up()?
             .foreign
@@ -523,7 +538,7 @@ impl Backend for FakeBackend {
             .collect())
     }
 
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         self.stall().await;
         self.lag("fleet_observation");
         let state = self.up()?;
@@ -537,16 +552,16 @@ impl Backend for FakeBackend {
         })
     }
 
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
         let mut state = self.up()?;
         let fail = state.next_create.take();
-        if let Some(kind) = fail.filter(|k| *k != BackendErrorKind::Ambiguous) {
-            return Err(BackendError::new(kind, "injected create failure"));
+        if let Some(kind) = fail.filter(|k| *k != DriverErrorKind::Ambiguous) {
+            return Err(DriverError::new(kind, "injected create failure"));
         }
         let name = spec.name();
         if state.services.contains_key(&name) {
-            return Err(BackendError::new(
-                BackendErrorKind::AlreadyExists,
+            return Err(DriverError::new(
+                DriverErrorKind::AlreadyExists,
                 format!("{name} exists"),
             ));
         }
@@ -565,12 +580,12 @@ impl Backend for FakeBackend {
         );
         state.place();
         match fail {
-            Some(kind) => Err(BackendError::new(kind, "injected: the response was lost")),
+            Some(kind) => Err(DriverError::new(kind, "injected: the response was lost")),
             None => Ok(()),
         }
     }
 
-    async fn prepull(&self, image: &str, bus_id: &str) -> Result<Pull, BackendError> {
+    async fn prepare(&self, image: &str, bus_id: &str) -> Result<Pull, DriverError> {
         let mut state = self.up()?;
         state.pull_calls += 1;
         let key = (image.to_string(), bus_id.to_string());
@@ -584,14 +599,15 @@ impl Backend for FakeBackend {
         Ok(next)
     }
 
-    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+    async fn sweep(&self) -> Result<Vec<Leftover>, DriverError> {
         Ok(self.up()?.leftovers.clone())
     }
 
-    async fn remove_container(&self, bus: &str, container: &str) -> Result<(), BackendError> {
+    async fn reap(&self, leftover: &Leftover) -> Result<(), DriverError> {
+        let (bus, container) = (leftover.bus.as_str(), leftover.container.as_str());
         let mut state = self.up()?;
         if state.container_removal_refused {
-            return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
+            return Err(DriverError::new(DriverErrorKind::Rejected, "refused"));
         }
         state
             .removed_containers
@@ -600,7 +616,7 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         Ok(self
             .up()?
             .services
@@ -608,7 +624,7 @@ impl Backend for FakeBackend {
             .map(|s| State::observe(name, s)))
     }
 
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         Ok(self
             .up()?
             .services
@@ -617,21 +633,33 @@ impl Backend for FakeBackend {
             .collect())
     }
 
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
         let state = self.up()?;
         let mut left = max_bytes as usize;
-        Ok(state
+        let mut truncated = false;
+        let chunks = state
             .services
             .get(name)
             .map(|s| s.logs.as_slice())
             .unwrap_or_default()
             .iter()
-            .take_while(|c| left.checked_sub(c.data.len()).map(|n| left = n).is_some())
+            .filter(|c| c.seq > after_seq)
+            .take_while(|c| {
+                let fits = left.checked_sub(c.data.len()).map(|n| left = n).is_some();
+                truncated |= !fits;
+                fits
+            })
             .cloned()
-            .collect())
+            .collect();
+        Ok(LogPage { chunks, truncated })
     }
 
-    async fn last_lines(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+    async fn tail(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, DriverError> {
         let state = self.up()?;
         let logs = state
             .services
@@ -641,20 +669,20 @@ impl Backend for FakeBackend {
         Ok(logs[logs.len().saturating_sub(lines as usize)..].to_vec())
     }
 
-    fn calls(&self) -> u64 {
-        self.api_calls()
-    }
-
     fn take_slowest_call(&self) -> Option<(String, u64)> {
         self.lock().slowest_call.take()
     }
 
-    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
-        self.lock().not_yet_listed.clone()
-    }
-
-    fn stale_reads(&self) -> Vec<(String, u64)> {
-        self.lock().stale_reads.clone()
+    fn readings(&self) -> Health {
+        let state = self.lock();
+        Health {
+            calls: state.calls,
+            slowest_call: state.slowest_call.clone(),
+            stale_reads: state.stale_reads.clone(),
+            not_yet_listed: state.not_yet_listed.clone(),
+            placement_wait: (!state.stale_reads.is_empty())
+                .then(|| "waiting for an answer from the manager".into()),
+        }
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {
@@ -665,24 +693,24 @@ impl Backend for FakeBackend {
         self.lock().doubtful.insert(name.to_string(), buses);
     }
 
-    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+    async fn settle_work_volumes(&self) -> Result<(), DriverError> {
         self.lock().work_settles += 1;
         Ok(())
     }
 
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
         let halt = {
             let mut state = self.up()?;
             state.removals += 1;
             if state.removals_fail {
-                return Err(BackendError::new(
-                    BackendErrorKind::Unavailable,
+                return Err(DriverError::new(
+                    DriverErrorKind::Unavailable,
                     "fake removal is stuck",
                 ));
             }
             if state.stuck.iter().any(|n| n == name) {
-                return Err(BackendError::new(
-                    BackendErrorKind::Ambiguous,
+                return Err(DriverError::new(
+                    DriverErrorKind::Ambiguous,
                     format!("{name} is removed but its task is not confirmed stopped"),
                 ));
             }
@@ -709,8 +737,8 @@ impl Backend for FakeBackend {
                 .get(name)
                 .is_some_and(|buses| buses.iter().any(|n| !answering(&state, n)));
             if unconfirmed {
-                return Err(BackendError::new(
-                    BackendErrorKind::Ambiguous,
+                return Err(DriverError::new(
+                    DriverErrorKind::Ambiguous,
                     format!(
                         "{name} is removed but its bus is not ready, so the stop is unconfirmed"
                     ),

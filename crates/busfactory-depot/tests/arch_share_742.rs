@@ -3,10 +3,10 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Arch, Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest,
     TicketId,
@@ -61,7 +61,7 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
 struct Fleet {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     config: DepotConfig,
     coordinator: Arc<Coordinator>,
 }
@@ -86,7 +86,7 @@ fn build(
 ) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     if let Some(total) = amd {
         backend.add_bus_info(bus("amd", Arch::Amd64, total));
     }

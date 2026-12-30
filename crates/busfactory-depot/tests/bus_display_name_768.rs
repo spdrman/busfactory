@@ -8,7 +8,7 @@ use std::time::Duration;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::roster::{BusChange, Standing};
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::{ErrorCode, Platform};
 use docker_api::{bus, Api, Shared};
@@ -33,7 +33,7 @@ async fn rig(limit_ms: u64) -> (tempfile::TempDir, Arc<Coordinator>, Shared) {
             toolchains: Vec::new(),
         },
     );
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(limit_ms));
     let c = Coordinator::open(
         config,

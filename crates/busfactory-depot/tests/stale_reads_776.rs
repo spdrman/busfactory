@@ -11,11 +11,11 @@ use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{Backend, BackendErrorKind, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::{Clock, FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{Driver, DriverErrorKind, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId, TripId,
 };
@@ -29,14 +29,14 @@ fn lock(api: &Shared) -> MutexGuard<'_, Api> {
     api.lock().unwrap()
 }
 
-async fn engine(stale_ms: u64) -> (SwarmBackend, Shared) {
+async fn engine(stale_ms: u64) -> (SwarmDriver, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
         buses: vec![bus("n1", 4, 8)],
         ..Default::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(LIMIT_MS))
         .with_stale_limit(Duration::from_millis(stale_ms));
     (backend, api)
@@ -50,7 +50,7 @@ fn slow(api: &Shared, path: &'static str) {
 async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     let (backend, api) = engine(5_000).await;
     let first = backend.buses().await.unwrap();
-    assert!(backend.stale_reads().is_empty());
+    assert!(backend.readings().stale_reads.is_empty());
     docker_api::set_slow(
         &mut lock(&api),
         vec![("GET /nodes", Duration::from_millis(300))],
@@ -60,14 +60,14 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
         first.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
         second.iter().map(|b| b.id.clone()).collect::<Vec<_>>()
     );
-    let stale = backend.stale_reads();
+    let stale = backend.readings().stale_reads;
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert_eq!(stale[0].0, "list buses");
     assert!(stale[0].1 < 5_000, "{stale:?}");
     docker_api::clear_slow(&mut lock(&api));
     tokio::time::sleep(Duration::from_millis(330)).await;
     backend.buses().await.unwrap();
-    assert!(backend.stale_reads().is_empty());
+    assert!(backend.readings().stale_reads.is_empty());
 }
 
 #[tokio::test]
@@ -79,11 +79,11 @@ async fn every_read_of_the_fleet_observation_can_be_stale_776() {
         ("GET /tasks", "list tasks"),
     ] {
         let (backend, api) = engine(5_000).await;
-        backend.fleet_observation().await.unwrap();
+        backend.fleet().await.unwrap();
         slow(&api, path);
-        let observation = backend.fleet_observation().await;
+        let observation = backend.fleet().await;
         assert!(observation.is_ok(), "{call}: {observation:?}");
-        let stale = backend.stale_reads();
+        let stale = backend.readings().stale_reads;
         assert_eq!(
             stale.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(),
             [call]
@@ -109,8 +109,8 @@ async fn a_failure_that_is_not_a_timeout_is_never_papered_over_776() {
     backend.health().await.unwrap();
     lock(&api).swarm_active = false;
     let e = backend.health().await.unwrap_err();
-    assert_eq!(e.kind, BackendErrorKind::Unavailable);
-    assert!(backend.stale_reads().is_empty());
+    assert_eq!(e.kind, DriverErrorKind::Unavailable);
+    assert!(backend.readings().stale_reads.is_empty());
 }
 
 #[test]
@@ -149,7 +149,7 @@ async fn a_passenger_missing_from_a_list_that_started_before_its_create_is_not_j
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
     let name = fleet.backend.list_owned().await.unwrap()[0].name.clone();
-    fleet.backend.remove(&name).await.unwrap();
+    fleet.backend.stop(&name).await.unwrap();
     fleet.backend.set_not_yet_listed(&[&name]);
     fleet.tick().await;
     fleet.tick().await;
@@ -185,7 +185,7 @@ async fn the_status_names_the_stale_reads_and_their_age_776() {
 async fn a_create_whose_answer_was_lost_never_starts_the_passenger_twice_with_stale_reads_776() {
     let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(4, 8))]);
     let passenger = fleet.submit("a", 1);
-    fleet.backend.fail_next_create(BackendErrorKind::Ambiguous);
+    fleet.backend.fail_next_create(DriverErrorKind::Ambiguous);
     fleet.tick().await;
     fleet.backend.set_stale_reads(&[("list services", 2_000)]);
     for _ in 0..3 {
@@ -196,8 +196,8 @@ async fn a_create_whose_answer_was_lost_never_starts_the_passenger_twice_with_st
     assert_eq!(fleet.state(passenger), PassengerState::Running);
 }
 
-fn spec() -> ServiceSpec {
-    ServiceSpec {
+fn spec() -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -211,7 +211,10 @@ fn spec() -> ServiceSpec {
         },
         pids_limit: 512,
         platform: Platform::default(),
-        constraints: vec!["node.labels.depot.enabled==true".into()],
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
@@ -237,7 +240,7 @@ async fn coordinated(
             toolchains: Vec::new(),
         },
     );
-    let backend = SwarmBackend::new(Some(address.to_string()), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address.to_string()), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(150));
     Coordinator::open(config, None, Arc::new(backend), clock).unwrap()
 }
@@ -326,7 +329,7 @@ impl BusDocker for Bus {
 async fn a_removal_on_a_bus_keeps_the_long_limit_while_a_read_has_the_short_one_776() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.docker_call_timeout_ms = LIMIT_MS;

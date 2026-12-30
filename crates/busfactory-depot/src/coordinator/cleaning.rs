@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use busfactory_depot_core::api::LastSweep;
-use busfactory_depot_core::backend::service_name;
+use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::{PassengerState, TripId};
 
 use super::{lock, Coordinator};

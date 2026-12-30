@@ -5,7 +5,7 @@ mod rig;
 
 use std::time::Duration;
 
-use busfactory_depot_core::backend::TaskState;
+use busfactory_depot_core::driver::TaskState;
 use busfactory_depot_core::report::{FinalReport, LogChunk};
 use busfactory_depot_core::{ErrorCode, OutcomeKind, PassengerState};
 use hmac::{Hmac, Mac};

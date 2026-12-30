@@ -16,10 +16,10 @@ use busfactory_depot::auth::Tokens;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ParcelInfo;
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, TRIP_ENV};
 use busfactory_depot_core::{ResourceRequest, TicketId};
@@ -61,7 +61,7 @@ fn a_driver_builds_its_own_worktree_and_reads_the_result() {
     let home = xdg_temp();
     let dir = home.path();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {

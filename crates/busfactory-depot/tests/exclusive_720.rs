@@ -3,10 +3,10 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
@@ -26,14 +26,14 @@ fn alice() -> Principal {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(toml: &str, buses: &[&str]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for id in buses {
         backend.add_bus(
             id,
@@ -100,7 +100,7 @@ impl Fleet {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn placed_on(&self, passenger: TicketId) -> Option<ServiceSpec> {
+    fn placed_on(&self, passenger: TicketId) -> Option<Launch> {
         self.backend.spec(&service_name("local", passenger, 1))
     }
 }
@@ -112,11 +112,7 @@ async fn issue_720_an_exclusive_bus_takes_a_passenger_that_requires_its_labels()
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
     let spec = fleet.placed_on(passenger).unwrap();
-    assert!(
-        spec.constraints.iter().any(|c| c == "node.id==bench"),
-        "{:?}",
-        spec.constraints
-    );
+    assert_eq!(spec.bus.as_deref(), Some("bench"));
 }
 
 #[tokio::test]
@@ -140,11 +136,7 @@ async fn issue_720_a_passenger_with_no_requirement_goes_to_the_open_bus_instead(
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
     let spec = fleet.placed_on(passenger).unwrap();
-    assert!(
-        spec.constraints.iter().any(|c| c == "node.id==open"),
-        "{:?}",
-        spec.constraints
-    );
+    assert_eq!(spec.bus.as_deref(), Some("open"));
 }
 
 #[tokio::test]

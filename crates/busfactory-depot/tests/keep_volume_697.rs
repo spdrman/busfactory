@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use rusqlite::Connection;
@@ -20,14 +20,14 @@ const ENGINE: &str = "[fleet]\nbus_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
 struct Fleet {
     dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(bus_url: Option<&str>, buses: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -76,7 +76,7 @@ fn request(id: &str, extra: Value) -> PassengerRequest {
 }
 
 impl Fleet {
-    async fn start(&self, who: &str, id: &str, extra: Value) -> (TicketId, ServiceSpec) {
+    async fn start(&self, who: &str, id: &str, extra: Value) -> (TicketId, Launch) {
         let passenger = self
             .coordinator
             .submit(&person(who), &request(id, extra))
@@ -92,7 +92,7 @@ impl Fleet {
         (passenger, spec)
     }
 
-    async fn run(&self, who: &str, id: &str, extra: Value) -> ServiceSpec {
+    async fn run(&self, who: &str, id: &str, extra: Value) -> Launch {
         self.start(who, id, extra).await.1
     }
 
@@ -118,7 +118,7 @@ impl Fleet {
     }
 }
 
-fn keep(spec: &ServiceSpec) -> Vec<&busfactory_depot_core::cache::CacheMount> {
+fn keep(spec: &Launch) -> Vec<&busfactory_depot_core::cache::CacheMount> {
     spec.caches.iter().filter(|m| m.target == "/work").collect()
 }
 
@@ -252,9 +252,9 @@ async fn options_that_name_no_device_still_make_a_volume_per_key_697() {
     assert_eq!(options["options"]["o"], "size=2g", "{options}");
 }
 
-fn keep_spec(trip: TripId, volume: &str) -> ServiceSpec {
+fn keep_spec(trip: TripId, volume: &str) -> Launch {
     let mount = json!({"volume": volume, "target": "/work"});
-    ServiceSpec {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: trip,
@@ -270,7 +270,10 @@ fn keep_spec(trip: TripId, volume: &str) -> ServiceSpec {
         binds: Vec::new(),
         pids_limit: 64,
         platform: Default::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
         secrets: Vec::new(),
         gpus: 0,
         caches: vec![serde_json::from_value(mount).unwrap()],
@@ -285,9 +288,9 @@ async fn swarm_labels_a_kept_volume_as_kept_and_not_as_work_or_cache_697() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     backend
-        .create(&keep_spec(
+        .launch(&keep_spec(
             TripId::new(),
             "depot-keep-local-alice-0123456789ab",
         ))
@@ -320,9 +323,9 @@ async fn removing_a_keyed_service_leaves_the_kept_volume_on_the_bus_697() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
-    backend.remove(name).await.unwrap();
+    backend.stop(name).await.unwrap();
     let removed = engine.lock().unwrap().removed_volumes.clone();
     assert!(
         removed.iter().all(|v| !v.starts_with("depot-keep-")),

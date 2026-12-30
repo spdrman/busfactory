@@ -11,10 +11,10 @@ use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{service_name, Backend};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
+use busfactory_depot_core::driver::{service_name, Driver};
 use busfactory_depot_core::{PassengerRequest, Platform, TicketId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
@@ -46,7 +46,7 @@ struct Rig {
     dir: std::path::PathBuf,
     c: Arc<Coordinator>,
     api: Shared,
-    swarm: Arc<SwarmBackend>,
+    swarm: Arc<SwarmDriver>,
 }
 
 fn unknown_outcomes(r: &Rig) -> i64 {
@@ -80,7 +80,7 @@ async fn rig(call_ms: u64, stale_ms: u64) -> Rig {
         },
     );
     let swarm = Arc::new(
-        SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+        SwarmDriver::new(Some(address), "local", "depot.enabled=true")
             .with_call_timeout(ms(call_ms))
             .with_stale_limit(ms(stale_ms)),
     );
@@ -402,7 +402,7 @@ async fn default_limits_place_with_every_read_at_twenty_seconds_793() {
             toolchains: Vec::new(),
         },
     );
-    let swarm = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let swarm = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(ms(config.limits.docker_call_timeout_ms))
         .with_stale_limit(Duration::from_secs(config.limits.manager_stale_seconds));
     let c = Coordinator::open(config, None, Arc::new(swarm), Arc::new(SystemClock)).unwrap();

@@ -89,7 +89,7 @@ async fn a_journal_filled_through_the_fake_backend_imports_with_counts_in_and_ou
     rig.tick().await;
     rig.finish(ids[0]).await;
     rig.backend.finish(
-        &busfactory_depot_core::backend::service_name("local", ids[1], 1),
+        &busfactory_depot_core::driver::service_name("local", ids[1], 1),
         3,
     );
     rig.tick().await;

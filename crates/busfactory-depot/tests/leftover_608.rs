@@ -3,12 +3,12 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::Driver;
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::json;
 
-async fn rig() -> (SwarmBackend, Shared) {
+async fn rig() -> (SwarmDriver, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
         buses: vec![bus("n1", 4, 8), bus("n2", 4, 8)],
@@ -16,7 +16,7 @@ async fn rig() -> (SwarmBackend, Shared) {
     }));
     let address = docker_api::serve(api.clone()).await;
     (
-        SwarmBackend::new(Some(address), "local", "depot.enabled=true"),
+        SwarmDriver::new(Some(address), "local", "depot.enabled=true"),
         api,
     )
 }
@@ -38,7 +38,7 @@ async fn a_running_container_of_a_removed_service_is_a_leftover_with_its_bus_and
         vec![with_container(task(&gone, "running", "n2", ""), "c0ffee")],
         vec![],
     );
-    let left = backend.leftovers().await.unwrap();
+    let left = backend.sweep().await.unwrap();
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0].service, "depot-local-gone-a1");
     assert_eq!(left[0].bus, "n2");
@@ -59,7 +59,7 @@ async fn containers_that_are_not_a_problem_are_not_leftovers() {
         with_container(task(&foreign, "running", "n1", ""), "foreign1"),
     ];
     lock_tasks(&api, tasks, vec![live]);
-    assert!(backend.leftovers().await.unwrap().is_empty());
+    assert!(backend.sweep().await.unwrap().is_empty());
 }
 
 fn lock_tasks(api: &Shared, tasks: Vec<serde_json::Value>, services: Vec<serde_json::Value>) {

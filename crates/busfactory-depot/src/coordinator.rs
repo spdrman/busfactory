@@ -1,7 +1,3 @@
-//! The one active coordinator of a fleet (#412). It journals what it is about to do before it does
-//! it, and then only moves a passenger on what the [`Backend`] shows: nothing is ever run locally, and
-//! nothing whose outcome is unknown is run again unless somebody asks.
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -17,15 +13,15 @@ use busfactory_depot_core::api::{
     WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
     MAX_WAIT_PASSENGERS,
 };
-use busfactory_depot_core::backend::{
-    service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
-};
 use busfactory_depot_core::bus::{BusLoad, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
     parse_duration_seconds, DepotConfig, DiskUse, Fleet, Reloaded, RETRY_BRAKE_REASON,
+};
+use busfactory_depot_core::driver::{
+    service_name, Driver, DriverError, DriverErrorKind, ErrorClass, Launch, Observation,
+    PendingReason, Pull, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
 };
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
@@ -84,7 +80,7 @@ const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
 pub struct Coordinator {
     config: RwLock<Arc<DepotConfig>>,
-    backend: Arc<dyn Backend>,
+    backend: Arc<dyn Driver>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
     writes: Mutex<journal_health::WriteTimes>,
@@ -213,7 +209,7 @@ struct Move {
 struct Hold {
     next_ms: u64,
     step_ms: u64,
-    error: BackendError,
+    error: DriverError,
 }
 
 const LOAD_TTL_MS: u64 = 60_000;
@@ -336,7 +332,7 @@ impl Coordinator {
     pub fn open(
         config: DepotConfig,
         fleet_locks: Option<&Path>,
-        backend: Arc<dyn Backend>,
+        backend: Arc<dyn Driver>,
         clock: Arc<dyn Clock>,
     ) -> Result<Arc<Self>, DepotError> {
         config.validate()?;
@@ -712,7 +708,7 @@ impl Coordinator {
         }
         if change.role == Role::Control {
             self.backend
-                .drop_node_label(name)
+                .gate_bus(name, false)
                 .await
                 .map_err(|e| DepotError::new(ErrorCode::ManagerUnavailable, e.message))?;
         }
@@ -801,9 +797,9 @@ impl Coordinator {
         let pending = role_lease::pending_labels(&lock(&self.db)).unwrap_or_default();
         for (name, label) in pending {
             let applied = if label == "restore" {
-                self.backend.restore_node_label(&name).await
+                self.backend.gate_bus(&name, true).await
             } else {
-                self.backend.drop_node_label(&name).await
+                self.backend.gate_bus(&name, false).await
             };
             let told = format!("role lease label {name}");
             match applied {
@@ -900,9 +896,9 @@ impl Coordinator {
             return Ok(riding);
         }
         let applied = match change.standing {
-            roster::Standing::In => self.backend.restore_node_label(name).await,
+            roster::Standing::In => self.backend.gate_bus(name, true).await,
             roster::Standing::Out | roster::Standing::Maintenance => {
-                self.backend.drop_node_label(name).await
+                self.backend.gate_bus(name, false).await
             }
         };
         applied
@@ -2073,12 +2069,12 @@ impl Coordinator {
     }
 
     /// A task's output up to the fleet's log limit, and whether the limit cut it.
-    async fn output(&self, name: &str) -> Result<(Vec<LogChunk>, bool), BackendError> {
+    async fn output(&self, name: &str) -> Result<(Vec<LogChunk>, bool), DriverError> {
         let limit = parse_bytes(&self.config().limits.max_log_per_passenger).unwrap_or(0);
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         // Ask for a little more than is kept, so a cut shows.
         let ask = u32::try_from(limit.saturating_add(64 * 1024)).unwrap_or(u32::MAX);
-        let mut chunks = self.backend.logs(name, ask).await?;
+        let mut chunks = self.backend.output(name, 0, ask).await?.chunks;
         let mut size = 0usize;
         let kept = chunks
             .iter()
@@ -2187,15 +2183,11 @@ impl Coordinator {
             .await;
         if let Err(e) = stopped {
             tracing::warn!(passenger = %passenger, error = %e, "settling a forced cancel the backend could not confirm");
-            for left in self.backend.leftovers().await.unwrap_or_default() {
+            for left in self.backend.sweep().await.unwrap_or_default() {
                 if left.service != name {
                     continue;
                 }
-                match self
-                    .backend
-                    .remove_container(&left.bus, &left.container)
-                    .await
-                {
+                match self.backend.reap(&left).await {
                     Ok(()) => {
                         tracing::info!(passenger = %passenger, bus = %left.bus, "removed the leftover container")
                     }
@@ -2405,7 +2397,7 @@ impl Coordinator {
         }
     }
 
-    async fn fleet_buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn fleet_buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(self.with_maintenance(self.with_disk(self.with_loads(self.backend.buses().await?))))
     }
 
@@ -2837,7 +2829,7 @@ impl Coordinator {
             self.audit("coordinator", "io_plateau", &bus, detail);
         }
         let started = std::time::Instant::now();
-        let calls = self.backend.calls();
+        let calls = self.backend.readings().calls;
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
         let commits_before = self.journal_commits();
         let mut timings: Vec<(Phase, u64)> = Vec::new();
@@ -2849,7 +2841,8 @@ impl Coordinator {
         *lock(&self.last_pass_ms) = Some(duration_ms);
         let waited_on_reads = u64::try_from(lock(&waits).total().as_millis()).unwrap_or(u64::MAX);
         self.note_pass(duration_ms, waited_on_reads);
-        let slowest_call = self.backend.take_slowest_call();
+        let readings = self.backend.readings();
+        let slowest_call = readings.slowest_call;
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
             let timed = |wanted: Phase| {
                 timings
@@ -2877,7 +2870,7 @@ impl Coordinator {
             }
         });
         self.track_budget(slow.clone());
-        let backend_calls = self.backend.calls().saturating_sub(calls);
+        let backend_calls = readings.calls.saturating_sub(calls);
         let journal_commits = self.journal_commits().saturating_sub(commits_before);
         let journal_ms = self
             .journal_micros
@@ -2990,13 +2983,16 @@ impl Coordinator {
             return Ok(());
         }
         let listing = std::time::Instant::now();
-        let fleet_observation = self.backend.fleet_observation().await;
+        let fleet_observation = self.backend.fleet().await;
         timings.push((Phase::Observation, elapsed_ms(listing)));
         self.set_backend_error(fleet_observation.as_ref().err().map(|e| e.message.clone()));
         let fleet_observation = fleet_observation.map_err(backend_error)?;
-        let stale = self.backend.stale_reads();
-        let placement_wait = self.backend.placement_wait();
-        let unlisted = self.backend.not_yet_listed();
+        let readings = self.backend.readings();
+        let (stale, placement_wait, unlisted) = (
+            readings.stale_reads,
+            readings.placement_wait,
+            readings.not_yet_listed,
+        );
         *lock(&self.stale_reads) = stale.clone();
         let followed = std::time::Instant::now();
         let outstanding: Vec<PassengerState> = PassengerState::ALL
@@ -3006,7 +3002,7 @@ impl Coordinator {
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
         let buses = self.with_maintenance(self.with_disk(self.with_loads(fleet_observation.buses)));
         *lock(&self.seen_buses) = buses.clone();
-        let services: HashMap<String, ServiceObservation> = fleet_observation
+        let services: HashMap<String, Observation> = fleet_observation
             .services
             .into_iter()
             .map(|s| (s.name.clone(), s))
@@ -3099,7 +3095,7 @@ impl Coordinator {
         seq: u64,
         timings: &mut Vec<(Phase, u64)>,
         buses: &[BusInfo],
-        services: &HashMap<String, ServiceObservation>,
+        services: &HashMap<String, Observation>,
     ) -> Result<(), DepotError> {
         lock(&self.phase_ran).insert(phase, seq);
         let began = std::time::Instant::now();
@@ -3144,7 +3140,7 @@ impl Coordinator {
     async fn remove_expired(
         &self,
         expired: Vec<String>,
-        services: &HashMap<String, ServiceObservation>,
+        services: &HashMap<String, Observation>,
     ) -> Result<(), DepotError> {
         for name in expired {
             if let Some(seen) = services.get(&name) {
@@ -3186,7 +3182,7 @@ impl Coordinator {
                 if known == Some(true) || (known.is_none() && busy.contains(&bus.id)) {
                     continue;
                 }
-                match self.backend.prepull(&image.reference, &bus.id).await {
+                match self.backend.prepare(&image.reference, &bus.id).await {
                     Ok(Pull::Pulled) => {
                         lock(&self.pulls).insert(key, true);
                         busy.remove(&bus.id);
@@ -3306,8 +3302,8 @@ impl Coordinator {
     ) -> Result<PassengerOutcome, (DepotError, Vec<String>)> {
         let bus = self.bus_of(trip);
         if let Err(e) = self.remove(name).await {
-            let doubtful = match e.kind {
-                BackendErrorKind::Ambiguous => {
+            let doubtful = match e.kind.class() {
+                ErrorClass::UnknownOutcome => {
                     let buses = self.backend.doubtful(name);
                     if buses.is_empty() {
                         bus.into_iter().collect()
@@ -3429,11 +3425,11 @@ impl Coordinator {
         &self,
         name: &str,
         trip: TripId,
-    ) -> Result<Option<FinalReport>, BackendError> {
+    ) -> Result<Option<FinalReport>, DriverError> {
         let token = self.passenger_token(trip);
         let stdout: String = self
             .backend
-            .last_lines(name, 64)
+            .tail(name, 64)
             .await?
             .iter()
             .filter(|c| c.stream == LogStream::Stdout)
@@ -3558,7 +3554,7 @@ impl Coordinator {
         Ok(())
     }
 
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+    async fn remove(&self, name: &str) -> Result<(), DriverError> {
         let now = self.clock.now_ms();
         let held = lock(&self.holding)
             .get(name)
@@ -3567,13 +3563,13 @@ impl Coordinator {
         if let Some(error) = held {
             return Err(error);
         }
-        match self.backend.remove(name).await {
+        match self.backend.stop(name).await {
             Ok(()) => {
                 lock(&self.holding).remove(name);
                 lock(&self.unremoved).remove(name);
                 Ok(())
             }
-            Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+            Err(e) if e.kind.class() == ErrorClass::UnknownOutcome => {
                 lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
@@ -3590,7 +3586,7 @@ impl Coordinator {
                 Err(e)
             }
             Err(e) => {
-                if e.kind == BackendErrorKind::NotOwned {
+                if e.kind == DriverErrorKind::NotOwned {
                     lock(&self.unremoved).remove(name);
                 } else {
                     lock(&self.unremoved).entry(name.to_string()).or_insert(now);
@@ -3686,7 +3682,7 @@ impl Coordinator {
         &self,
         record: &Record,
         buses: &[BusInfo],
-        seen: Option<ServiceObservation>,
+        seen: Option<Observation>,
         stops: &mut Vec<Stop>,
     ) -> Result<(), DepotError> {
         let passenger = &record.passenger;
@@ -3981,7 +3977,7 @@ impl Coordinator {
             }
         }
 
-        fn why(seen: &ServiceObservation) -> Option<String> {
+        fn why(seen: &Observation) -> Option<String> {
             seen.message.clone().or_else(|| {
                 let words = match seen.task {
                     TaskState::Pending(PendingReason::InsufficientResources) => {
@@ -4034,7 +4030,7 @@ impl Coordinator {
         &self,
         passenger: &PassengerStatus,
         name: &str,
-        seen: Option<&ServiceObservation>,
+        seen: Option<&Observation>,
     ) -> Result<(), DepotError> {
         let trip = passenger.trip.id;
         let id = trip.to_string();
@@ -4115,7 +4111,7 @@ impl Coordinator {
         Ok(())
     }
 
-    fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DepotError> {
+    fn journalled(&self, seen: &Observation) -> Result<bool, DepotError> {
         self.readers
             .get()?
             .query_row(
@@ -4131,7 +4127,7 @@ impl Coordinator {
 
     /// Removes this fleet's services that nothing waits for any more: their trip ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
-    async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DepotError> {
+    async fn sweep(&self, owned: Vec<Observation>) -> Result<(), DepotError> {
         let unlisted: Vec<String> = lock(&self.unremoved)
             .keys()
             .filter(|name| !owned.iter().any(|seen| seen.name == **name))
@@ -4983,7 +4979,7 @@ impl Coordinator {
         &self,
         passenger: &PassengerStatus,
         bus: Option<&str>,
-    ) -> Result<Option<(ServiceSpec, Option<CacheNote>)>, DepotError> {
+    ) -> Result<Option<(Launch, Option<CacheNote>)>, DepotError> {
         let trip = passenger.trip.id;
         let request = &passenger.request;
         let placed = PassengerRequest {
@@ -4998,12 +4994,8 @@ impl Coordinator {
             }
         };
         let mut note = None;
-        let config = self.config();
-        let (key, value) = config.fleet.node_label.split_once('=').unwrap_or_default();
-        let mut constraints = vec![format!("node.labels.{key}=={value}")];
-        constraints.extend(bus.map(|id| format!("node.id=={id}")));
         let (caches, cache_env) = self.cache_plan(passenger);
-        let mut spec = ServiceSpec {
+        let mut spec = Launch {
             fleet: self.config().fleet.name.clone(),
             ticket_id: passenger.id,
             trip_id: trip,
@@ -5015,11 +5007,14 @@ impl Coordinator {
             reserve_memory_bytes: request.reserve_memory_bytes,
             pids_limit: request.pids_limit,
             platform: request.platform,
-            constraints,
+            bus: bus.map(str::to_string),
             secrets: Vec::new(),
             gpus: request.gpus,
             caches,
             binds: Vec::new(),
+            manifest: None,
+            blobs: None,
+            deadline_ms: None,
         };
         if let Some(url) = &self.config().server.bus_url {
             self.for_runner(&mut spec, url);
@@ -5092,20 +5087,14 @@ impl Coordinator {
         Ok(Some((spec, note)))
     }
 
-    async fn launch(
-        &self,
-        passenger: &PassengerStatus,
-        spec: &ServiceSpec,
-    ) -> Result<bool, DepotError> {
-        match self.backend.create(spec).await {
+    async fn launch(&self, passenger: &PassengerStatus, spec: &Launch) -> Result<bool, DepotError> {
+        match self.backend.launch(spec).await {
             Ok(()) => Ok(true),
-            Err(e) => match e.kind {
-                BackendErrorKind::Rejected | BackendErrorKind::NotOwned => self
+            Err(e) => match e.kind.class() {
+                ErrorClass::Fatal => self
                     .refuse(passenger.trip.id, e.message, ErrorCode::BackendError)
                     .map(|()| false),
-                BackendErrorKind::AlreadyExists
-                | BackendErrorKind::Ambiguous
-                | BackendErrorKind::Unavailable => {
+                ErrorClass::Adopt | ErrorClass::UnknownOutcome | ErrorClass::Retryable => {
                     tracing::warn!(passenger = %passenger.id, error = %e, "create unconfirmed");
                     Ok(false)
                 }
@@ -5160,7 +5149,7 @@ impl Coordinator {
 /// nobody to bring parcels back.
 fn engine_result(
     passenger: &PassengerStatus,
-    seen: Option<&ServiceObservation>,
+    seen: Option<&Observation>,
 ) -> (PassengerState, PassengerOutcome) {
     let Some(seen) = seen else {
         let outcome = ended(
@@ -5293,7 +5282,7 @@ fn with_position(reason: &str, position: u32) -> String {
     }
 }
 
-fn backend_error(e: BackendError) -> DepotError {
+fn backend_error(e: DriverError) -> DepotError {
     DepotError::new(ErrorCode::BackendError, e.message)
 }
 
@@ -5573,7 +5562,7 @@ mod tests {
 
     use busfactory_depot_core::clock::FakeClock;
     use busfactory_depot_core::config::Image;
-    use busfactory_depot_core::fake::FakeBackend;
+    use busfactory_depot_core::fake::FakeDriver;
 
     use super::*;
 
@@ -5605,7 +5594,7 @@ mod tests {
     fn reads_do_not_wait_behind_a_write_in_progress() {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::at(1_000_000));
-        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let backend = Arc::new(FakeDriver::new(clock.clone()));
         let mut config = DepotConfig::default();
         config.server.state_dir = dir.path().join("state");
         config.images.insert(
@@ -5658,12 +5647,12 @@ mod tests {
     fn open_fleet() -> (
         tempfile::TempDir,
         Arc<FakeClock>,
-        Arc<FakeBackend>,
+        Arc<FakeDriver>,
         Arc<Coordinator>,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::at(1_000_000));
-        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let backend = Arc::new(FakeDriver::new(clock.clone()));
         backend.add_bus(
             "bus",
             ResourceRequest {

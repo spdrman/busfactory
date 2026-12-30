@@ -1,7 +1,7 @@
 #[path = "common/fleet_rig.rs"]
 mod fleet_rig;
 
-use busfactory_depot_core::backend::service_name;
+use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::report::{FinalReport, Termination};
 use busfactory_depot_core::PassengerState;
 use fleet_rig::{alice, fleet, size, GIB};

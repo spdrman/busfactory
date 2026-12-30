@@ -4,13 +4,12 @@ use async_trait::async_trait;
 use busfactory_depot::audit::{Entry, Posted};
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{
-    Backend, BackendError, FleetObservation, ServiceObservation, ServiceSpec,
-};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::LogChunk;
+use busfactory_depot_core::driver::{
+    Capabilities, Driver, DriverError, FleetObservation, Launch, LogPage, Observation,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, Platform, ResourceRequest};
 use serde_json::json;
 
@@ -28,41 +27,50 @@ fn operator() -> Principal {
 }
 
 struct Scripted {
-    inner: Arc<FakeBackend>,
+    inner: Arc<FakeDriver>,
     buses: Mutex<Vec<BusInfo>>,
 }
 
 #[async_trait]
-impl Backend for Scripted {
-    async fn health(&self) -> Result<String, BackendError> {
+impl Driver for Scripted {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    async fn health(&self) -> Result<String, DriverError> {
         self.inner.health().await
     }
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(self.buses.lock().unwrap().clone())
     }
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         let buses = self.buses.lock().unwrap().clone();
         Ok(FleetObservation {
             buses,
             services: self.inner.list_owned().await?,
         })
     }
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
+        self.inner.launch(spec).await
     }
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         self.inner.inspect(name).await
     }
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         self.inner.list_owned().await
     }
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        self.inner.output(name, after_seq, max_bytes).await
     }
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
+        self.inner.stop(name).await
     }
-    async fn restore_node_label(&self, _hostname: &str) -> Result<(), BackendError> {
+    async fn gate_bus(&self, _hostname: &str, _open: bool) -> Result<(), DriverError> {
         Ok(())
     }
 }
@@ -102,7 +110,7 @@ fn bus(host: &str, reasons: &[&str]) -> BusInfo {
 fn open(state: &std::path::Path, expected: &[&str], buses: Vec<BusInfo>) -> Arc<Coordinator> {
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(buses),
     });
     let mut config = DepotConfig::default();
@@ -172,7 +180,7 @@ async fn a_bus_leaving_and_coming_back_are_both_in_the_audit() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(vec![bus("MARS", &[])]),
     });
     let mut config = DepotConfig::default();

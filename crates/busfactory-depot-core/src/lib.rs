@@ -1,11 +1,6 @@
-//! depot's shared contracts (#411): what a passenger is, how it moves, and the two traits everything else
-//! is written against. [`backend::Backend`] is what the coordinator drives (Swarm, or
-//! [`fake::FakeBackend`]); [`client::DepotClient`] is what the CLI, the MCP tools and the screen call
-//! (HTTP, or [`fake_client::FakeClient`]).
 #![forbid(unsafe_code)]
 
 pub mod api;
-pub mod backend;
 pub mod bus;
 pub mod cache;
 pub mod client;
@@ -13,6 +8,7 @@ pub mod clock;
 pub mod config;
 pub mod defaults;
 pub mod drive_life;
+pub mod driver;
 pub mod error;
 pub mod fake;
 pub mod fake_client;

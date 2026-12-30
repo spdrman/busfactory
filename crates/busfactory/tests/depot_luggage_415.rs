@@ -15,7 +15,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ struct Fleet {
 fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(

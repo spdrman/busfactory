@@ -4,7 +4,7 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::backend::TaskState;
+use busfactory_depot_core::driver::TaskState;
 use busfactory_depot_core::report::{Termination, RUNNER_PATH, TRIP_ENV, URL_ENV};
 use busfactory_depot_core::{ErrorCode, OomEvidence, OutcomeKind, PassengerState};
 use reqwest::{Method, StatusCode};
@@ -258,7 +258,7 @@ async fn a_cancel_keeps_the_output_it_cut_short() {
         .ticket_id;
     rig.tick().await;
     rig.tick().await;
-    let name = busfactory_depot_core::backend::service_name("local", passenger, 1);
+    let name = busfactory_depot_core::driver::service_name("local", passenger, 1);
     rig.backend.push_log(&name, "halfway\n");
     rig.coordinator.cancel(&operator(), passenger).unwrap();
     rig.tick().await;

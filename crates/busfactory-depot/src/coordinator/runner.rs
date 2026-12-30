@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::api::{ParcelInfo, ParcelList};
-use busfactory_depot_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
+use busfactory_depot_core::driver::{Launch, Observation, SecretMount, TaskState};
 use busfactory_depot_core::luggage::is_digest;
 use busfactory_depot_core::report::{
     parcel_matcher, FinalReport, LogAck, LogChunk, PassengerManifest, MAX_PARCEL_FILES,
@@ -63,7 +63,7 @@ impl Coordinator {
 
     /// Turns a service spec into one that starts the runner: the argv and the passenger's environment
     /// travel in the manifest, the token and CA as secrets.
-    pub(super) fn for_runner(&self, spec: &mut ServiceSpec, url: &str) {
+    pub(super) fn for_runner(&self, spec: &mut Launch, url: &str) {
         let trip = spec.trip_id;
         spec.command = vec![RUNNER_PATH.into()];
         spec.env = BTreeMap::from([
@@ -397,7 +397,7 @@ impl Coordinator {
         &self,
         db: &Connection,
         passenger: &PassengerStatus,
-        seen: Option<&ServiceObservation>,
+        seen: Option<&Observation>,
     ) -> Result<(PassengerState, PassengerOutcome), DepotError> {
         let id = passenger.trip.id.to_string();
         let engine_code = seen.and_then(|s| s.exit_code);

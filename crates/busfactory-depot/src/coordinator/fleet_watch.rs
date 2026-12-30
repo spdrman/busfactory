@@ -161,11 +161,11 @@ impl Coordinator {
             }
             let (applied, kind) = if lost {
                 (
-                    self.backend.restore_node_label(&hostname).await,
+                    self.backend.gate_bus(&hostname, true).await,
                     "label_restore",
                 )
             } else {
-                (self.backend.drop_node_label(&hostname).await, "label_drop")
+                (self.backend.gate_bus(&hostname, false).await, "label_drop")
             };
             match applied {
                 Ok(()) => {

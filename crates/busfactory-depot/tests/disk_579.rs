@@ -6,7 +6,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::bus::{disk_from_labels, DiskInfo};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{Bus, DepotConfig, Image, PassengerSpec, Profile};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Availability, Blocker, ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
 };
@@ -22,14 +22,14 @@ fn alice() -> Principal {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet_with(change: impl FnOnce(&mut DepotConfig)) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -117,7 +117,7 @@ async fn a_buses_disk_budget_is_reserved_by_each_passenger_and_never_oversold() 
         .iter()
         .any(|n| n.bus == "w1" && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
 
-    let name = busfactory_depot_core::backend::service_name("local", passengers[0], 1);
+    let name = busfactory_depot_core::driver::service_name("local", passengers[0], 1);
     fleet.backend.finish(&name, 0);
     fleet.tick().await;
     assert_eq!(fleet.state(passengers[2]), PassengerState::Running);
