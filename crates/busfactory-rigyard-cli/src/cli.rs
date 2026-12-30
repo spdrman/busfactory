@@ -14,7 +14,7 @@ use crate::exit::{
     STATE, TIMED_OUT, USAGE, WAIT_EXPIRED,
 };
 use crate::jobs::{self, SubmitSpec};
-use crate::state::{refuse_local_work, State};
+use crate::state::State;
 use crate::tui::{self, Theme};
 use crate::view::{job_view, overview, JobView, Overview};
 use crate::{doctor, mcp, remote, route};
@@ -397,7 +397,6 @@ pub fn main_code(args: Vec<OsString>) -> i32 {
                 )
             }
             Command::Run(work) => {
-                refuse_local_work()?;
                 let mut state = State::open()?;
                 let spec = spec_of(&work)?;
                 match remote::load(spec.host.as_deref())? {

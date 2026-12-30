@@ -19,7 +19,7 @@ pub fn refuse_local_work() -> Res<()> {
     if cfg!(feature = "client-only") {
         return Err(Fail::new(
             REFUSED,
-            "this is a client-only build: it never runs a job on this machine, it only sends one to a host, and sending is not wired in yet",
+            "this is a client-only build: it never runs a job on this machine, send it to a rig listed in rigs.json with run --host RIG",
         ));
     }
     Ok(())
