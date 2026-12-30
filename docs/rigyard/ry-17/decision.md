@@ -113,6 +113,7 @@ Written down so nobody reads a PASS wider than it is.
 - The runbook and the rollback beyond the fixture fleet: what Docker does on a real Swarm, and a journal of the live fleet.
 - The timed rows T01 to T12 of RY-15 and the whole phase B1 to B6. No timed run was made for this ticket and none is waited for.
 - A real client session on the MCP tools (W24 is PASS for scripted sessions only).
+- `rigyard run --priority` end to end. W04 is PASS on the ledger's priority order (`priority_goes_before_the_size_class_and_the_turn_857` in the RY-05 rerun); the flag's way into the ledger is INSPECTED in the CLI, no CLI test passes it.
 
 ## Remaining blockers
 
