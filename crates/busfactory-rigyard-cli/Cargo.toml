@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+client-only = []
+
 [[bin]]
 name = "rigyard"
 path = "src/main.rs"
