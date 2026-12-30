@@ -44,7 +44,7 @@ pub const TABLE: &[(u8, &str, &str)] = &[
     (
         LAUNCH_FAILED,
         "launch_failed",
-        "the launcher could not start or lost the command; the end may be unknown",
+        "the command did not complete: it never started (the launcher failed or the rig could not be reached, so nothing ran) or the launcher lost it and stopped it; an end that is not proven is 227",
     ),
     (
         PROTECTION_REFUSED,

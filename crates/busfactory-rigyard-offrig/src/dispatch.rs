@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use busfactory_rigyard_admission::model::{Admitted, Tick};
 use busfactory_rigyard_admission::Ledger;
-use busfactory_rigyard_journal::schema::{Digest, DispatchIntent, Job, Target, TargetKind};
+use busfactory_rigyard_journal::schema::{
+    Artifacts, Digest, DispatchIntent, Evidence, Job, Outcome, Target, TargetKind, UnknownReason,
+    Usage,
+};
 use busfactory_rigyard_trust::policy::Policy;
 use busfactory_rigyard_trust::redact::{credential_name, Redactor};
 use busfactory_rigyard_trust::stage::{self, Staged};
@@ -235,7 +238,9 @@ pub enum Error {
     Incomplete(Vec<String>),
 }
 
-pub const OUTPUTS: &str = ".rigyard-outputs.sha256";
+fn listing_name(attempt_id: Uuid) -> String {
+    format!(".rigyard-outputs-{attempt_id}.sha256")
+}
 
 pub struct Dispatched {
     pub state: State,
@@ -384,12 +389,13 @@ impl Adapter {
         }
         args.push("--".into());
         if self.verify_outputs {
+            let listing = listing_name(attempt_id);
             let tree = format!(
-                "find . \\( -name .git -o -name target -o -name node_modules \\) -prune -o -type f ! -name '{OUTPUTS}*'"
+                "find . \\( -name .git -o -name target -o -name node_modules \\) -prune -o -type f ! -name '{listing}*'"
             );
             args.extend(["sh".to_owned(), "-c".to_owned()]);
             args.push(format!(
-                "\"$@\"; rigyard_code=$?; {tree} -exec touch -t 203801010000 {{}} + >/dev/null 2>&1; {tree} -exec sha256sum {{}} + > {OUTPUTS}.part 2>/dev/null; mv {OUTPUTS}.part {OUTPUTS}; exit $rigyard_code"
+                "\"$@\"; rigyard_code=$?; {tree} -exec touch -c -t 203801010000 {{}} + >/dev/null 2>&1; {tree} -exec sha256sum {{}} + > {listing}.part 2>/dev/null; mv {listing}.part {listing}; exit $rigyard_code"
             ));
             args.push("rigyard-run".to_owned());
         }
@@ -571,7 +577,7 @@ impl Adapter {
     }
 
     pub fn write_back(
-        &self,
+        &mut self,
         redactor: &Redactor,
         attempt_id: Uuid,
         root: &Path,
@@ -587,42 +593,78 @@ impl Adapter {
             serde_json::from_slice(&manifest).map_err(|e| Error::Os(e.to_string()))?;
         if self.verify_outputs {
             let relative = fs::read_to_string(dir.join("cwd")).unwrap_or_default();
-            let listing = dir.join("stage").join(&relative).join(OUTPUTS);
-            let Ok(listed) = fs::read_to_string(&listing) else {
-                return Err(Error::Incomplete(vec![OUTPUTS.to_owned()]));
+            let name = listing_name(attempt_id);
+            let listing = dir.join("stage").join(&relative).join(&name);
+            let missing = match fs::read_to_string(&listing) {
+                Err(_) => vec![name],
+                Ok(listed) => {
+                    let mut missing = Vec::new();
+                    for line in listed.lines() {
+                        let Some((hex, path)) = line.split_once("  ") else {
+                            missing.push(line.to_owned());
+                            continue;
+                        };
+                        let path =
+                            Path::new(&relative).join(path.strip_prefix("./").unwrap_or(path));
+                        let path = path.to_string_lossy().into_owned();
+                        if !staged.entries.iter().any(|entry| entry.path == path) {
+                            continue;
+                        }
+                        let arrived = fs::read(dir.join("stage").join(&path)).is_ok_and(|bytes| {
+                            Digest::of(&bytes).as_str().strip_prefix("sha256:") == Some(hex)
+                        });
+                        if !arrived {
+                            missing.push(path);
+                        }
+                    }
+                    missing
+                }
             };
-            let mut missing = Vec::new();
-            for line in listed.lines() {
-                let Some((hex, path)) = line.split_once("  ") else {
-                    missing.push(line.to_owned());
-                    continue;
-                };
-                let path = Path::new(&relative).join(path.strip_prefix("./").unwrap_or(path));
-                let path = path.to_string_lossy().into_owned();
-                if !staged.entries.iter().any(|entry| entry.path == path) {
-                    continue;
-                }
-                let arrived = fs::read(dir.join("stage").join(&path)).is_ok_and(|bytes| {
-                    Digest::of(&bytes).as_str().strip_prefix("sha256:") == Some(hex)
-                });
-                if !arrived {
-                    missing.push(path);
-                }
-            }
             if !missing.is_empty() {
+                self.hold(
+                    attempt_id,
+                    format!("write-back incomplete: {}", missing.join(", ")),
+                )?;
                 return Err(Error::Incomplete(missing));
             }
             fs::remove_file(&listing).map_err(|e| Error::Os(e.to_string()))?;
         }
-        let changes = writeback::diff(&dir.join("stage"), &staged, &self.policy)?;
-        Ok(writeback::apply(
-            root,
-            &staged,
-            &changes,
-            &dir.join("preserve"),
-            &self.policy,
-            redactor,
-        )?)
+        let applied =
+            writeback::diff(&dir.join("stage"), &staged, &self.policy).and_then(|changes| {
+                writeback::apply(
+                    root,
+                    &staged,
+                    &changes,
+                    &dir.join("preserve"),
+                    &self.policy,
+                    redactor,
+                )
+            });
+        match applied {
+            Ok(applied) => Ok(applied),
+            Err(refusal) => {
+                self.hold(attempt_id, format!("write-back refused: {refusal}"))?;
+                Err(refusal.into())
+            }
+        }
+    }
+
+    fn hold(&mut self, attempt_id: Uuid, message: String) -> Result<(), Error> {
+        let mut outcome = Outcome::unknown(UnknownReason::BareCodeWithoutProof);
+        outcome.message = Some(message);
+        self.store.journal.hold(
+            attempt_id,
+            now_ms(),
+            &Evidence {
+                started_ms: None,
+                ended_ms: None,
+                outcome,
+                usage: Usage::default(),
+                artifacts: Artifacts::default(),
+                logs: Vec::new(),
+            },
+        )?;
+        Ok(())
     }
 
     pub fn release_when_clear(

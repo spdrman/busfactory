@@ -591,6 +591,45 @@ impl Journal {
         })
     }
 
+    pub fn hold(&mut self, attempt_id: Uuid, now_ms: u64, evidence: &Evidence) -> Result<Receipt> {
+        self.atomically("hold", |j| {
+            let attempt = j.attempt(attempt_id)?;
+            if attempt.phase != AttemptPhase::Closed || attempt.held {
+                return Err(Error::State(format!(
+                    "attempt {attempt_id} is not closed with a settled outcome"
+                )));
+            }
+            if evidence.outcome.class != OutcomeClass::Unknown {
+                return Err(Error::State("a hold records an unknown outcome".into()));
+            }
+            evidence.validate(attempt.intent.target.kind, true)?;
+            let job = j
+                .job(attempt.job_id)?
+                .ok_or_else(|| Error::NotFound(format!("job {}", attempt.job_id)))?;
+            let cancel = j.cancel_requested_ms(attempt.job_id)?;
+            let latest = j.receipts(attempt_id)?.pop().ok_or_else(|| {
+                Error::Invalid(format!("settled attempt {attempt_id} has no receipt"))
+            })?;
+            let receipt = Self::build_receipt(
+                &job,
+                &attempt,
+                latest.revision + 1,
+                Some(&latest),
+                now_ms,
+                cancel,
+                evidence,
+            )?;
+            j.insert_receipt(&receipt)?;
+            j.point("after_receipt");
+            j.db.execute(
+                "UPDATE attempts SET held = 1 WHERE attempt_id = ?1",
+                [attempt_id.to_string()],
+            )?;
+            j.point("after_update");
+            Ok(receipt)
+        })
+    }
+
     pub fn status(&self, job_id: Uuid) -> Result<JobStatus> {
         let cancel_requested_ms = self.cancel_requested_ms(job_id)?;
         let Some(latest) = self.attempts(job_id)?.pop() else {

@@ -303,14 +303,16 @@ pub fn run(state: &mut State, spec: &SubmitSpec, config: &Config) -> Res<i32> {
             OutcomeClass::Cancelled => i32::from(CANCELLED),
             OutcomeClass::TimedOut => i32::from(TIMED_OUT),
             OutcomeClass::Rejected | OutcomeClass::InfrastructureFailed => {
-                eprintln!(
-                    "rigyard: the run did not happen: {}",
-                    outcome
-                        .error_code
-                        .as_deref()
-                        .or(outcome.message.as_deref())
-                        .unwrap_or("no reason given")
-                );
+                let reason = outcome
+                    .error_code
+                    .as_deref()
+                    .or(outcome.message.as_deref())
+                    .unwrap_or("no reason given");
+                if outcome.class == OutcomeClass::Rejected {
+                    eprintln!("rigyard: the run never started on the rig, nothing ran: {reason}");
+                } else {
+                    eprintln!("rigyard: the rig failed the run: {reason}");
+                }
                 i32::from(LAUNCH_FAILED)
             }
             OutcomeClass::Unknown => i32::from(OUTCOME_UNKNOWN),
@@ -330,10 +332,11 @@ pub fn run(state: &mut State, spec: &SubmitSpec, config: &Config) -> Res<i32> {
                 applied.skipped.len()
             ),
             Err(failed) => {
-                eprintln!("rigyard: nothing was written back: {failed}");
-                if code == 0 {
-                    code = i32::from(OUTCOME_UNKNOWN);
-                }
+                eprintln!(
+                    "rigyard: the job is held, nothing was written back ({failed}); the command itself ended with {code}"
+                );
+                code = i32::from(OUTCOME_UNKNOWN);
+                state.ledger.release(&admitted.reservation_id, tick())?;
             }
         }
     }
