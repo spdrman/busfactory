@@ -27,6 +27,7 @@ struct State {
     services: BTreeMap<String, Service>,
     unavailable: bool,
     next_create: Option<DriverErrorKind>,
+    lose_request: bool,
     creates: usize,
     stuck: Vec<String>,
     removals: usize,
@@ -116,7 +117,14 @@ impl State {
         self.services
             .values()
             .filter(|s| s.bus.as_deref() == Some(bus))
-            .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+            .filter(|s| {
+                let down = self.buses.iter().any(|w| {
+                    w.id == bus
+                        && matches!(w.availability, Availability::Down | Availability::Unknown)
+                });
+                matches!(s.task, TaskState::Starting | TaskState::Running)
+                    || (down && matches!(s.task, TaskState::Orphaned | TaskState::Unknown))
+            })
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
                 nano_cpus: sum.nano_cpus + s.spec.seat_reservation().nano_cpus,
                 memory_bytes: sum.memory_bytes + s.spec.seat_reservation().memory_bytes,
@@ -587,6 +595,10 @@ impl FakeDriver {
         }
     }
 
+    pub fn lose_next_launch_request(&self) {
+        self.lock().lose_request = true;
+    }
+
     pub fn fail_next_create(&self, kind: DriverErrorKind) {
         self.lock().next_create = Some(kind);
     }
@@ -766,6 +778,12 @@ impl Driver for FakeDriver {
             return Err(DriverError::new(
                 DriverErrorKind::Rejected,
                 format!("this driver cannot run a job that needs {what}"),
+            ));
+        }
+        if std::mem::take(&mut state.lose_request) {
+            return Err(DriverError::new(
+                DriverErrorKind::Ambiguous,
+                "injected: the request was lost before it was placed",
             ));
         }
         let fail = state.next_create.take();
