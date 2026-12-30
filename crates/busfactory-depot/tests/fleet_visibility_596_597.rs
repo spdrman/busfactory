@@ -4,9 +4,9 @@ mod docker_api;
 use std::sync::{Arc, Mutex};
 
 use busfactory_depot::cli::DepotCli;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::api::{BusUse, FleetStatus, GoneBus, Spread};
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::{
     Availability, ErrorCode, OomEvidence, OutcomeKind, PassengerOutcome, Platform, ResourceRequest,
 };
@@ -42,7 +42,7 @@ async fn a_bus_that_cannot_take_passengers_says_why_to_clients_596_597() {
         api.buses = vec![bus("n1", 4, 8), old, unlabelled, foreign];
     }
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let buses = backend.buses().await.unwrap();
     let by = |id: &str| buses.iter().find(|w| w.id == id).unwrap();
 
@@ -246,7 +246,7 @@ async fn the_fleets_own_services_are_listed_with_their_failed_tasks_596() {
         api.services = vec![guard, registry, passenger];
     }
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let found = backend.fleet_services().await.unwrap();
     let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["depot-guard-n1", "depot-registry"]);

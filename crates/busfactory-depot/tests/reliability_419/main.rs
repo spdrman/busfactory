@@ -22,14 +22,12 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::{ListQuery, MAX_LIST_LIMIT};
-use busfactory_depot_core::backend::{
-    service_name, Backend, BackendErrorKind, ServiceSpec, TaskState,
-};
 use busfactory_depot_core::bus::Platform;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, DriverErrorKind, Launch, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{
     Availability, BusInfo, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest,
@@ -89,8 +87,8 @@ fn request(key: &str) -> PassengerRequest {
         .unwrap()
 }
 
-fn service() -> ServiceSpec {
-    ServiceSpec {
+fn service() -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -101,7 +99,10 @@ fn service() -> ServiceSpec {
         resources: size(1, 1),
         pids_limit: 64,
         platform: Platform::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
@@ -111,8 +112,8 @@ fn service() -> ServiceSpec {
 }
 
 /// A fake fleet of one 2 CPU bus, behind the fault injector.
-fn backend() -> (Arc<FakeBackend>, Chaos) {
-    let fake = Arc::new(FakeBackend::new(Arc::new(FakeClock::at(0))));
+fn backend() -> (Arc<FakeDriver>, Chaos) {
+    let fake = Arc::new(FakeDriver::new(Arc::new(FakeClock::at(0))));
     fake.add_bus("a", size(2, 8));
     let chaos = Chaos::new(fake.clone());
     (fake, chaos)
@@ -129,7 +130,7 @@ fn operator() -> Principal {
 struct Fleet {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    fake: Arc<FakeBackend>,
+    fake: Arc<FakeDriver>,
     chaos: Arc<Chaos>,
     coordinator: Arc<Coordinator>,
 }
@@ -141,7 +142,7 @@ fn open(config: DepotConfig, chaos: &Arc<Chaos>, clock: &Arc<FakeClock>) -> Arc<
 fn fleet_with(buses: &[(&str, ResourceRequest)], change: impl FnOnce(&mut DepotConfig)) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let fake = Arc::new(FakeBackend::new(clock.clone()));
+    let fake = Arc::new(FakeDriver::new(clock.clone()));
     for (id, total) in buses {
         fake.add_bus(id, *total);
     }
@@ -330,11 +331,11 @@ async fn a_lost_create_answer_leaves_one_service_to_adopt() {
     let (fake, chaos) = backend();
     let spec = service();
     chaos.lose_next_create();
-    let lost = chaos.create(&spec).await.unwrap_err();
-    assert_eq!(lost.kind, BackendErrorKind::Ambiguous);
+    let lost = chaos.launch(&spec).await.unwrap_err();
+    assert_eq!(lost.kind, DriverErrorKind::Ambiguous);
     assert!(chaos.inspect(&spec.name()).await.unwrap().is_some());
-    let again = chaos.create(&spec).await.unwrap_err();
-    assert_eq!(again.kind, BackendErrorKind::AlreadyExists);
+    let again = chaos.launch(&spec).await.unwrap_err();
+    assert_eq!(again.kind, DriverErrorKind::AlreadyExists);
     assert_eq!(chaos.journal(), vec![Call::Created(spec.name())]);
     assert_eq!(fake.creates(), 1);
 }
@@ -344,22 +345,22 @@ async fn an_outage_refuses_every_call_and_changes_nothing() {
     let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
-    chaos.create(&spec).await.unwrap();
+    chaos.launch(&spec).await.unwrap();
     chaos.set_down(true);
     let kinds = [
         chaos.health().await.unwrap_err().kind,
         chaos.buses().await.unwrap_err().kind,
-        chaos.create(&service()).await.unwrap_err().kind,
+        chaos.launch(&service()).await.unwrap_err().kind,
         chaos.inspect(&name).await.unwrap_err().kind,
         chaos.list_owned().await.unwrap_err().kind,
-        chaos.logs(&name, 1024).await.unwrap_err().kind,
-        chaos.remove(&name).await.unwrap_err().kind,
+        chaos.output(&name, 0, 1024).await.unwrap_err().kind,
+        chaos.stop(&name).await.unwrap_err().kind,
     ];
-    assert_eq!(kinds, [BackendErrorKind::Unavailable; 7]);
+    assert_eq!(kinds, [DriverErrorKind::Unavailable; 7]);
     assert!(fake.inspect(&name).await.unwrap().is_some());
     assert_eq!(fake.creates(), 1);
     chaos.set_down(false);
-    chaos.remove(&name).await.unwrap();
+    chaos.stop(&name).await.unwrap();
     assert_eq!(
         chaos.journal(),
         vec![Call::Created(name.clone()), Call::Removed(name)]
@@ -371,7 +372,7 @@ async fn stale_status_keeps_the_last_look_until_it_clears() {
     let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
-    chaos.create(&spec).await.unwrap();
+    chaos.launch(&spec).await.unwrap();
     let task = || async { chaos.inspect(&name).await.unwrap().unwrap().task };
     assert_eq!(task().await, TaskState::Running);
     chaos.set_stale(true);

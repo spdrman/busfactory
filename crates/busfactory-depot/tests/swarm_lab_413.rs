@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{
-    Backend, BackendErrorKind, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState,
-};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
+use busfactory_depot_core::driver::{
+    Driver, DriverErrorKind, Launch, Observation, PendingReason, Pull, TaskState,
+};
 use busfactory_depot_core::{
     Arch, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId, TripId,
 };
@@ -33,12 +33,12 @@ fn platform() -> Platform {
     }
 }
 
-fn backend(fleet: &str) -> SwarmBackend {
-    SwarmBackend::new(None, fleet, "depot.enabled=true")
+fn backend(fleet: &str) -> SwarmDriver {
+    SwarmDriver::new(None, fleet, "depot.enabled=true")
 }
 
-fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
-    ServiceSpec {
+fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> Launch {
+    Launch {
         fleet: "lab".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -52,7 +52,10 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
         },
         pids_limit: 64,
         platform: platform(),
-        constraints: vec!["node.labels.depot.enabled==true".into()],
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
@@ -61,16 +64,16 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
     }
 }
 
-fn small(script: &str) -> ServiceSpec {
+fn small(script: &str) -> Launch {
     spec(script, 500_000_000, 128 * MIB)
 }
 
 async fn until(
-    backend: &SwarmBackend,
+    backend: &SwarmDriver,
     name: &str,
     what: &str,
-    ok: impl Fn(&ServiceObservation) -> bool,
-) -> ServiceObservation {
+    ok: impl Fn(&Observation) -> bool,
+) -> Observation {
     let start = Instant::now();
     loop {
         let seen = backend.inspect(name).await.unwrap().expect("the service");
@@ -83,7 +86,7 @@ async fn until(
     }
 }
 
-async fn finished(backend: &SwarmBackend, name: &str) -> ServiceObservation {
+async fn finished(backend: &SwarmDriver, name: &str) -> Observation {
     until(backend, name, "finished", |s| {
         matches!(
             s.task,
@@ -94,11 +97,11 @@ async fn finished(backend: &SwarmBackend, name: &str) -> ServiceObservation {
 }
 
 /// Asks until the stop is confirmed; says how often it was not.
-async fn removed(backend: &SwarmBackend, name: &str) -> u32 {
+async fn removed(backend: &SwarmDriver, name: &str) -> u32 {
     let start = Instant::now();
     let mut unconfirmed = 0;
-    while let Err(e) = backend.remove(name).await {
-        assert_eq!(e.kind, BackendErrorKind::Ambiguous, "{e}");
+    while let Err(e) = backend.stop(name).await {
+        assert_eq!(e.kind, DriverErrorKind::Ambiguous, "{e}");
         println!("remove: {e}");
         unconfirmed += 1;
         assert!(start.elapsed() < WAIT, "never confirmed");
@@ -140,16 +143,17 @@ async fn limits_reach_the_cgroup_and_one_name_runs_once() {
          pids=$(cat pids.max) cpu=$(cat cpu.max); grep NoNewPrivs /proc/self/status; echo err >&2",
     );
     let name = spec.name();
-    backend.create(&spec).await.unwrap();
-    let again = backend.create(&spec).await.unwrap_err();
-    assert_eq!(again.kind, BackendErrorKind::AlreadyExists, "{again}");
+    backend.launch(&spec).await.unwrap();
+    let again = backend.launch(&spec).await.unwrap_err();
+    assert_eq!(again.kind, DriverErrorKind::AlreadyExists, "{again}");
     let seen = finished(&backend, &name).await;
     assert_eq!((seen.task, seen.exit_code), (TaskState::Complete, Some(0)));
     assert!(seen.bus_id.is_some());
     let out: String = backend
-        .logs(&name, 1 << 20)
+        .output(&name, 0, 1 << 20)
         .await
         .unwrap()
+        .chunks
         .into_iter()
         .map(|c| c.data)
         .collect();
@@ -171,7 +175,7 @@ async fn failures_carry_the_exit_code_and_a_missing_image_is_rejected() {
     let backend = backend("lab");
     for (script, code) in [("exit 4", 4), ("tail /dev/zero", 137)] {
         let spec = spec(script, 500_000_000, 32 * MIB);
-        backend.create(&spec).await.unwrap();
+        backend.launch(&spec).await.unwrap();
         let seen = finished(&backend, &spec.name()).await;
         assert_eq!((seen.task, seen.exit_code), (TaskState::Failed, Some(code)));
         removed(&backend, &spec.name()).await;
@@ -179,7 +183,7 @@ async fn failures_carry_the_exit_code_and_a_missing_image_is_rejected() {
     let mut missing = small("true");
     let (repo, _) = missing.image.split_once("@sha256:").unwrap();
     missing.image = format!("{repo}@sha256:{}", "0".repeat(64));
-    backend.create(&missing).await.unwrap();
+    backend.launch(&missing).await.unwrap();
     let seen = finished(&backend, &missing.name()).await;
     assert_eq!((seen.task, seen.exit_code), (TaskState::Rejected, None));
     removed(&backend, &missing.name()).await;
@@ -193,13 +197,13 @@ async fn a_full_fleet_waits_and_freed_capacity_is_used() {
     let first = spec("sleep 15", all, 64 * MIB);
     let second = spec("true", all, 64 * MIB);
     let huge = spec("true", all * 16, 64 * MIB);
-    backend.create(&first).await.unwrap();
+    backend.launch(&first).await.unwrap();
     until(&backend, &first.name(), "running", |s| {
         s.task == TaskState::Running
     })
     .await;
-    backend.create(&second).await.unwrap();
-    backend.create(&huge).await.unwrap();
+    backend.launch(&second).await.unwrap();
+    backend.launch(&huge).await.unwrap();
     let full = TaskState::Pending(PendingReason::InsufficientResources);
     for name in [second.name(), huge.name()] {
         until(&backend, &name, "pending", |s| s.task == full).await;
@@ -222,13 +226,13 @@ async fn a_full_fleet_waits_and_freed_capacity_is_used() {
 async fn a_stop_is_unconfirmed_while_the_container_still_runs() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     until(&backend, &spec.name(), "running", |s| {
         s.task == TaskState::Running
     })
     .await;
-    let first = backend.remove(&spec.name()).await.unwrap_err();
-    assert_eq!(first.kind, BackendErrorKind::Ambiguous, "{first}");
+    let first = backend.stop(&spec.name()).await.unwrap_err();
+    assert_eq!(first.kind, DriverErrorKind::Ambiguous, "{first}");
     let during = backend.inspect(&spec.name()).await.unwrap();
     println!("while stopping: {during:?}");
     assert_eq!(during.expect("still on record").task, TaskState::Running);
@@ -241,12 +245,12 @@ async fn another_fleets_service_is_left_alone() {
     let (ours, theirs) = (backend("lab"), backend("other"));
     let mut spec = small("sleep 60");
     spec.fleet = "other".into();
-    theirs.create(&spec).await.unwrap();
+    theirs.launch(&spec).await.unwrap();
     let name = spec.name();
     assert!(ours.inspect(&name).await.unwrap().is_none());
     assert!(ours.list_owned().await.unwrap().is_empty());
-    let refused = ours.remove(&name).await.unwrap_err();
-    assert_eq!(refused.kind, BackendErrorKind::NotOwned);
+    let refused = ours.stop(&name).await.unwrap_err();
+    assert_eq!(refused.kind, DriverErrorKind::NotOwned);
     assert!(theirs.inspect(&name).await.unwrap().is_some());
     removed(&theirs, &name).await;
 }
@@ -320,9 +324,15 @@ async fn a_lost_bus_makes_the_stop_unconfirmed() {
     }
     let backend = backend("lab");
     let mut spec = small("sleep 600");
-    spec.constraints.push("node.labels.depot.lab==b".into());
+    spec.bus = backend
+        .buses()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.hostname == "b")
+        .map(|w| w.id);
     let name = spec.name();
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     until(&backend, &name, "running", |s| s.task == TaskState::Running).await;
     println!("DEPOT-PAUSE-B");
     until(&backend, &name, "orphaned", |s| {
@@ -330,9 +340,9 @@ async fn a_lost_bus_makes_the_stop_unconfirmed() {
     })
     .await;
     for _ in 0..2 {
-        let e = backend.remove(&name).await.unwrap_err();
+        let e = backend.stop(&name).await.unwrap_err();
         println!("remove with the bus away: {e}");
-        assert_eq!(e.kind, BackendErrorKind::Ambiguous);
+        assert_eq!(e.kind, DriverErrorKind::Ambiguous);
         println!("record: {:?}", backend.inspect(&name).await.unwrap());
     }
     println!("DEPOT-UNPAUSE-B");
@@ -347,7 +357,7 @@ async fn one_observation_agrees_with_each_call_and_costs_three() {
     let failing = small("exit 3");
     let stubborn = small("trap '' TERM; while :; do sleep 1; done");
     for spec in [&running, &failing, &stubborn] {
-        backend.create(spec).await.unwrap();
+        backend.launch(spec).await.unwrap();
     }
     until(&backend, &running.name(), "running", |s| {
         s.task == TaskState::Running
@@ -361,10 +371,10 @@ async fn one_observation_agrees_with_each_call_and_costs_three() {
         s.task == TaskState::Failed
     })
     .await;
-    backend.remove(&stubborn.name()).await.unwrap_err();
+    backend.stop(&stubborn.name()).await.unwrap_err();
 
     let before = backend.calls();
-    let fleet_observation = backend.fleet_observation().await.unwrap();
+    let fleet_observation = backend.fleet().await.unwrap();
     assert_eq!(backend.calls() - before, 3);
 
     assert_eq!(
@@ -404,16 +414,16 @@ async fn one_observation_agrees_with_each_call_and_costs_three() {
 async fn removing_a_stubborn_service_does_not_wait_inside_the_call() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     until(&backend, &spec.name(), "running", |s| {
         s.task == TaskState::Running
     })
     .await;
     let started = Instant::now();
-    let refused = backend.remove(&spec.name()).await.unwrap_err();
+    let refused = backend.stop(&spec.name()).await.unwrap_err();
     let took = started.elapsed();
     println!("remove answered after {took:?}: {refused}");
-    assert_eq!(refused.kind, BackendErrorKind::Ambiguous);
+    assert_eq!(refused.kind, DriverErrorKind::Ambiguous);
     assert!(took < Duration::from_secs(2), "{took:?}");
     removed(&backend, &spec.name()).await;
 }
@@ -425,7 +435,7 @@ async fn an_image_is_pulled_ahead_and_the_one_shot_service_goes_away() {
     let bus = biggest().await;
     let started = Instant::now();
     loop {
-        match backend.prepull(&image(), &bus.id).await.unwrap() {
+        match backend.prepare(&image(), &bus.id).await.unwrap() {
             Pull::Pulled => break,
             Pull::Pulling => tokio::time::sleep(Duration::from_secs(1)).await,
             Pull::Failed(why) => panic!("the pull failed: {why}"),
@@ -448,13 +458,13 @@ async fn an_image_is_pulled_ahead_and_the_one_shot_service_goes_away() {
 async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     until(&backend, &spec.name(), "running", |s| {
         s.task == TaskState::Running
     })
     .await;
-    backend.remove(&spec.name()).await.unwrap_err();
-    let left = backend.leftovers().await.unwrap();
+    backend.stop(&spec.name()).await.unwrap_err();
+    let left = backend.sweep().await.unwrap();
     println!("{left:?}");
     let ours = left
         .iter()
@@ -464,7 +474,7 @@ async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
     assert!(!ours.container.is_empty());
     removed(&backend, &spec.name()).await;
     assert!(backend
-        .leftovers()
+        .sweep()
         .await
         .unwrap()
         .iter()

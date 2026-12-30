@@ -12,11 +12,11 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{service_name, Backend};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::{FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 use tokio::task::JoinHandle;
 
@@ -26,7 +26,7 @@ const QUEUED: usize = 100;
 
 async fn start(
     config: &DepotConfig,
-    backend: &Arc<FakeBackend>,
+    backend: &Arc<FakeDriver>,
 ) -> (Arc<Coordinator>, HttpClient, [JoinHandle<()>; 2]) {
     let coordinator =
         Coordinator::open(config.clone(), None, backend.clone(), Arc::new(SystemClock)).unwrap();
@@ -94,7 +94,7 @@ fn report(name: &str, mut samples: Vec<Duration>) {
 #[ignore = "a timing run: tools/depot-measure.sh"]
 async fn coordinator_targets_over_the_fake_backend() {
     let dir = tempfile::tempdir().unwrap();
-    let backend = Arc::new(FakeBackend::new(Arc::new(FakeClock::at(1))));
+    let backend = Arc::new(FakeDriver::new(Arc::new(FakeClock::at(1))));
     let one = ResourceRequest {
         nano_cpus: 2_000_000_000,
         memory_bytes: 4 << 30,

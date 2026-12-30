@@ -3,13 +3,13 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{Backend, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::{Driver, Launch};
 use busfactory_depot_core::{Platform, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
 
-async fn rig() -> (SwarmBackend, Shared) {
+async fn rig() -> (SwarmDriver, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
         buses: vec![bus("n1", 4, 8)],
@@ -17,7 +17,7 @@ async fn rig() -> (SwarmBackend, Shared) {
     }));
     let address = docker_api::serve(api.clone()).await;
     (
-        SwarmBackend::new(Some(address), "local", "depot.enabled=true"),
+        SwarmDriver::new(Some(address), "local", "depot.enabled=true"),
         api,
     )
 }
@@ -26,8 +26,8 @@ fn lock(api: &Shared) -> MutexGuard<'_, Api> {
     api.lock().unwrap()
 }
 
-fn spec(gpus: u32) -> ServiceSpec {
-    ServiceSpec {
+fn spec(gpus: u32) -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -41,7 +41,10 @@ fn spec(gpus: u32) -> ServiceSpec {
         },
         pids_limit: 64,
         platform: Platform::default(),
-        constraints: vec!["node.labels.depot.enabled==true".into()],
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
         secrets: Vec::new(),
         gpus,
         caches: Vec::new(),
@@ -53,8 +56,8 @@ fn spec(gpus: u32) -> ServiceSpec {
 #[tokio::test]
 async fn a_gpu_passenger_reserves_the_generic_resource_and_a_cpu_passenger_does_not() {
     let (backend, api) = rig().await;
-    backend.create(&spec(2)).await.unwrap();
-    backend.create(&spec(0)).await.unwrap();
+    backend.launch(&spec(2)).await.unwrap();
+    backend.launch(&spec(0)).await.unwrap();
     let mut api = lock(&api);
     let with = api.created.remove(0);
     let without = api.created.remove(0);

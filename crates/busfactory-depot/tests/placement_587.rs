@@ -3,10 +3,10 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{Backend, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{Driver, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Arch, Availability, BusInfo, PassengerRequest, Platform, ResourceRequest, TicketId, TripId,
 };
@@ -30,14 +30,14 @@ fn alice() -> Principal {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for (id, total) in buses {
         backend.add_bus(id, *total);
     }
@@ -72,7 +72,7 @@ fn request(key: &str, cpus: u64, gib: u64) -> PassengerRequest {
 
 impl Fleet {
     async fn foreign(&self, cpus: u64, gib: u64) {
-        let other = ServiceSpec {
+        let other = Launch {
             fleet: "other".into(),
             ticket_id: TicketId::new(),
             trip_id: TripId::new(),
@@ -84,13 +84,16 @@ impl Fleet {
             reserve_memory_bytes: None,
             pids_limit: 64,
             platform: Default::default(),
-            constraints: Vec::new(),
+            bus: None,
+            manifest: None,
+            blobs: None,
+            deadline_ms: None,
             secrets: Vec::new(),
             gpus: 0,
             caches: Vec::new(),
             binds: Vec::new(),
         };
-        self.backend.create(&other).await.unwrap();
+        self.backend.launch(&other).await.unwrap();
     }
 
     fn submit(&self, key: &str, cpus: u64, gib: u64) -> TicketId {

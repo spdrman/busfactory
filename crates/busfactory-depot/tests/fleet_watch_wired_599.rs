@@ -3,35 +3,38 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use busfactory_depot::buses::remove_from_config;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{
-    Backend, BackendError, FleetObservation, ServiceObservation, ServiceSpec,
-};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::LogChunk;
+use busfactory_depot_core::driver::{
+    Capabilities, Driver, DriverError, FleetObservation, Launch, LogPage, Observation,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, Platform, ResourceRequest};
 
 const NO_LABEL: &str = "no bus label depot.enabled=true";
 
 struct Scripted {
-    inner: Arc<FakeBackend>,
+    inner: Arc<FakeDriver>,
     buses: Mutex<Vec<BusInfo>>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
 }
 
 #[async_trait]
-impl Backend for Scripted {
-    async fn health(&self) -> Result<String, BackendError> {
+impl Driver for Scripted {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    async fn health(&self) -> Result<String, DriverError> {
         self.inner.health().await
     }
 
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(self.buses.lock().unwrap().clone())
     }
 
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         let buses = self.buses.lock().unwrap().clone();
         Ok(FleetObservation {
             buses,
@@ -39,33 +42,34 @@ impl Backend for Scripted {
         })
     }
 
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
+        self.inner.launch(spec).await
     }
 
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         self.inner.inspect(name).await
     }
 
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         self.inner.list_owned().await
     }
 
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        self.inner.output(name, after_seq, max_bytes).await
     }
 
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
+        self.inner.stop(name).await
     }
 
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.restored.lock().unwrap().push(hostname.to_owned());
-        Ok(())
-    }
-
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.dropped.lock().unwrap().push(hostname.to_owned());
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
+        let seen = if open { &self.restored } else { &self.dropped };
+        seen.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
 }
@@ -112,7 +116,7 @@ fn rig(expected: &[&str], restore: bool, buses: Vec<BusInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let scripted = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(buses),
         restored: Mutex::default(),
         dropped: Mutex::default(),
@@ -185,7 +189,7 @@ async fn adding_a_control_bus_to_the_roster_is_refused_by_role_and_by_hosting_th
     let mut config = DepotConfig::parse("[buses.NAS]\nrole = \"control\"\n").unwrap();
     config.server.state_dir = dir.path().join("state");
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let by_role = Coordinator::open(config, None, backend, clock).unwrap();
     assert!(by_role.set_bus(&operator, "nas", &add).await.is_err());
 }

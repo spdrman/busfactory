@@ -6,26 +6,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::api::QueueResponse;
-use busfactory_depot_core::backend::Backend;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::Driver;
+use busfactory_depot_core::fake::FakeDriver;
 
 const FIVE_MINUTES_AND_A_BIT_MS: u64 = 301_000;
 
 struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(budget_ms: u64) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.pass_budget_ms = budget_ms;
@@ -183,7 +183,7 @@ async fn a_pass_that_waits_for_another_names_the_tick_lock_734() {
     assert_eq!(slow.slowest_phase.as_deref(), Some("lock"), "{slow:?}");
 }
 
-async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
+async fn engine(delays: &[(&'static str, u64)]) -> SwarmDriver {
     let service = docker_api::service(
         "depot-local-passenger",
         serde_json::json!({"depot.managed": "true", "depot.fleet": "local"}),
@@ -199,7 +199,7 @@ async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
         ..Default::default()
     }));
     let address = docker_api::serve(api).await;
-    SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    SwarmDriver::new(Some(address), "local", "depot.enabled=true")
 }
 
 #[tokio::test]
@@ -211,7 +211,7 @@ async fn the_docker_call_that_took_the_time_is_named_and_forgotten_once_read_734
         ("GET /tasks", "list tasks"),
     ] {
         let backend = engine(&[(path, 150)]).await;
-        backend.fleet_observation().await.unwrap();
+        backend.fleet().await.unwrap();
         let (call, ms) = backend.take_slowest_call().unwrap();
         assert_eq!(call, name);
         assert!(ms >= 150, "{call} {ms}");
@@ -222,7 +222,7 @@ async fn the_docker_call_that_took_the_time_is_named_and_forgotten_once_read_734
 #[tokio::test]
 async fn a_slow_service_removal_is_named_too_734() {
     let backend = engine(&[("DELETE /services", 150)]).await;
-    backend.remove("depot-local-passenger").await.unwrap();
+    backend.stop("depot-local-passenger").await.unwrap();
     let (call, ms) = backend.take_slowest_call().unwrap();
     assert_eq!(call, "remove service");
     assert!(ms >= 150, "{ms}");

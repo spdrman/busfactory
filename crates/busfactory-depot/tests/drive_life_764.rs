@@ -12,7 +12,7 @@ use busfactory_depot_core::bus::{Hardware, StorageDevice, StorageKind};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{Bus, DepotConfig};
 use busfactory_depot_core::drive_life::{Basis, DriveKind, Outlook, RatingSource, DAY_MS};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::io_attribution::DiskRate;
 use busfactory_depot_core::ResourceRequest;
 use rig::{rig_with, Rig};
@@ -306,7 +306,7 @@ async fn a_reader_that_fails_is_audited_and_shows_nothing_764() {
 }
 
 fn opened(state: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<Coordinator> {
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {

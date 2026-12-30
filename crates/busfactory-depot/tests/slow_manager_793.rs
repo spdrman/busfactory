@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{Backend, LABEL_FLEET, LABEL_MANAGED};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::{FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{Driver, LABEL_FLEET, LABEL_MANAGED};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, Platform, TicketId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::json;
@@ -42,9 +42,9 @@ fn shared() -> Shared {
     }))
 }
 
-async fn backend(api: &Shared, call_ms: u64, stale_ms: u64) -> SwarmBackend {
+async fn backend(api: &Shared, call_ms: u64, stale_ms: u64) -> SwarmDriver {
     let address = docker_api::serve(api.clone()).await;
-    SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(call_ms))
         .with_stale_limit(Duration::from_millis(stale_ms))
 }
@@ -132,13 +132,13 @@ async fn a_slow_read_is_never_started_twice_while_it_is_in_flight_776() {
 async fn the_answer_of_a_read_that_lands_late_is_used_without_a_new_read_776() {
     let api = shared();
     let swarm = backend(&api, 200, 5_000).await;
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     let warm = calls_to(&api, "GET /nodes");
     slow(&api, "GET /nodes", Duration::from_millis(600));
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     assert!(calls_to(&api, "GET /nodes") <= warm + 1);
     tokio::time::sleep(Duration::from_millis(550)).await;
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     assert!(calls_to(&api, "GET /nodes") <= warm + 2);
 }
 
@@ -174,7 +174,7 @@ async fn an_answer_that_took_over_ten_seconds_places_when_it_lands_776() {
 async fn one_slow_read_does_not_hold_the_other_reads_of_the_pass_776() {
     let api = shared();
     let swarm = backend(&api, 300, 5_000).await;
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     docker_api::set_slow(
         &mut api.lock().unwrap(),
         vec![
@@ -184,7 +184,7 @@ async fn one_slow_read_does_not_hold_the_other_reads_of_the_pass_776() {
         ],
     );
     let began = std::time::Instant::now();
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     assert!(
         began.elapsed() < Duration::from_millis(600),
         "{:?}",
@@ -203,10 +203,10 @@ async fn a_read_that_is_cut_off_never_reads_as_an_empty_list_776() {
         .unwrap()
         .services
         .push(service("depot-local-x-a1", json!(labels)));
-    assert_eq!(swarm.fleet_observation().await.unwrap().services.len(), 1);
+    assert_eq!(swarm.fleet().await.unwrap().services.len(), 1);
     slow(&api, "GET /services", Duration::from_secs(30));
     for _ in 0..4 {
-        let seen = swarm.fleet_observation().await.unwrap();
+        let seen = swarm.fleet().await.unwrap();
         assert_eq!(seen.services.len(), 1);
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
@@ -234,19 +234,19 @@ async fn a_manager_that_does_not_answer_turns_the_fleet_unhealthy_776() {
 async fn a_removal_is_not_confirmed_from_a_stale_task_list_793() {
     let api = shared();
     let swarm = backend(&api, 150, 5_000).await;
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     let mut labels = serde_json::Map::new();
     labels.insert(LABEL_MANAGED.into(), json!("true"));
     labels.insert(LABEL_FLEET.into(), json!("local"));
     let gone = service("depot-local-x-a1", json!(labels));
     api.lock().unwrap().tasks = vec![task(&gone, "running", "n1", "")];
-    assert!(swarm.remove("depot-local-x-a1").await.is_err());
-    swarm.fleet_observation().await.unwrap();
+    assert!(swarm.stop("depot-local-x-a1").await.is_err());
+    swarm.fleet().await.unwrap();
     api.lock().unwrap().tasks.clear();
-    swarm.fleet_observation().await.unwrap();
+    swarm.fleet().await.unwrap();
     api.lock().unwrap().tasks = vec![task(&gone, "running", "n1", "")];
     slow(&api, "GET /tasks", Duration::from_secs(3));
-    assert!(swarm.remove("depot-local-x-a1").await.is_err());
+    assert!(swarm.stop("depot-local-x-a1").await.is_err());
     assert!(swarm.inspect("depot-local-x-a1").await.is_err());
 }
 
@@ -322,7 +322,7 @@ impl BusDocker for Bus {
 fn janitored(bus: Arc<Bus>) -> (tempfile::TempDir, Arc<Coordinator>) {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.docker_call_timeout_ms = 100;

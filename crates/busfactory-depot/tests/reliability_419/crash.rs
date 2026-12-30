@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::{OutcomeKind, PassengerState};
 
 use super::chaos::Point;

@@ -5,13 +5,12 @@ use busfactory_depot::audit;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::roster::{BusChange, Member, RoleChange, Standing};
-use busfactory_depot_core::backend::{
-    Backend, BackendError, FleetObservation, ServiceObservation, ServiceSpec,
-};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
-use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::LogChunk;
+use busfactory_depot_core::driver::{
+    Capabilities, Driver, DriverError, FleetObservation, Launch, LogPage, Observation,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, Platform, ResourceRequest};
 
 const NO_LABEL: &str = "no bus label depot.enabled=true";
@@ -61,7 +60,7 @@ fn bus_check_in_and_yard_maintain_are_depot_actions_with_a_name_and_a_reason() {
 }
 
 struct Scripted {
-    inner: Arc<FakeBackend>,
+    inner: Arc<FakeDriver>,
     buses: Mutex<Vec<BusInfo>>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
@@ -70,48 +69,54 @@ struct Scripted {
 }
 
 #[async_trait]
-impl Backend for Scripted {
-    async fn health(&self) -> Result<String, BackendError> {
+impl Driver for Scripted {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    async fn health(&self) -> Result<String, DriverError> {
         self.inner.health().await
     }
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         tokio::task::yield_now().await;
         if *self.buses_fail.lock().unwrap() {
-            return Err(BackendError::new(
-                busfactory_depot_core::backend::BackendErrorKind::Unavailable,
+            return Err(DriverError::new(
+                busfactory_depot_core::driver::DriverErrorKind::Unavailable,
                 "the manager cannot be asked",
             ));
         }
         Ok(self.buses.lock().unwrap().clone())
     }
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         let buses = self.buses.lock().unwrap().clone();
         Ok(FleetObservation {
             buses,
             services: self.inner.list_owned().await?,
         })
     }
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
+        self.inner.launch(spec).await
     }
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         self.inner.inspect(name).await
     }
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         self.inner.list_owned().await
     }
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        self.inner.output(name, after_seq, max_bytes).await
     }
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
+        self.inner.stop(name).await
     }
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.restored.lock().unwrap().push(hostname.to_owned());
-        Ok(())
-    }
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.dropped.lock().unwrap().push(hostname.to_owned());
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
+        let seen = if open { &self.restored } else { &self.dropped };
+        seen.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
     fn set_bus_roles(&self, roles: Vec<(String, Role)>) {
@@ -177,7 +182,7 @@ fn rig(expected: &[&str], grace_s: u64, buses: Vec<BusInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(buses),
         restored: Mutex::default(),
         dropped: Mutex::default(),
@@ -246,7 +251,7 @@ async fn a_restart_with_a_different_config_list_does_not_change_the_roster() {
         Coordinator::open(
             config,
             None,
-            Arc::new(FakeBackend::new(clock.clone())),
+            Arc::new(FakeDriver::new(clock.clone())),
             clock,
         )
         .unwrap()
@@ -332,7 +337,7 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(vec![bus("HIGARA", &[NO_LABEL])]),
         restored: Mutex::default(),
         dropped: Mutex::default(),
@@ -609,7 +614,7 @@ async fn a_role_set_in_the_roster_survives_a_restart_and_wins_over_the_config_fi
         if let Some(role) = role_in_file {
             config.buses.entry("HIGARA".into()).or_default().role = Some(role);
         }
-        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let backend = Arc::new(FakeDriver::new(clock.clone()));
         Coordinator::open(config, None, backend, clock).unwrap()
     };
     let first = open(None);

@@ -9,10 +9,10 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ParcelInfo;
-use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::report::{
     FinalReport, LogChunk, LogStream, Termination, RUNNER_API, TRIP_ENV,
 };
@@ -27,7 +27,7 @@ pub const GIB: u64 = 1 << 30;
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub clock: Arc<FakeClock>,
-    pub backend: Arc<FakeBackend>,
+    pub backend: Arc<FakeDriver>,
     pub coordinator: Arc<Coordinator>,
     pub url: String,
     pub http: reqwest::Client,
@@ -38,7 +38,7 @@ pub struct Rig {
 pub struct Trip {
     pub passenger: TicketId,
     pub name: String,
-    pub spec: ServiceSpec,
+    pub spec: Launch,
     pub base: String,
     pub token: String,
 }
@@ -53,7 +53,7 @@ pub fn operator() -> Principal {
 pub async fn rig_with(change: impl FnOnce(&mut DepotConfig, &Path)) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(100 * 86_400_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
