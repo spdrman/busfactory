@@ -60,7 +60,11 @@ pub fn run() -> Vec<Check> {
                 check(
                     "hosts",
                     "warn",
-                    "no host has been probed yet; run rigyard hosts probe",
+                    if cfg!(feature = "client-only") {
+                        "no host is recorded; this build does not probe this machine"
+                    } else {
+                        "no host has been probed yet; run rigyard hosts probe"
+                    },
                 )
             } else {
                 check("hosts", "ok", format!("{hosts} host(s) probed"))
@@ -69,6 +73,11 @@ pub fn run() -> Vec<Check> {
         Err(e) => checks.push(check("state", "fail", e.message)),
     }
     checks.push(match launcher_path() {
+        _ if cfg!(feature = "client-only") => check(
+            "launcher",
+            "ok",
+            "not needed: this is a client-only build and runs no job here",
+        ),
         Ok(path) => check("launcher", "ok", path.display().to_string()),
         Err(e) => check("launcher", "fail", e.message),
     });
