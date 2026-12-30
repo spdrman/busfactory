@@ -70,6 +70,8 @@ The first version said PASS on eight rows from jobs of RY-04, RY-05 and RY-13 th
 | RY-13 (`cli_865`, `exit_865`, `mcp_865`, `route_865`, `tui_865`) | 01a2c458-85c3-74a5-a601-f5f7a4f3d3e1 | 64 passed, 0 failed | W01, W02, W04, W23, W24, W25 |
 | RY-05 (`ledger_857`, `props_857`, `sim_857`, `fairness_857`, `reasons_857`, `procs_857`) | 01a2c45c-37ab-767f-9d13-15588e95638f | 68 passed, 0 failed | W04, W05, and the tested halves of W09, W10, W11 |
 
+Then the checks of this folder, same command as above: job 01a2c45f-fba2-7604-a445-903516af5d85, 8 tests, 8 passed (5 in retire_869 with all twelve steps of the rehearsal, 3 in migration_869), on commit 42d7d9b2. The commit after it only adds its log and this sentence.
+
 No row changed its verdict: 8 PASS, 13 FAIL, 7 UNPROVEN. All three ran on one arm64 passenger. Not run again: the RY-10 trust tests (cited only by rows that are UNPROVEN anyway), the RY-14 passenger, the RY-08 dump and the Depot's own tests. I read the INSPECTED claims of the FAIL rows again at `8995fb0a` (no disk field in the admission model, `gpus: 0` and `image_alias: None` in the CLI's jobs.rs, no profile, env or platform flag, the import only as a library call) and they hold.
 
 ## Acceptance
