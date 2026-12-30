@@ -13,6 +13,7 @@ use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_conformance::cases::{job, FLEET};
 use busfactory_depot_conformance::chaos::Chaos;
 use busfactory_depot_conformance::{run_case, Ending, Failure, Fixture, Staged, IDS};
+use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::driver::{
     Capabilities, Driver, DriverError, FleetObservation, Launch, Leftover, LogPage, Observation,
     TaskState,
@@ -78,7 +79,15 @@ impl Driver for OnTheLab {
     }
 
     async fn launch(&self, launch: &Launch) -> Result<(), DriverError> {
-        self.0.launch(&onto_the_lab(launch)).await
+        let mut real = onto_the_lab(launch);
+        if self.0.capabilities().volumes {
+            real.caches.push(CacheMount {
+                volume: format!("depot-work-{}", launch.trip_id),
+                target: "/work".into(),
+                options: None,
+            });
+        }
+        self.0.launch(&real).await
     }
 
     async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
@@ -220,6 +229,30 @@ impl SwarmFixture {
     }
 
     async fn clear(&self) {
+        let fleet_label = HashMap::from([("label", vec![format!("depot.fleet={FLEET}")])]);
+        for address in engines().into_values() {
+            let Ok(engine) = Docker::connect_with_host(&address) else {
+                continue;
+            };
+            let listed = engine
+                .list_volumes(Some(
+                    ListVolumesOptionsBuilder::new()
+                        .filters(&fleet_label)
+                        .build(),
+                ))
+                .await;
+            for volume in listed
+                .map(|l| l.volumes.unwrap_or_default())
+                .unwrap_or_default()
+            {
+                let _ = engine
+                    .remove_volume(
+                        &volume.name,
+                        None::<bollard::query_parameters::RemoveVolumeOptions>,
+                    )
+                    .await;
+            }
+        }
         for fleet in [FLEET, "another-fleet"] {
             let driver = swarm(fleet);
             for seen in driver.list_owned().await.unwrap_or_default() {
@@ -438,27 +471,23 @@ impl Fixture for SwarmFixture {
                     .into_iter()
                     .filter_map(|c| Some(format!("container:{host}:{}", c.id?))),
             );
-            let work = HashMap::from([(
-                "label",
-                vec![
-                    "depot.work=true".to_string(),
-                    format!("depot.fleet={FLEET}"),
-                ],
-            )]);
             let volumes = engine
                 .list_volumes(Some(
-                    ListVolumesOptionsBuilder::new().filters(&work).build(),
+                    ListVolumesOptionsBuilder::new()
+                        .filters(&fleet_label)
+                        .build(),
                 ))
                 .await
                 .map_err(|_| "an engine did not list volumes")?;
-            left.extend(
-                volumes
-                    .volumes
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|v| format!("volume:{host}:{}", v.name)),
-            );
+            left.extend(volumes.volumes.unwrap_or_default().into_iter().map(|v| {
+                if v.labels.contains_key("depot.cache") {
+                    format!("cache:{}", v.name)
+                } else {
+                    format!("volume:{host}:{}", v.name)
+                }
+            }));
         }
+        left.sort();
         Ok(left)
     }
 
