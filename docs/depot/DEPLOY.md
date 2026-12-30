@@ -287,9 +287,9 @@ Since --platform any is the default (#805), every job with a paired image is a p
 
 ### The macOS client of Rigyard
 
-No bus can build for macOS: every bus is a Linux engine and none has an Apple SDK (#916). The one exception to the depot rule is `tools/rigyard-mac-client.sh <out dir>`, run from inside a worktree on the Mac. It builds `busfactory-rigyard-cli` with `--features client-only`, a `rigyard` that refuses to run a job on this machine (exit 222 and one line) and only reads the journal today, until the remote path of #917 lands.
+No bus can build for macOS: every bus is a Linux engine and none has an Apple SDK (#916). The one exception to the depot rule is `tools/rigyard-mac-client.sh <out dir>`, run from inside a worktree on the Mac. It builds `busfactory-rigyard-cli` with `--features client-only`, a `rigyard` that refuses to run or queue a job on this machine (exit 222 and one line). Today it reads the journal and can cancel, and sending a job to a host waits for the remote path of #917.
 
-- It checks first that the Mac keeps 4 GiB and 1 CPU free (`vm_stat`, `top`) and does not start cargo when it doesn't.
+- It checks first that the Mac keeps 4 GiB and 1 CPU free on top of what the build takes, about 2 GiB and 2 CPUs (`vm_stat`, `/usr/bin/top`), and does not start cargo when it doesn't. A relative out dir is read from where you start the script.
 - The build is `nice -n 10 cargo build --release --locked -p busfactory-rigyard-cli --features client-only -j 2`. No test runs on the Mac: the tests of the feature run through the depot on Linux with `cargo test --locked -p busfactory-rigyard-cli --features client-only --test client_only_916 --test mac_script_916`. Never pass `--all-features` to the tests of that crate, since the feature turns the local run path off.
 - The staged file gets `codesign --verify`, and `codesign --force --sign -` only when that fails, as in section 5. It is renamed into `<out dir>/rigyard` and never copied over a running file, next to `rigyard.sha256` and `rigyard.version`.
 - The script installs nothing. Putting the file on `PATH` is a step of the owner.

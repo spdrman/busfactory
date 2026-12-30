@@ -5,11 +5,12 @@ if ! command -v codesign >/dev/null 2>&1; then
   echo "rigyard-mac-client: this builds on macOS only (codesign was not found)" >&2
   exit 2
 fi
+case $out in /*) ;; *) out=$PWD/$out ;; esac
 cd "$(dirname "$0")/.."
 free_mib=${RIGYARD_MAC_FREE_MIB:-$(vm_stat | awk '/page size of/ {size = $8} /^Pages (free|inactive|speculative):/ {pages += $NF} END {printf "%d", pages * size / 1048576}')}
 free_cpus=${RIGYARD_MAC_FREE_CPUS:-$(/usr/bin/top -l 2 -n 0 -s 1 | awk '/CPU usage/ {for (i = 1; i <= NF; i++) if ($i == "idle") idle = $(i - 1) + 0} END {print idle}' | awk -v cpus="$(sysctl -n hw.ncpu)" '{printf "%.2f", $1 * cpus / 100}')}
-if [ "$free_mib" -lt 4096 ] || ! awk -v free="$free_cpus" 'BEGIN {exit !(free >= 1)}'; then
-  echo "rigyard-mac-client: the Mac has $free_mib MiB and $free_cpus CPUs free, I need 4096 MiB and 1 CPU to stay free; not building" >&2
+if ! awk -v mib="$free_mib" -v cpus="$free_cpus" 'BEGIN {exit !(mib + 0 >= 4096 + 2048 && cpus + 0 >= 1 + 2)}'; then
+  echo "rigyard-mac-client: the Mac has $free_mib MiB and $free_cpus CPUs free; the build takes about 2048 MiB and 2 CPUs and I need 4096 MiB and 1 CPU to stay free on top of that; not building" >&2
   exit 3
 fi
 mkdir -p "$out"
