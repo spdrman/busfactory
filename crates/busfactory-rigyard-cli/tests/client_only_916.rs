@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::thread::sleep;
@@ -177,18 +178,16 @@ fn route_install_refuses_and_leaves_the_shim_directory_alone_916() {
     assert!(!shims.exists());
 }
 
-#[test]
-fn the_mcp_submit_tool_refuses_in_the_same_words_916() {
-    let root = TempDir::new().unwrap();
+fn mcp_refusal(root: &Path, tool: &str, arguments: Value) {
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rigyard_submit", "arguments": {"argv": ["sh", "-c", "touch ran"]}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}),
     ]
     .iter()
     .map(|m| format!("{m}\n"))
     .collect::<String>();
-    let out = finish(start(root.path(), &["mcp", "--allow", "submit"]), &input);
+    let out = finish(start(root, &["mcp", "--allow", "submit"]), &input);
     let answer = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -198,6 +197,36 @@ fn the_mcp_submit_tool_refuses_in_the_same_words_916() {
     let text = answer["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("client-only"), "{answer}");
     assert!(text.contains("this machine"), "{answer}");
+}
+
+#[test]
+fn the_mcp_submit_tool_refuses_in_the_same_words_916() {
+    let root = TempDir::new().unwrap();
+    mcp_refusal(
+        root.path(),
+        "rigyard_submit",
+        json!({"argv": ["sh", "-c", "touch ran"]}),
+    );
+    assert_nothing_ran(root.path());
+}
+
+#[test]
+fn the_mcp_retry_tool_refuses_in_the_same_words_916() {
+    let root = TempDir::new().unwrap();
+    mcp_refusal(root.path(), "rigyard_retry", json!({"job_id": NO_JOB}));
+    assert_nothing_ran(root.path());
+}
+
+#[test]
+fn a_routed_build_through_a_shim_refuses_and_never_starts_the_real_command_916() {
+    let root = TempDir::new().unwrap();
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("cargo"), "#!/bin/sh\ntouch ran\n").unwrap();
+    fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut shim = start(root.path(), &["route", "shim", "cargo", "--", "build"]);
+    shim.env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    assert_plain_refusal(&finish(shim, ""));
     assert_nothing_ran(root.path());
 }
 

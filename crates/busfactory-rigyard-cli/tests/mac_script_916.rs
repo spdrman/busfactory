@@ -121,6 +121,42 @@ fn it_does_not_start_cargo_when_less_than_one_cpu_is_free_916() {
 }
 
 #[test]
+fn it_counts_what_the_build_itself_takes_before_it_starts_cargo_916() {
+    for (key, value) in [
+        ("RIGYARD_MAC_FREE_MIB", "6143"),
+        ("RIGYARD_MAC_FREE_CPUS", "2.99"),
+        ("RIGYARD_MAC_FREE_MIB", "plenty"),
+    ] {
+        let bench = Bench::new(true);
+        let out = bench.run(&[(key, value)]);
+        assert_eq!(out.status.code(), Some(3), "{key}={value}: {}", said(&out));
+        assert_eq!(bench.log(), "", "{key}={value}");
+    }
+}
+
+#[test]
+fn a_relative_out_dir_is_read_from_where_the_script_is_started_916() {
+    let bench = Bench::new(true);
+    fs::write(bench.path("verifies"), "").unwrap();
+    let out = Command::new("bash")
+        .arg(SCRIPT)
+        .arg("out")
+        .current_dir(bench.root.path())
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", bench.path("bin").display()),
+        )
+        .env("CARGO_TARGET_DIR", bench.path("target"))
+        .env("RIGYARD_MAC_FREE_MIB", "8192")
+        .env("RIGYARD_MAC_FREE_CPUS", "3")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(bench.path("out/rigyard").is_file(), "{}", said(&out));
+}
+
+#[test]
 fn it_builds_the_client_only_binary_in_two_jobs_and_stages_it_916() {
     let bench = Bench::new(true);
     fs::write(bench.path("verifies"), "").unwrap();
