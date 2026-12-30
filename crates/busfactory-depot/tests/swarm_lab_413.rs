@@ -327,13 +327,16 @@ async fn a_lost_bus_makes_the_stop_unconfirmed() {
     }
     let backend = backend("lab");
     let mut spec = small("sleep 600");
-    spec.bus = backend
-        .buses()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|w| w.hostname == "b")
-        .map(|w| w.id);
+    spec.bus = Some(
+        backend
+            .buses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|w| w.hostname.ends_with("-b"))
+            .map(|w| w.id)
+            .expect("the lab's bus b is listed"),
+    );
     let name = spec.name();
     backend.launch(&spec).await.unwrap();
     until(&backend, &name, "running", |s| s.task == TaskState::Running).await;
@@ -376,9 +379,9 @@ async fn one_observation_agrees_with_each_call_and_costs_three() {
     .await;
     backend.stop(&stubborn.name()).await.unwrap_err();
 
-    let before = backend.calls();
+    let before = backend.readings().calls;
     let fleet_observation = backend.fleet().await.unwrap();
-    assert_eq!(backend.calls() - before, 3);
+    assert_eq!(backend.readings().calls - before, 3);
 
     assert_eq!(
         fleet_observation

@@ -142,9 +142,9 @@ async fn reading_the_assigned_card_costs_one_counted_call_and_only_for_a_gpu_tas
             (api.services, api.tasks) = seeded(gpu);
         }
         backend.list_owned().await.unwrap();
-        let before = backend.calls();
+        let before = backend.readings().calls;
         backend.list_owned().await.unwrap();
-        deltas.push(backend.calls() - before);
+        deltas.push(backend.readings().calls - before);
     }
     assert_eq!(deltas[1], deltas[0] + 1, "{deltas:?}");
 }

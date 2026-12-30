@@ -50,7 +50,7 @@ fn slow(api: &Shared, path: &'static str) {
 async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     let (backend, api) = engine(5_000).await;
     let first = backend.buses().await.unwrap();
-    assert!(backend.stale_reads().is_empty());
+    assert!(backend.readings().stale_reads.is_empty());
     docker_api::set_slow(
         &mut lock(&api),
         vec![("GET /nodes", Duration::from_millis(300))],
@@ -60,14 +60,14 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
         first.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
         second.iter().map(|b| b.id.clone()).collect::<Vec<_>>()
     );
-    let stale = backend.stale_reads();
+    let stale = backend.readings().stale_reads;
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert_eq!(stale[0].0, "list buses");
     assert!(stale[0].1 < 5_000, "{stale:?}");
     docker_api::clear_slow(&mut lock(&api));
     tokio::time::sleep(Duration::from_millis(330)).await;
     backend.buses().await.unwrap();
-    assert!(backend.stale_reads().is_empty());
+    assert!(backend.readings().stale_reads.is_empty());
 }
 
 #[tokio::test]
@@ -83,7 +83,7 @@ async fn every_read_of_the_fleet_observation_can_be_stale_776() {
         slow(&api, path);
         let observation = backend.fleet().await;
         assert!(observation.is_ok(), "{call}: {observation:?}");
-        let stale = backend.stale_reads();
+        let stale = backend.readings().stale_reads;
         assert_eq!(
             stale.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(),
             [call]
@@ -110,7 +110,7 @@ async fn a_failure_that_is_not_a_timeout_is_never_papered_over_776() {
     lock(&api).swarm_active = false;
     let e = backend.health().await.unwrap_err();
     assert_eq!(e.kind, DriverErrorKind::Unavailable);
-    assert!(backend.stale_reads().is_empty());
+    assert!(backend.readings().stale_reads.is_empty());
 }
 
 #[test]

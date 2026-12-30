@@ -147,6 +147,23 @@ async fn create_sends_one_capped_passenger_with_no_restart_and_no_swap() {
 }
 
 #[tokio::test]
+async fn a_launch_pinned_to_a_bus_adds_the_node_id_after_the_bus_label_920() {
+    for gpus in [0, 1] {
+        let (backend, api) = rig().await;
+        let mut pinned = spec();
+        pinned.bus = Some("bus-7".into());
+        pinned.gpus = gpus;
+        backend.launch(&pinned).await.unwrap();
+        let sent = lock(&api).created.remove(0);
+        assert_eq!(
+            sent["TaskTemplate"]["Placement"]["Constraints"],
+            json!(["node.labels.depot.enabled==true", "node.id==bus-7"]),
+            "gpus {gpus}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn create_refuses_what_it_should_not_send() {
     let (backend, api) = rig().await;
     let mut unpinned = spec();
