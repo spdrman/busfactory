@@ -36,6 +36,7 @@ struct State {
     hang: Option<Point>,
     stuck: Option<String>,
     slow: Option<Duration>,
+    slow_answer: Option<Duration>,
 }
 
 pub struct Chaos {
@@ -61,6 +62,10 @@ impl Chaos {
 
     pub fn slow(&self, by: Option<Duration>) {
         self.lock().slow = by;
+    }
+
+    pub fn slow_answer(&self, by: Option<Duration>) {
+        self.lock().slow_answer = by;
     }
 
     async fn lag(&self) {
@@ -165,6 +170,10 @@ impl Driver for Chaos {
         self.reached(Point::BeforeCreate).await;
         self.inner.launch(spec).await?;
         self.lock().journal.push(Call::Created(spec.name()));
+        let late = self.lock().slow_answer;
+        if let Some(late) = late {
+            tokio::time::sleep(late).await;
+        }
         self.reached(Point::AfterCreate).await;
         let mut state = self.lock();
         if std::mem::take(&mut state.lose_next_create) {
