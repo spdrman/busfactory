@@ -5,7 +5,7 @@ use busfactory_rigyard_admission::model::{Probe, ProbeResult, Tick};
 use busfactory_rigyard_admission::Ledger;
 use busfactory_rigyard_journal::Journal;
 
-use crate::exit::{Fail, Res, STATE};
+use crate::exit::{Fail, Res, REFUSED, STATE};
 
 pub const LOCAL: &str = "local";
 
@@ -13,6 +13,16 @@ pub struct State {
     pub dir: PathBuf,
     pub journal: Journal,
     pub ledger: Ledger,
+}
+
+pub fn refuse_local_work() -> Res<()> {
+    if cfg!(feature = "client-only") {
+        return Err(Fail::new(
+            REFUSED,
+            "this is a client-only build: it never runs a job on this machine, it only sends one to a host, and sending is not wired in yet",
+        ));
+    }
+    Ok(())
 }
 
 pub fn home() -> PathBuf {
@@ -59,6 +69,7 @@ impl State {
     }
 
     pub fn probe_local(&mut self) -> Res<()> {
+        refuse_local_work()?;
         let cpus: f64 = std::env::var("RIGYARD_CPUS")
             .ok()
             .and_then(|v| v.parse().ok())

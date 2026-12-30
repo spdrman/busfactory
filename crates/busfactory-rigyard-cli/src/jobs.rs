@@ -13,7 +13,7 @@ use busfactory_rigyard_launch::spec::Level;
 use uuid::Uuid;
 
 use crate::exit::{Fail, Res, NOT_FOUND, RETRY_AMBIGUOUS, USAGE};
-use crate::state::{now_ms, tick, State};
+use crate::state::{now_ms, refuse_local_work, tick, State};
 use crate::view::{job_view, JobView};
 
 pub struct SubmitSpec {
@@ -105,6 +105,7 @@ pub fn resolve(state: &State, text: &str) -> Res<Uuid> {
 }
 
 pub fn submit(state: &mut State, spec: &SubmitSpec) -> Res<(JobView, bool)> {
+    refuse_local_work()?;
     let job_id = Uuid::now_v7();
     let job = Job {
         schema_version: SchemaVersion::CURRENT,
@@ -243,6 +244,7 @@ pub fn cancel(state: &mut State, job_id: Uuid) -> Res<JobView> {
 }
 
 pub fn retry(state: &mut State, job_id: Uuid, acknowledge_unknown: bool) -> Res<(JobView, bool)> {
+    refuse_local_work()?;
     let old = job_view(state, job_id)?;
     if !old.is_over() {
         return Err(Fail::new(

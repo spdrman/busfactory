@@ -22,9 +22,16 @@ use crate::{doctor, mcp, route};
 #[derive(Parser)]
 #[command(
     name = "rigyard",
-    version = concat!(env!("CARGO_PKG_VERSION"), " (busfactory)"),
     about = "Queue, run and watch builds and tests with a bound on what they take from this machine",
     disable_help_subcommand = true
+)]
+#[cfg_attr(
+    not(feature = "client-only"),
+    command(version = concat!(env!("CARGO_PKG_VERSION"), " (busfactory)"))
+)]
+#[cfg_attr(
+    feature = "client-only",
+    command(version = concat!(env!("CARGO_PKG_VERSION"), " client-only (busfactory)"))
 )]
 pub struct Cli {
     #[arg(long, global = true, help = "Print JSON instead of text")]

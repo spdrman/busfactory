@@ -25,7 +25,7 @@ use crate::exit::{
     REFUSED, USAGE,
 };
 use crate::jobs::{cancel, settle_refused, submit, SubmitSpec};
-use crate::state::{now_ms, tick, State, LOCAL};
+use crate::state::{now_ms, refuse_local_work, tick, State, LOCAL};
 
 pub struct Drive {
     pub min_level: Level,
@@ -244,6 +244,7 @@ pub fn run_foreground(state: &mut State, spec: &SubmitSpec, min_level: Level) ->
 }
 
 pub fn drive(state: &mut State, job_id: Uuid, opts: &Drive) -> Res<i32> {
+    refuse_local_work()?;
     let job = state
         .journal
         .job(job_id)?

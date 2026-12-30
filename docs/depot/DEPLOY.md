@@ -285,6 +285,15 @@ Since --platform any is the default (#805), every job with a paired image is a p
 2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --depot` and open depot screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one passenger with a second platform or a class, so one such passenger breaks those commands for everybody who still has the old build.
 3. Only then `--platform any`, `--class`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
 
+### The macOS client of Rigyard
+
+No bus can build for macOS: every bus is a Linux engine and none has an Apple SDK (#916). The one exception to the depot rule is `tools/rigyard-mac-client.sh <out dir>`, run from inside a worktree on the Mac. It builds `busfactory-rigyard-cli` with `--features client-only`, a `rigyard` that refuses to run a job on this machine (exit 222 and one line) and only reads the journal today, until the remote path of #917 lands.
+
+- It checks first that the Mac keeps 4 GiB and 1 CPU free (`vm_stat`, `top`) and does not start cargo when it doesn't.
+- The build is `nice -n 10 cargo build --release --locked -p busfactory-rigyard-cli --features client-only -j 2`. No test runs on the Mac: the tests of the feature run through the depot on Linux with `cargo test --locked -p busfactory-rigyard-cli --features client-only --test client_only_916 --test mac_script_916`. Never pass `--all-features` to the tests of that crate, since the feature turns the local run path off.
+- The staged file gets `codesign --verify`, and `codesign --force --sign -` only when that fails, as in section 5. It is renamed into `<out dir>/rigyard` and never copied over a running file, next to `rigyard.sha256` and `rigyard.version`.
+- The script installs nothing. Putting the file on `PATH` is a step of the owner.
+
 ## arm64 buses and a bus only benchmarks use
 
 On 2026-12-24 the live fleet got two arm64 buses: the MacBook's Docker Desktop VM (`docker-desktop`, labelled `depot.host=macbook`) and Mercury's Colima VM (`colima`, `depot.host=mercury`). This is what I did and what to watch for.
