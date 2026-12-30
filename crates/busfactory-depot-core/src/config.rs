@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::backend::MAX_FLEET_NAME;
 use crate::bus::{Arch, BusInfo, BusLoad, Platform};
 use crate::client::DepotClient;
+use crate::driver::MAX_FLEET_NAME;
 use crate::error::{DepotError, ErrorCode};
 use crate::id::TicketId;
 use crate::request::{

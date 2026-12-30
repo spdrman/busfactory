@@ -1,21 +1,16 @@
-//! What the coordinator asks of a container fleet. Swarm implements it (#413);
-//! [`crate::fake::FakeBackend`] stands in for it in tests. Only the coordinator calls it.
-//!
-//! Every implementation creates one service per trip in `replicated-job` mode with one
-//! replica, `restart-condition none`, seat reservation equal to limit, a PID limit, `--init` and an
-//! image pinned by digest, and never touches a service that lacks this fleet's labels.
-
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{BusInfo, Platform};
 use crate::id::{TicketId, TripId};
-use crate::report::LogChunk;
+use crate::report::{FinalReport, LogChunk, PassengerManifest};
 use crate::resources::ResourceRequest;
 use crate::state::PassengerState;
 
+pub const CONTRACT: u32 = 1;
 pub const LABEL_MANAGED: &str = "depot.managed";
 pub const LABEL_FLEET: &str = "depot.fleet";
 pub const LABEL_PASSENGER: &str = "depot.passenger";
@@ -34,25 +29,17 @@ pub fn looks_like_another_coordinator<'a>(
             .any(|target| target.ends_with("-token"))
 }
 
-/// Swarm stops service names at 63 characters; this is what is left for the fleet name next to
-/// `depot-`, a 32 digit passenger id and `-a999`.
 pub const MAX_FLEET_NAME: usize = 19;
 pub const MAX_TRIPS: u32 = 50;
 
-/// `depot-<fleet>-<passenger>-a<trip>`. Deterministic, so a crash after create is found again by name.
-/// The passenger id goes in without hyphens, because Swarm stops service names at 63 characters.
 pub fn service_name(fleet: &str, passenger: TicketId, trip_number: u32) -> String {
     format!("depot-{fleet}-{}-a{trip_number}", passenger.0.simple())
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretMount {
-    /// The Swarm secret's name.
     pub secret: String,
-    /// The file name under `/run/secrets`.
     pub target: String,
-    /// What to put in the secret. With it the backend makes the secret and removes it with the
-    /// service; without it the secret has to be there already. Never serialised or printed.
     #[serde(skip)]
     pub data: Option<String>,
 }
@@ -64,30 +51,33 @@ impl std::fmt::Debug for SecretMount {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServiceSpec {
+pub struct Launch {
     pub fleet: String,
     pub ticket_id: TicketId,
     pub trip_id: TripId,
     pub trip_number: u32,
-    /// `repository@sha256:<digest>`.
     pub image: String,
     pub command: Vec<String>,
-    /// Never credentials: those go in `secrets`.
     pub env: BTreeMap<String, String>,
     pub resources: ResourceRequest,
     pub reserve_memory_bytes: Option<u64>,
     pub pids_limit: u32,
     pub platform: Platform,
-    /// Placement constraints such as `node.labels.depot.enabled==true`.
-    pub constraints: Vec<String>,
+    pub bus: Option<String>,
     pub secrets: Vec<SecretMount>,
     pub gpus: u32,
     #[serde(default)]
     pub caches: Vec<crate::cache::CacheMount>,
     pub binds: Vec<(String, String)>,
+    #[serde(default)]
+    pub manifest: Option<PassengerManifest>,
+    #[serde(default)]
+    pub blobs: Option<PathBuf>,
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
 }
 
-impl ServiceSpec {
+impl Launch {
     pub fn seat_reservation(&self) -> ResourceRequest {
         ResourceRequest {
             nano_cpus: self.resources.nano_cpus,
@@ -101,7 +91,6 @@ impl ServiceSpec {
         service_name(&self.fleet, self.ticket_id, self.trip_number)
     }
 
-    /// The ownership labels the service carries.
     pub fn labels(&self) -> BTreeMap<String, String> {
         [
             (LABEL_MANAGED, "true".to_string()),
@@ -115,12 +104,10 @@ impl ServiceSpec {
     }
 }
 
-/// Why a task has not started. Only the first is "wait and it will run".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PendingReason {
     InsufficientResources,
-    /// Constraints or platform rule out every bus right now.
     NoSuitableBus,
     ImagePull,
     Other,
@@ -132,21 +119,15 @@ pub enum TaskState {
     Pending(PendingReason),
     Starting,
     Running,
-    /// The container exited zero. Not success on its own: the runner's report decides.
     Complete,
     Failed,
-    /// The bus refused the task.
     Rejected,
     Shutdown,
-    /// The bus holding it stopped answering.
     Orphaned,
-    /// The service exists and no task is visible.
     Unknown,
 }
 
 impl TaskState {
-    /// Where a trip stands given this observation. A finished container only means there is
-    /// something to collect; a lost one means the outcome is unknown.
     pub fn passenger_state(self) -> PassengerState {
         match self {
             Self::Pending(PendingReason::InsufficientResources | PendingReason::NoSuitableBus) => {
@@ -166,19 +147,17 @@ impl TaskState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FleetObservation {
     pub buses: Vec<BusInfo>,
-    pub services: Vec<ServiceObservation>,
+    pub services: Vec<Observation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServiceObservation {
+pub struct Observation {
     pub name: String,
     pub labels: BTreeMap<String, String>,
     pub task: TaskState,
     pub bus_id: Option<String>,
     pub exit_code: Option<i32>,
-    /// The engine's own words: its pending message or task error.
     pub message: Option<String>,
-    /// `None` when the manager cannot tell.
     pub oom_killed: Option<bool>,
     #[serde(default)]
     pub gpus: Vec<String>,
@@ -199,28 +178,42 @@ pub struct Leftover {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackendErrorKind {
-    /// The manager cannot be reached. Nothing may be placed, nothing is concluded.
+pub enum DriverErrorKind {
     Unavailable,
-    /// A service of this name exists: inspect and adopt it.
     AlreadyExists,
-    /// The service exists and is not this fleet's. Nothing was changed.
     NotOwned,
-    /// The request was refused and nothing was created.
     Rejected,
-    /// It may or may not have happened: inspect by name before doing anything else.
     Ambiguous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorClass {
+    Retryable,
+    Fatal,
+    UnknownOutcome,
+    Adopt,
+}
+
+impl DriverErrorKind {
+    pub fn class(self) -> ErrorClass {
+        match self {
+            Self::Unavailable => ErrorClass::Retryable,
+            Self::Rejected | Self::NotOwned => ErrorClass::Fatal,
+            Self::Ambiguous => ErrorClass::UnknownOutcome,
+            Self::AlreadyExists => ErrorClass::Adopt,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
-pub struct BackendError {
-    pub kind: BackendErrorKind,
+pub struct DriverError {
+    pub kind: DriverErrorKind,
     pub message: String,
 }
 
-impl BackendError {
-    pub fn new(kind: BackendErrorKind, message: impl Into<String>) -> Self {
+impl DriverError {
+    pub fn new(kind: DriverErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -228,36 +221,84 @@ impl BackendError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Runner,
+    Driver,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub contract: u32,
+    pub delivery: Delivery,
+    pub own_queue: bool,
+    pub bus_gate: bool,
+    pub reports_reservations: bool,
+    pub gpus: bool,
+    pub sidecars: bool,
+    pub volumes: bool,
+    pub secret_files: bool,
+    pub hard_limits: bool,
+    pub nested_engine: bool,
+    pub quiet_host: bool,
+    pub outlives_driver: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Health {
+    pub calls: u64,
+    pub slowest_call: Option<(String, u64)>,
+    pub stale_reads: Vec<(String, u64)>,
+    pub not_yet_listed: HashSet<String>,
+    pub placement_wait: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LogPage {
+    pub chunks: Vec<LogChunk>,
+    pub truncated: bool,
+}
+
 #[async_trait]
-pub trait Backend: Send + Sync {
-    /// Reaches the manager; the text names what answered, e.g. engine and API versions.
-    async fn health(&self) -> Result<String, BackendError>;
+pub trait Driver: Send + Sync {
+    fn capabilities(&self) -> Capabilities;
 
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError>;
+    async fn health(&self) -> Result<String, DriverError>;
 
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError>;
+    fn readings(&self) -> Health {
+        Health::default()
+    }
 
-    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError>;
+
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, DriverError> {
         Ok(Vec::new())
     }
 
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
+    async fn fleet(&self) -> Result<FleetObservation, DriverError>;
 
-    /// `None` when no service of this fleet has the name.
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError>;
+    async fn launch(&self, launch: &Launch) -> Result<(), DriverError>;
 
-    /// Every service carrying this fleet's labels, for reconciliation.
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError>;
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError>;
 
-    /// The task's output so far, at most `max_bytes`. Gone once the service is removed.
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError>;
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError>;
 
-    async fn last_lines(&self, _name: &str, _lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError>;
+
+    async fn tail(&self, _name: &str, _lines: u32) -> Result<Vec<LogChunk>, DriverError> {
         Ok(Vec::new())
     }
 
-    /// Stops and deletes. Removing a service that is not there succeeds.
-    async fn remove(&self, name: &str) -> Result<(), BackendError>;
+    async fn collect(&self, _name: &str) -> Result<Option<FinalReport>, DriverError> {
+        Ok(None)
+    }
+
+    async fn stop(&self, name: &str) -> Result<(), DriverError>;
 
     fn doubtful(&self, _name: &str) -> Vec<String> {
         Vec::new()
@@ -265,52 +306,28 @@ pub trait Backend: Send + Sync {
 
     fn remember_doubtful(&self, _name: &str, _buses: Vec<String>) {}
 
-    async fn restore_node_label(&self, _hostname: &str) -> Result<(), BackendError> {
-        Ok(())
-    }
-
-    async fn drop_node_label(&self, _hostname: &str) -> Result<(), BackendError> {
+    async fn gate_bus(&self, _hostname: &str, _open: bool) -> Result<(), DriverError> {
         Ok(())
     }
 
     fn set_bus_roles(&self, _roles: Vec<(String, crate::config::Role)>) {}
 
-    fn calls(&self) -> u64 {
-        0
-    }
-
-    fn take_slowest_call(&self) -> Option<(String, u64)> {
-        None
-    }
-
-    fn stale_reads(&self) -> Vec<(String, u64)> {
-        Vec::new()
-    }
-
-    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
-        std::collections::HashSet::new()
-    }
-
-    fn placement_wait(&self) -> Option<String> {
-        (!self.stale_reads().is_empty()).then(|| "waiting for an answer from the manager".into())
-    }
-
-    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+    async fn settle_work_volumes(&self) -> Result<(), DriverError> {
         Ok(())
     }
 
-    async fn prepull(&self, _image: &str, _bus_id: &str) -> Result<Pull, BackendError> {
+    async fn prepare(&self, _image: &str, _bus_id: &str) -> Result<Pull, DriverError> {
         Ok(Pull::Pulled)
     }
 
-    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+    async fn sweep(&self) -> Result<Vec<Leftover>, DriverError> {
         Ok(Vec::new())
     }
 
-    async fn remove_container(&self, _bus: &str, _container: &str) -> Result<(), BackendError> {
-        Err(BackendError::new(
-            BackendErrorKind::Rejected,
-            "this backend cannot reach a bus's engine",
+    async fn reap(&self, _leftover: &Leftover) -> Result<(), DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Rejected,
+            "this driver cannot reach a bus's engine",
         ))
     }
 }

@@ -6,16 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{
-    service_name, Backend, BackendErrorKind, PendingReason, ServiceSpec, TaskState, MAX_FLEET_NAME,
-    MAX_TRIPS,
-};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{
     config_path, parse_duration_seconds, DepotConfig, PassengerSpec,
 };
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{
+    service_name, Driver, DriverErrorKind, Launch, PendingReason, TaskState, MAX_FLEET_NAME,
+    MAX_TRIPS,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::resources::{format_bytes, format_cpu, parse_bytes, parse_cpu};
@@ -408,8 +408,8 @@ fn a_fleet_name_over_the_limit_is_refused_and_the_longest_one_fits() {
     );
 }
 
-fn service(passenger: TicketId, cpu: &str, memory: &str) -> ServiceSpec {
-    ServiceSpec {
+fn service(passenger: TicketId, cpu: &str, memory: &str) -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: passenger,
         trip_id: TripId::new(),
@@ -420,24 +420,27 @@ fn service(passenger: TicketId, cpu: &str, memory: &str) -> ServiceSpec {
         resources: ResourceRequest::parse(cpu, memory).unwrap(),
         pids_limit: 64,
         platform: Default::default(),
-        constraints: Vec::new(),
+        bus: None,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
         binds: Vec::new(),
         reserve_memory_bytes: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
     }
 }
 
 #[tokio::test]
 async fn the_fake_fleet_queues_by_seat_reservation_and_places_when_room_frees() {
-    let fleet = FakeBackend::new(Arc::new(FakeClock::at(5)));
+    let fleet = FakeDriver::new(Arc::new(FakeClock::at(5)));
     fleet.add_bus("a", ResourceRequest::parse("2", "4GiB").unwrap());
     fleet.add_bus("b", ResourceRequest::parse("4", "8GiB").unwrap());
     let specs = [("2", "4GiB"), ("4", "8GiB"), ("1", "1GiB"), ("8", "1GiB")]
         .map(|(c, m)| service(TicketId::new(), c, m));
     for s in &specs {
-        fleet.create(s).await.unwrap();
+        fleet.launch(s).await.unwrap();
     }
     let task = |i: usize| {
         let name = specs[i].name();
@@ -466,8 +469,8 @@ async fn the_fake_fleet_queues_by_seat_reservation_and_places_when_room_frees() 
         PassengerState::Collecting
     );
     assert_eq!(
-        fleet.create(&specs[0]).await.unwrap_err().kind,
-        BackendErrorKind::AlreadyExists
+        fleet.launch(&specs[0]).await.unwrap_err().kind,
+        DriverErrorKind::AlreadyExists
     );
     let labels = task(0).await.labels;
     assert_eq!(labels["depot.managed"], "true");
@@ -476,12 +479,12 @@ async fn the_fake_fleet_queues_by_seat_reservation_and_places_when_room_frees() 
 
 #[tokio::test]
 async fn the_fake_fleet_can_lose_a_response_and_its_manager() {
-    let fleet = FakeBackend::new(Arc::new(FakeClock::default()));
+    let fleet = FakeDriver::new(Arc::new(FakeClock::default()));
     let s = service(TicketId::new(), "1", "1GiB");
-    fleet.fail_next_create(BackendErrorKind::Ambiguous);
+    fleet.fail_next_create(DriverErrorKind::Ambiguous);
     assert_eq!(
-        fleet.create(&s).await.unwrap_err().kind,
-        BackendErrorKind::Ambiguous
+        fleet.launch(&s).await.unwrap_err().kind,
+        DriverErrorKind::Ambiguous
     );
     assert!(
         fleet.inspect(&s.name()).await.unwrap().is_some(),
@@ -491,18 +494,18 @@ async fn the_fake_fleet_can_lose_a_response_and_its_manager() {
     fleet.set_unavailable(true);
     assert_eq!(
         fleet.health().await.unwrap_err().kind,
-        BackendErrorKind::Unavailable
+        DriverErrorKind::Unavailable
     );
     assert_eq!(
-        fleet.remove(&s.name()).await.unwrap_err().kind,
-        BackendErrorKind::Unavailable
+        fleet.stop(&s.name()).await.unwrap_err().kind,
+        DriverErrorKind::Unavailable
     );
     fleet.set_unavailable(false);
     fleet.push_log(&s.name(), "one");
     fleet.push_log(&s.name(), "two");
-    assert_eq!(fleet.logs(&s.name(), 4).await.unwrap().len(), 1);
-    fleet.remove(&s.name()).await.unwrap();
-    fleet.remove(&s.name()).await.unwrap();
+    assert_eq!(fleet.output(&s.name(), 0, 4).await.unwrap().chunks.len(), 1);
+    fleet.stop(&s.name()).await.unwrap();
+    fleet.stop(&s.name()).await.unwrap();
     assert!(fleet.list_owned().await.unwrap().is_empty());
 }
 
