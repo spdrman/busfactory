@@ -188,6 +188,9 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
         manifest: None,
         blobs: None,
         deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: vec![CacheMount {

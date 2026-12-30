@@ -75,6 +75,12 @@ pub struct Launch {
     pub blobs: Option<PathBuf>,
     #[serde(default)]
     pub deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub sidecars: bool,
+    #[serde(default)]
+    pub nested_engine: bool,
+    #[serde(default)]
+    pub quiet_host: bool,
 }
 
 impl Launch {

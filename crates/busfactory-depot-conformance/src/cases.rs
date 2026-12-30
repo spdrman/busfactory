@@ -86,6 +86,9 @@ pub fn job() -> Launch {
         manifest: None,
         blobs: None,
         deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
     }
 }
 
@@ -430,7 +433,7 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
         .first()
         .map(|b| b.id.clone())
         .ok_or_else(|| Failure::Broke("the restricted driver has no bus".into()))?;
-    let needs: [(bool, &str, fn(&mut Launch)); 4] = [
+    let needs: [(bool, &str, fn(&mut Launch)); 7] = [
         (caps.gpus, "gpus", |l| l.gpus = 1),
         (caps.volumes, "volumes", |l| {
             l.caches.push(CacheMount {
@@ -447,6 +450,11 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
             })
         }),
         (caps.own_queue, "own_queue", |_| {}),
+        (caps.sidecars, "sidecars", |l| l.sidecars = true),
+        (caps.nested_engine, "nested_engine", |l| {
+            l.nested_engine = true
+        }),
+        (caps.quiet_host, "quiet_host", |l| l.quiet_host = true),
     ];
     let mut tried = 0;
     for (declared, what, shape) in needs {

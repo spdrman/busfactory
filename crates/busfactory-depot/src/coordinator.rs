@@ -24,8 +24,8 @@ use busfactory_depot_core::config::{
     parse_duration_seconds, DepotConfig, DiskUse, Fleet, Reloaded, RETRY_BRAKE_REASON,
 };
 use busfactory_depot_core::driver::{
-    service_name, Driver, DriverError, DriverErrorKind, ErrorClass, Launch, Observation,
-    PendingReason, Pull, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
+    service_name, Capabilities, Driver, DriverError, DriverErrorKind, ErrorClass, Launch,
+    Observation, PendingReason, Pull, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
 };
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
@@ -85,6 +85,7 @@ const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 pub struct Coordinator {
     config: RwLock<Arc<DepotConfig>>,
     backend: Arc<dyn Driver>,
+    bus_capabilities: Mutex<HashMap<String, Capabilities>>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
     writes: Mutex<journal_health::WriteTimes>,
@@ -503,6 +504,7 @@ impl Coordinator {
             reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
             unremoved: Mutex::new(HashMap::new()),
+            bus_capabilities: Mutex::default(),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
@@ -2145,6 +2147,10 @@ impl Coordinator {
             ticket_id: passenger,
             state,
         })
+    }
+
+    pub fn set_bus_capabilities(&self, bus: &str, capabilities: Capabilities) {
+        lock(&self.bus_capabilities).insert(bus.to_string(), capabilities);
     }
 
     pub async fn cancel_force(
@@ -5018,6 +5024,9 @@ impl Coordinator {
             manifest: None,
             blobs: None,
             deadline_ms: None,
+            sidecars: false,
+            nested_engine: false,
+            quiet_host: false,
         };
         if let Some(url) = &self.config().server.bus_url {
             self.for_runner(&mut spec, url);
