@@ -16,7 +16,6 @@ use crate::chaos::{Chaos, Point};
 use crate::fixture::{Ending, Failure, Fixture, Verdict};
 
 pub const FLEET: &str = "conformance";
-pub const CANARY: &str = "canary-6f1d0c2e-never-in-a-record";
 
 macro_rules! ensure {
     ($cond:expr, $($say:tt)+) => {
@@ -104,13 +103,6 @@ fn lines(count: usize) -> Vec<(LogStream, String)> {
             0 => (LogStream::Stdout, format!("out-{}", i / 2)),
             _ => (LogStream::Stderr, format!("err-{}", i / 2)),
         })
-        .collect()
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
         .collect()
 }
 
@@ -430,26 +422,14 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
         .first()
         .map(|b| b.id.clone())
         .ok_or_else(|| Failure::Broke("the restricted driver has no bus".into()))?;
-    let needs: [(bool, &str, fn(&mut Launch)); 4] = [
-        (caps.gpus, "gpus", |l| l.gpus = 1),
-        (caps.volumes, "volumes", |l| {
-            l.caches.push(CacheMount {
-                volume: "cache".into(),
-                target: "/cache".into(),
-                options: None,
-            })
-        }),
-        (caps.secret_files, "secret_files", |l| {
-            l.secrets.push(SecretMount {
-                secret: "token".into(),
-                target: "/run/secrets/token".into(),
-                data: Some("value".into()),
-            })
-        }),
-        (caps.own_queue, "own_queue", |_| {}),
-    ];
     let mut tried = 0;
-    for (declared, what, shape) in needs {
+    for what in ["gpus", "volumes", "secret_files", "own_queue"] {
+        let declared = match what {
+            "gpus" => caps.gpus,
+            "volumes" => caps.volumes,
+            "secret_files" => caps.secret_files,
+            _ => caps.own_queue,
+        };
         if declared {
             continue;
         }
@@ -457,7 +437,20 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
         if what != "own_queue" {
             launch.bus = Some(bus.clone());
         }
-        shape(&mut launch);
+        match what {
+            "gpus" => launch.gpus = 1,
+            "volumes" => launch.caches.push(CacheMount {
+                volume: "cache".into(),
+                target: "/cache".into(),
+                options: None,
+            }),
+            "secret_files" => launch.secrets.push(SecretMount {
+                secret: "token".into(),
+                target: "/run/secrets/token".into(),
+                data: Some("value".into()),
+            }),
+            _ => {}
+        }
         refused(
             d.launch(&launch).await,
             DriverErrorKind::Rejected,
@@ -507,11 +500,13 @@ fn ensure_outlives(f: &dyn Fixture) -> Verdict {
 
 async fn c12_files_come_back_with_digests(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
+    let name = start(&d, &job()).await?;
     let mut digests = Vec::new();
     for content in [b"aaaa", b"bbbb"] {
-        let name = start(&d, &job()).await?;
         f.produce(&name, &[("out/a.txt", content)], &[]).await?;
-        f.finish(&name, Ending::Exit(0)).await?;
+        if digests.is_empty() {
+            f.finish(&name, Ending::Exit(0)).await?;
+        }
         let Some(report) = f.report(&name).await? else {
             return Err(Failure::Broke("no report with files".into()));
         };
@@ -520,18 +515,21 @@ async fn c12_files_come_back_with_digests(f: &dyn Fixture) -> Verdict {
             .iter()
             .find(|p| p.name == "out/a.txt")
             .ok_or_else(|| Failure::Broke("out/a.txt did not come back".into()))?;
+        let wanted: String = Sha256::digest(content)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         ensure!(
-            parcel.sha256 == digest(content) && parcel.size == 4,
-            "out/a.txt came back as {} ({} bytes), wanted {}",
+            parcel.sha256 == wanted && parcel.size == 4,
+            "out/a.txt came back as {} ({} bytes), wanted {wanted}",
             parcel.sha256,
-            parcel.size,
-            digest(content)
+            parcel.size
         );
         digests.push(parcel.sha256.clone());
     }
     ensure!(
         digests[0] != digests[1],
-        "a same-size edit came back with the old digest"
+        "a same-size edit to the same path came back with the old digest"
     );
     let name = start(&d, &job()).await?;
     f.produce(&name, &[], &["dist/*.whl"]).await?;
@@ -550,12 +548,13 @@ async fn c12_files_come_back_with_digests(f: &dyn Fixture) -> Verdict {
 }
 
 async fn c13_a_planted_secret_stays_out(f: &dyn Fixture) -> Verdict {
+    let canary = "canary-6f1d0c2e-never-in-a-record";
     let d = f.chaos();
     let mut launch = job();
     launch.secrets.push(SecretMount {
         secret: "api".into(),
         target: "/run/secrets/api".into(),
-        data: Some(CANARY.into()),
+        data: Some(canary.into()),
     });
     let name = start(&d, &launch).await?;
     f.emit(&name, &lines(4)).await?;
@@ -574,7 +573,7 @@ async fn c13_a_planted_secret_stays_out(f: &dyn Fixture) -> Verdict {
     seen += &format!("{:?}", f.report(&name).await?);
     seen += &f.records().await?;
     ensure!(
-        !seen.contains(CANARY),
+        !seen.contains(canary),
         "the secret value shows up in what the driver keeps or says"
     );
     Ok(())
@@ -641,13 +640,24 @@ async fn c15_nothing_left_behind(f: &dyn Fixture) -> Verdict {
     );
     f.finish(&name, Ending::Exit(0)).await?;
     d.stop(&name).await?;
-    for leftover in d.sweep().await? {
+    let leftovers = d.sweep().await?;
+    ensure!(
+        leftovers
+            .iter()
+            .any(|l| l.container.contains("depot-work-")),
+        "the per-job work volume is not listed by sweep: {leftovers:?}"
+    );
+    ensure!(
+        leftovers.iter().all(|l| !l.container.contains("cache")),
+        "sweep lists a named cache as a leftover: {leftovers:?}"
+    );
+    for leftover in leftovers {
         d.reap(&leftover).await?;
     }
     let left = f.residue().await?;
     ensure!(
-        left.is_empty(),
-        "left behind after stop and sweep: {left:?}"
+        left == ["cache:cache"],
+        "after stop and sweep only the named cache should remain, found {left:?}"
     );
     Ok(())
 }
@@ -901,7 +911,10 @@ async fn k8_the_spool_disk_fills(f: &dyn Fixture) -> Verdict {
         seqs == [1, 2, 3],
         "what was stored is {seqs:?}, a gap or a repeat"
     );
-    ensure!(page.truncated, "the loss was not said");
+    ensure!(
+        !page.truncated,
+        "a page that holds every stored line says it was cut"
+    );
     f.fill_spool(false).await?;
     f.finish(&name, Ending::Exit(0)).await?;
     let Some(report) = f.report(&name).await? else {

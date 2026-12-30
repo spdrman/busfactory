@@ -182,7 +182,6 @@ impl Fleet {
 
     async fn tick(&self, times: usize) {
         for _ in 0..times {
-            // An injected failure comes back as an error; the next pass is what matters.
             let _ = self.coordinator.reconcile().await;
         }
     }
@@ -408,7 +407,6 @@ async fn the_checks_catch_each_kind_of_lie() {
     over.reserved = Some(size(2, 1));
     assert!(said(&|_| {}, &[over]).contains("past its capacity"));
 
-    // A terminal state is final, and a retry that was asked for is not a duplicate.
     let mut history = History::default();
     let mut done = running.clone();
     done.state = PassengerState::Failed;
