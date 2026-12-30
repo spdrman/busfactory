@@ -33,7 +33,7 @@ impl Bench {
             &bin,
             "cargo",
             &format!(
-                "echo \"cargo $*\" >> {log}\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf '#!/bin/sh\\necho \"rigyard 0.4.2 client-only (busfactory)\"\\n' > \"$CARGO_TARGET_DIR/release/rigyard\"\nchmod 755 \"$CARGO_TARGET_DIR/release/rigyard\"\n",
+                "echo \"cargo $*\" >> {log}\nmkdir -p \"$CARGO_TARGET_DIR/release\"\ncase \"$*\" in *rigyard-wrap*) name=rigyard-wrap ;; *) name=rigyard ;; esac\nprintf '#!/bin/sh\\necho \"rigyard 0.4.2 client-only (busfactory)\"\\n' > \"$CARGO_TARGET_DIR/release/$name\"\nchmod 755 \"$CARGO_TARGET_DIR/release/$name\"\n",
                 log = log.display()
             ),
         );
@@ -241,5 +241,50 @@ fn it_installs_nothing_outside_the_directory_it_is_given_916() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["rigyard", "rigyard.sha256", "rigyard.version"]);
+    assert_eq!(
+        names,
+        [
+            "rigyard",
+            "rigyard-wrap",
+            "rigyard-wrap.sha256",
+            "rigyard.sha256",
+            "rigyard.version"
+        ]
+    );
+}
+
+#[test]
+fn it_builds_and_stages_the_wrapper_beside_the_client_917() {
+    let bench = Bench::new(true);
+    fs::write(bench.path("verifies"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(
+        bench.log().contains(
+            "cargo build --release --locked -p busfactory-rigyard-offrig --bin rigyard-wrap -j 2"
+        ),
+        "{}",
+        bench.log()
+    );
+    let wrapper = bench.path("out/rigyard-wrap");
+    assert_eq!(
+        fs::metadata(&wrapper).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    let sum = format!("{:x}", Sha256::digest(fs::read(&wrapper).unwrap()));
+    assert_eq!(
+        fs::read_to_string(bench.path("out/rigyard-wrap.sha256")).unwrap(),
+        format!("{sum}  rigyard-wrap\n")
+    );
+    assert!(!bench.path("out/.rigyard-wrap.new").exists());
+}
+
+#[test]
+fn it_puts_neither_binary_in_place_when_the_wrapper_cannot_be_signed_917() {
+    let bench = Bench::new(true);
+    fs::write(bench.path("never"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_ne!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(!bench.path("out/rigyard").exists());
+    assert!(!bench.path("out/rigyard-wrap").exists());
 }

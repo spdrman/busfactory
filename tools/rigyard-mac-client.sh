@@ -15,12 +15,16 @@ if ! awk -v mib="$free_mib" -v cpus="$free_cpus" 'BEGIN {exit !(mib + 0 >= 4096 
 fi
 mkdir -p "$out"
 nice -n 10 cargo build --release --locked -p busfactory-rigyard-cli --features client-only -j 2
-staged="$out/.rigyard.new"
-install -m 755 "${CARGO_TARGET_DIR:-target}/release/rigyard" "$staged"
-codesign --verify "$staged" 2>/dev/null || codesign --force --sign - "$staged"
-codesign --verify "$staged"
-version=$("$staged" --version)
-mv -f "$staged" "$out/rigyard"
+nice -n 10 cargo build --release --locked -p busfactory-rigyard-offrig --bin rigyard-wrap -j 2
+for name in rigyard rigyard-wrap; do
+  install -m 755 "${CARGO_TARGET_DIR:-target}/release/$name" "$out/.$name.new"
+  codesign --verify "$out/.$name.new" 2>/dev/null || codesign --force --sign - "$out/.$name.new"
+  codesign --verify "$out/.$name.new"
+done
+version=$("$out/.rigyard.new" --version)
+for name in rigyard rigyard-wrap; do
+  mv -f "$out/.$name.new" "$out/$name"
+done
 printf '%s\n' "$version" > "$out/rigyard.version"
-(cd "$out" && shasum -a 256 rigyard > rigyard.sha256)
-echo "rigyard-mac-client: $version staged in $out; install it yourself, this script does not"
+(cd "$out" && shasum -a 256 rigyard > rigyard.sha256 && shasum -a 256 rigyard-wrap > rigyard-wrap.sha256)
+echo "rigyard-mac-client: $version and rigyard-wrap staged in $out; install them yourself, this script does not, and rigs.json still needs a macOS offrig pinned by its sha256, which this script does not fetch"

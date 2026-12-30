@@ -9,12 +9,15 @@ use std::time::{Duration, Instant};
 
 use busfactory_rigyard_admission::model::{Admitted, Tick};
 use busfactory_rigyard_admission::Ledger;
-use busfactory_rigyard_journal::schema::{DispatchIntent, Job, Target, TargetKind};
+use busfactory_rigyard_journal::schema::{
+    Artifacts, Digest, DispatchIntent, Evidence, Job, Outcome, Target, TargetKind, UnknownReason,
+    Usage,
+};
 use busfactory_rigyard_trust::policy::Policy;
 use busfactory_rigyard_trust::redact::{credential_name, Redactor};
 use busfactory_rigyard_trust::stage::{self, Staged};
 use busfactory_rigyard_trust::writeback::{self, Applied};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::lifecycle::State;
@@ -231,6 +234,12 @@ pub enum Error {
     Trust(#[from] busfactory_rigyard_trust::Refusal),
     #[error("write-back waits for a settled attempt, this one is {}", .0.as_str())]
     NotSettled(State),
+    #[error("the rig's own digests do not match what came back, nothing was applied: {}", .0.join(", "))]
+    Incomplete(Vec<String>),
+}
+
+fn listing_name(attempt_id: Uuid) -> String {
+    format!(".rigyard-outputs-{attempt_id}.sha256")
 }
 
 pub struct Dispatched {
@@ -247,6 +256,7 @@ pub struct Adapter {
     pub rigs: Vec<RigEntry>,
     pub work: PathBuf,
     pub policy: Policy,
+    pub verify_outputs: bool,
 }
 
 struct Plan {
@@ -378,6 +388,17 @@ impl Adapter {
             ));
         }
         args.push("--".into());
+        if self.verify_outputs {
+            let listing = listing_name(attempt_id);
+            let tree = format!(
+                "find . \\( -name .git -o -name target -o -name node_modules \\) -prune -o -type f ! -name '{listing}*'"
+            );
+            args.extend(["sh".to_owned(), "-c".to_owned()]);
+            args.push(format!(
+                "\"$@\"; rigyard_code=$?; {tree} -exec touch -c -t 203801010000 {{}} + >/dev/null 2>&1; {tree} -exec sha256sum {{}} + > {listing}.part 2>/dev/null; mv {listing}.part {listing}; exit $rigyard_code"
+            ));
+            args.push("rigyard-run".to_owned());
+        }
         args.extend(job.command.argv.iter().cloned());
         Ok(Plan {
             rig,
@@ -512,6 +533,8 @@ impl Adapter {
         };
         let manifest = serde_json::to_vec(&staged).map_err(|e| Error::Os(e.to_string()))?;
         fs::write(dir.join("staged.json"), manifest).map_err(|e| Error::Os(e.to_string()))?;
+        fs::write(dir.join("cwd"), plan.relative.to_string_lossy().as_bytes())
+            .map_err(|e| Error::Os(e.to_string()))?;
         let log = |name: &str| {
             OpenOptions::new()
                 .create(true)
@@ -554,7 +577,7 @@ impl Adapter {
     }
 
     pub fn write_back(
-        &self,
+        &mut self,
         redactor: &Redactor,
         attempt_id: Uuid,
         root: &Path,
@@ -568,15 +591,80 @@ impl Adapter {
             .map_err(|e| Error::Os(format!("no staged directory for attempt {attempt_id}: {e}")))?;
         let staged: Staged =
             serde_json::from_slice(&manifest).map_err(|e| Error::Os(e.to_string()))?;
-        let changes = writeback::diff(&dir.join("stage"), &staged, &self.policy)?;
-        Ok(writeback::apply(
-            root,
-            &staged,
-            &changes,
-            &dir.join("preserve"),
-            &self.policy,
-            redactor,
-        )?)
+        if self.verify_outputs {
+            let relative = fs::read_to_string(dir.join("cwd")).unwrap_or_default();
+            let name = listing_name(attempt_id);
+            let listing = dir.join("stage").join(&relative).join(&name);
+            let missing = match fs::read_to_string(&listing) {
+                Err(_) => vec![name],
+                Ok(listed) => {
+                    let mut missing = Vec::new();
+                    for line in listed.lines() {
+                        let Some((hex, path)) = line.split_once("  ") else {
+                            missing.push(line.to_owned());
+                            continue;
+                        };
+                        let path =
+                            Path::new(&relative).join(path.strip_prefix("./").unwrap_or(path));
+                        let path = path.to_string_lossy().into_owned();
+                        if !staged.entries.iter().any(|entry| entry.path == path) {
+                            continue;
+                        }
+                        let arrived = fs::read(dir.join("stage").join(&path)).is_ok_and(|bytes| {
+                            Digest::of(&bytes).as_str().strip_prefix("sha256:") == Some(hex)
+                        });
+                        if !arrived {
+                            missing.push(path);
+                        }
+                    }
+                    missing
+                }
+            };
+            if !missing.is_empty() {
+                self.hold(
+                    attempt_id,
+                    format!("write-back incomplete: {}", missing.join(", ")),
+                )?;
+                return Err(Error::Incomplete(missing));
+            }
+            fs::remove_file(&listing).map_err(|e| Error::Os(e.to_string()))?;
+        }
+        let applied =
+            writeback::diff(&dir.join("stage"), &staged, &self.policy).and_then(|changes| {
+                writeback::apply(
+                    root,
+                    &staged,
+                    &changes,
+                    &dir.join("preserve"),
+                    &self.policy,
+                    redactor,
+                )
+            });
+        match applied {
+            Ok(applied) => Ok(applied),
+            Err(refusal) => {
+                self.hold(attempt_id, format!("write-back refused: {refusal}"))?;
+                Err(refusal.into())
+            }
+        }
+    }
+
+    fn hold(&mut self, attempt_id: Uuid, message: String) -> Result<(), Error> {
+        let mut outcome = Outcome::unknown(UnknownReason::BareCodeWithoutProof);
+        outcome.message = Some(message);
+        self.store.journal.hold(
+            attempt_id,
+            now_ms(),
+            &Evidence {
+                started_ms: None,
+                ended_ms: None,
+                outcome,
+                usage: Usage::default(),
+                artifacts: Artifacts::default(),
+                logs: Vec::new(),
+            },
+        )?;
+        Ok(())
     }
 
     pub fn release_when_clear(
