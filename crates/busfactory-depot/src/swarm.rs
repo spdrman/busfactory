@@ -1993,8 +1993,16 @@ impl Driver for SwarmDriver {
         for (needed, declared, what) in [
             (spec.gpus > 0, self.declared.gpus, "gpus"),
             (!spec.caches.is_empty(), self.declared.volumes, "volumes"),
-            (!spec.secrets.is_empty(), self.declared.secret_files, "secret files"),
-            (spec.bus.is_none(), self.declared.own_queue, "a queue of its own"),
+            (
+                !spec.secrets.is_empty(),
+                self.declared.secret_files,
+                "secret files",
+            ),
+            (
+                spec.bus.is_none(),
+                self.declared.own_queue,
+                "a queue of its own",
+            ),
         ] {
             if needed && !declared {
                 return Err(rejected(&format!("this driver does not declare {what}")));
