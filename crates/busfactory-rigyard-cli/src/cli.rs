@@ -14,7 +14,7 @@ use crate::exit::{
     STATE, TIMED_OUT, USAGE, WAIT_EXPIRED,
 };
 use crate::jobs::{self, SubmitSpec};
-use crate::state::State;
+use crate::state::{refuse_local_work, State};
 use crate::tui::{self, Theme};
 use crate::view::{job_view, overview, JobView, Overview};
 use crate::{doctor, mcp, remote, route};
@@ -22,9 +22,16 @@ use crate::{doctor, mcp, remote, route};
 #[derive(Parser)]
 #[command(
     name = "rigyard",
-    version = concat!(env!("CARGO_PKG_VERSION"), " (busfactory)"),
     about = "Queue, run and watch builds and tests with a bound on what they take from this machine",
     disable_help_subcommand = true
+)]
+#[cfg_attr(
+    not(feature = "client-only"),
+    command(version = concat!(env!("CARGO_PKG_VERSION"), " (busfactory)"))
+)]
+#[cfg_attr(
+    feature = "client-only",
+    command(version = concat!(env!("CARGO_PKG_VERSION"), " client-only (busfactory)"))
 )]
 pub struct Cli {
     #[arg(long, global = true, help = "Print JSON instead of text")]
@@ -390,6 +397,7 @@ pub fn main_code(args: Vec<OsString>) -> i32 {
                 )
             }
             Command::Run(work) => {
+                refuse_local_work()?;
                 let mut state = State::open()?;
                 let spec = spec_of(&work)?;
                 match remote::load(spec.host.as_deref())? {

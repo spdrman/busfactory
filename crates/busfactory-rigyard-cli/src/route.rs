@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::drive::run_foreground;
 use crate::exit::{Fail, Res, ROUTE};
 use crate::jobs::SubmitSpec;
-use crate::state::{home, State};
+use crate::state::{home, refuse_local_work, State};
 
 struct Route {
     program: &'static str,
@@ -156,6 +156,7 @@ pub fn install(
     shell_rcs: &[PathBuf],
     settings: &[PathBuf],
 ) -> Res<Vec<String>> {
+    refuse_local_work()?;
     if read_manifest()?.is_some() {
         return Err(Fail::new(
             ROUTE,
