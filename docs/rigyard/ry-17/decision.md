@@ -101,6 +101,19 @@ I looked for other Swarm-only defects in the open issues on 2026-12-29 and found
 - **Fixing 823 in code that may go away.** The estimator called it wasted work. The SRE answered that the leak is on the fleet today. No vote, it is the owner's backlog, and the table above just says the excuse is gone.
 - **How much the fixture rehearsal proves.** The auditor and the SRE agree it proves the journal steps and nothing about Docker: services, labels, volumes, images and secrets of a real Swarm were not touched by the fake backend. Those steps are listed in the runbook as not rehearsed.
 
+## What stays UNPROVEN
+
+Written down so nobody reads a PASS wider than it is.
+
+- Everything on more than one machine: W08, W09, W13, W16, W28, and the bench host rule in W10. No real Offrig worker has run (issues 879 and 882).
+- W14: the allow list is tested, the CLI cannot reach it.
+- The RY-10 jobs those rows cite were not run again for this record. The rows are UNPROVEN with or without them, so a rerun would change no verdict.
+- The Depot side of every row ("existing Depot tests, not rerun here") is INSPECTED. It is the system I run every day and no verdict of this table rests on those tests.
+- The RY-14 passenger named in W01 and the 20 client dump of RY-08 named in W05 were not run again. Each row has its own rerun job, the extra evidence is only quoted.
+- The runbook and the rollback beyond the fixture fleet: what Docker does on a real Swarm, and a journal of the live fleet.
+- The timed rows T01 to T12 of RY-15 and the whole phase B1 to B6. No timed run was made for this ticket and none is waited for.
+- A real client session on the MCP tools (W24 is PASS for scripted sessions only).
+
 ## Remaining blockers
 
 All of these before the decision can become "retire". None of them is waited for by this ticket.

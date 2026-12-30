@@ -1,0 +1,306 @@
+depot: packed 3594 files, 25956618 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3594 files, luggage 5bfd64021534622485fa2219395f1b43890cbbce89b8147431464daf0442905e (already there)
+depot: passenger 01a2c45c-37ab-767f-9d13-15588e95638f
+depot: queued: number 28 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 27 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded digest v0.10.7
+  Downloaded dyn-clone v1.0.20
+  Downloaded once_cell v1.21.4
+  Downloaded cpufeatures v0.2.17
+  Downloaded zmij v1.0.23
+  Downloaded errno v0.3.14
+  Downloaded getrandom v0.4.3
+  Downloaded version_check v0.9.5
+  Downloaded itoa v1.0.18
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded crypto-common v0.1.7
+  Downloaded foldhash v0.2.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded block-buffer v0.10.4
+  Downloaded pkg-config v0.3.34
+  Downloaded cfg-if v1.0.5
+  Downloaded generic-array v0.14.7
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded thiserror-impl v2.0.21
+  Downloaded fallible-iterator v0.3.0
+  Downloaded thiserror v2.0.21
+  Downloaded sha2 v0.10.9
+  Downloaded tempfile v3.27.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded shlex v2.0.1
+  Downloaded smallvec v1.16.5
+  Downloaded bitflags v2.13.2
+  Downloaded uuid v1.29.2
+  Downloaded serde v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded memchr v2.8.3
+  Downloaded typenum v1.20.1
+  Downloaded schemars v1.2.3
+  Downloaded serde_core v1.0.230
+  Downloaded proc-macro2 v1.0.107
+  Downloaded schemars_derive v1.2.3
+  Downloaded hashlink v0.12.2
+  Downloaded fastrand v2.5.0
+  Downloaded ref-cast v1.0.27
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded hashbrown v0.17.1
+  Downloaded vcpkg v0.2.15
+  Downloaded cc v1.11.1
+  Downloaded quote v1.0.47
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling version_check v0.9.5
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cc v1.11.1
+   Compiling pkg-config v0.3.34
+   Compiling getrandom v0.4.3
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling cfg-if v1.0.5
+   Compiling serde v1.0.230
+   Compiling libsqlite3-sys v0.39.1
+   Compiling bitflags v2.13.2
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling ref-cast v1.0.27
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.30.0
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling rustix v1.1.6
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.5
+   Compiling dyn-clone v1.0.20
+   Compiling schemars v1.2.3
+   Compiling rusqlite v0.41.1
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/src/crates/busfactory-rigyard-admission)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.43s
+     Running tests/fairness_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/fairness_857-62da9e1bac084171)
+
+running 11 tests
+test a_key_that_comes_back_does_not_bank_credit_857 ... ok
+test a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857 ... ok
+test a_project_is_charged_for_the_size_of_what_it_ran_857 ... ok
+test a_short_check_goes_before_a_large_job_that_has_not_aged_857 ... ok
+test agents_of_one_principal_take_turns_857 ... ok
+test an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857 ... ok
+test an_aged_large_job_goes_first_whatever_its_priority_857 ... ok
+test principals_inside_a_project_take_turns_857 ... ok
+test priority_goes_before_the_size_class_and_the_turn_857 ... ok
+test projects_take_turns_whatever_the_submission_order_857 ... ok
+test the_status_of_a_job_that_will_start_next_round_is_ready_857 ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+     Running tests/ledger_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/ledger_857-d28bc3564d9df650)
+
+running 41 tests
+test a_busy_host_beats_an_impossible_one_for_the_reason_857 ... ok
+test a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857 ... ok
+test a_failed_probe_is_a_reason_and_a_success_clears_it_857 ... ok
+test a_failed_probe_of_an_unknown_alias_is_its_reason_857 ... ok
+test a_flapping_probe_admits_only_while_it_is_up_857 ... ok
+test a_handle_that_was_fenced_changes_nothing_857 ... ok
+test a_job_becomes_a_submission_with_labels_devices_and_a_pinned_host_857 ... ok
+test a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857 ... ok
+test a_missing_device_is_refused_by_name_857 ... ok
+test a_missing_label_is_refused_by_name_857 ... ok
+test a_probe_exactly_at_the_age_limit_is_still_fresh_857 ... ok
+test a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857 ... ok
+test a_slot_limit_of_zero_pauses_instead_of_refusing_857 ... ok
+test a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857 ... ok
+test a_wait_for_memory_reads_the_way_a_person_would_say_it_857 ... ok
+test admission_fills_the_host_limit_counter_with_what_was_in_force_857 ... ok
+test an_alias_that_moves_to_another_machine_follows_it_857 ... ok
+test an_exclusive_device_is_held_by_one_job_at_a_time_857 ... ok
+test an_older_probe_does_not_replace_a_newer_one_857 ... ok
+test an_unrelated_alias_gets_its_own_entry_857 ... ok
+test check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857 ... ok
+test cpu_busy_reads_as_a_count_857 ... ok
+test every_failed_constraint_is_named_not_just_the_first_857 ... ok
+test exceeds_cpu_is_refused_857 ... ok
+test exceeds_gpus_is_refused_857 ... ok
+test exceeds_memory_is_refused_at_once_with_the_numbers_857 ... ok
+test exceeds_slots_is_refused_857 ... ok
+test fairness_settings_survive_a_reopen_857 ... ok
+test gpus_busy_reads_as_a_count_857 ... ok
+test lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857 ... ok
+test lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857 ... ok
+test never_probed_alias_waits_with_its_name_857 ... ok
+test no_host_at_all_waits_857 ... ok
+test releasing_frees_everything_and_twice_is_harmless_857 ... ok
+test slots_full_reads_as_a_count_857 ... ok
+test slots_over_limit_reads_as_a_count_857 ... ok
+test submitting_twice_is_the_same_ticket_857 ... ok
+test the_counter_goes_into_the_journal_attempt_intent_857 ... ok
+test the_host_view_shows_the_headroom_and_the_probe_age_857 ... ok
+test two_aliases_of_one_machine_share_one_entry_857 ... ok
+test with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857 ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/procs_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/procs_857-5e73b7d24f31b534)
+
+running 5 tests
+test a_client_killed_at_any_moment_leaves_a_consistent_ledger_857 ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... ok
+test four_processes_never_exceed_a_limit_of_three_slots_857 ... 
+running 1 test
+
+running 1 test
+test worker_entry ... test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.33s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.34s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.41s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.47s
+
+ok
+test four_processes_never_exceed_the_memory_that_allows_two_857 ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.44s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.45s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.48s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.51s
+
+ok
+test two_processes_never_exceed_a_limit_of_one_slot_857 ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.46s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.46s
+
+ok
+test worker_entry ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+
+     Running tests/props_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/props_857-e980b48440948c94)
+
+running 3 tests
+test random_operations_never_break_the_ledger_and_everything_is_released_857 ... ok
+test random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857 ... ok
+test the_same_operations_give_the_same_ledger_857 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.42s
+
+     Running tests/reasons_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/reasons_857-6e87e8550d4db5ac)
+
+running 1 test
+test the_reason_table_lists_every_wait_and_refusal_with_a_test_that_produces_it_857 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sim_857.rs (/tmp/depot/01a2c45c-37ab-767f-9d13-155905cbd7ef/target/debug/deps/sim_857-78f09726b2383dbf)
+
+running 7 tests
+test a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857 ... ok
+test lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857 ... ok
+test the_workload_is_the_ry01_trace_of_20_clients_857 ... ok
+test twenty_clients_on_one_slot_never_exceed_one_857 ... ok
+test twenty_clients_on_two_slots_never_exceed_two_857 ... ok
+test two_projects_with_equal_demand_get_equal_turns_857 ... ok
+test with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857 ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.43s
+
+depot: collecting: the command ended; waiting for its container to stop
+EXITS ry05=0
+depot: succeeded
+depot exit 0
