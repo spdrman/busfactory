@@ -789,7 +789,8 @@ impl Driver for FakeDriver {
                         .iter()
                         .map(|s| format!("secret:{name}:{}", s.secret)),
                 )
-                .chain(spec.caches.iter().map(|c| format!("volume:{}", c.volume)))
+                .chain(spec.caches.iter().map(|c| format!("cache:{}", c.volume)))
+                .chain([format!("volume:depot-work-{}", spec.ticket_id.0.simple())])
                 .chain((caps.delivery == Delivery::Driver).then(|| format!("stage:{name}")));
             state.residue.extend(held);
         }
@@ -866,7 +867,7 @@ impl Driver for FakeDriver {
     ) -> Result<LogPage, DriverError> {
         let state = self.up()?;
         let mut left = max_bytes as usize;
-        let mut truncated = state.services.get(name).is_some_and(|s| s.lost_logs);
+        let mut truncated = false;
         let chunks = state
             .services
             .get(name)
@@ -979,13 +980,11 @@ impl Driver for FakeDriver {
                         .contains(held)
                             && !held.starts_with(&format!("secret:{name}:"))
                     });
-                    for cache in &gone.spec.caches {
-                        state.leftovers.push(Leftover {
-                            service: name.to_string(),
-                            bus: gone.bus.clone().unwrap_or_default(),
-                            container: format!("volume:{}", cache.volume),
-                        });
-                    }
+                    state.leftovers.push(Leftover {
+                        service: name.to_string(),
+                        bus: gone.bus.clone().unwrap_or_default(),
+                        container: format!("volume:depot-work-{}", gone.spec.ticket_id.0.simple()),
+                    });
                 }
             }
             state.place();

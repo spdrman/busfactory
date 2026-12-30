@@ -893,25 +893,43 @@ async fn k6_cancel_races_the_end(f: &dyn Fixture) -> Verdict {
 
 async fn k7_executor_slower_than_the_pass_budget(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let launch = job();
     let budget = Duration::from_millis(50);
+    let before = job();
     d.slow(Some(Duration::from_millis(400)));
-    let late = tokio::time::timeout(budget, d.launch(&launch)).await;
+    let late = tokio::time::timeout(budget, d.launch(&before)).await;
     let slow_fleet = tokio::time::timeout(budget, d.fleet()).await;
     d.slow(None);
     ensure!(
         late.is_err() && slow_fleet.is_err(),
         "the slow executor answered inside the budget"
     );
-    let name = launch.name();
+    let name = before.name();
     if d.inspect(&name).await?.is_none() {
-        d.launch(&launch).await?;
+        d.launch(&before).await?;
     }
     found(d.inspect(&name).await?, &name)?;
     let effects = f.side_effects_of(&name).await?;
     ensure!(
         effects == 1,
-        "{name} was made {effects} times around a slow answer"
+        "{name} was made {effects} times around a slow call"
+    );
+
+    let after = job();
+    d.slow_answer(Some(Duration::from_millis(400)));
+    let late = tokio::time::timeout(budget, d.launch(&after)).await;
+    d.slow_answer(None);
+    ensure!(late.is_err(), "the slow answer came inside the budget");
+    let name = after.name();
+    found(d.inspect(&name).await?, &name)?;
+    refused(
+        d.launch(&after).await,
+        DriverErrorKind::AlreadyExists,
+        "a launch again after a slow answer",
+    )?;
+    let effects = f.side_effects_of(&name).await?;
+    ensure!(
+        effects == 1,
+        "{name} was made {effects} times after a slow answer"
     );
     Ok(())
 }
