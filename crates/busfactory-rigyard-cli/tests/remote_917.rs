@@ -187,6 +187,9 @@ fn an_edit_the_worker_never_delivers_is_named_and_not_reported_as_success_917() 
     let again = far.run(&["sh", "-c", "printf 'CCCC\\n' > a.txt"]);
     assert_eq!(code_of(&again), 227, "{}", dump(&again));
     assert_eq!(far.rig.json(&["report"])["held"], 2);
+    let failing = far.run(&["sh", "-c", "printf 'DDDD\\n' > a.txt; exit 7"]);
+    assert_eq!(code_of(&failing), 227, "{}", dump(&failing));
+    assert_eq!(far.rig.json(&["report"])["held"], 3);
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
+use busfactory_rigyard_journal::schema::{JobPhase, OutcomeClass};
 use lab863::*;
 use uuid::Uuid;
 
@@ -84,4 +85,20 @@ fn the_listing_is_named_after_the_attempt_so_no_user_file_can_be_it_917() {
         !listed.contains(&format!(".rigyard-outputs-{attempt}")),
         "{listed}"
     );
+}
+
+#[test]
+fn a_write_back_the_trust_gate_refuses_leaves_the_job_held_917() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 8);
+    let job = lab.job(72, "rig-a", &["plant", "TOKEN-HOLD", "50", ".env", "X=1\n"]);
+    let admitted = lab.admit(&job);
+    let attempt = uid(7201);
+    assert_eq!(lab.run(&admitted, attempt), 0);
+    assert!(lab
+        .adapter
+        .write_back(&lab.redactor, attempt, &lab.root)
+        .is_err());
+    let status = lab.adapter.store.journal.status(job.job_id).unwrap();
+    assert_eq!(status.phase, JobPhase::Held);
+    assert_eq!(status.last_class, Some(OutcomeClass::Unknown));
 }
