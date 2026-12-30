@@ -1,12 +1,12 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use busfactory_depot_conformance::cases::FLEET;
+use busfactory_depot_conformance::cases::{job, FLEET};
 use busfactory_depot_conformance::chaos::Chaos;
 use busfactory_depot_conformance::{run_case, Ending, Failure, Fixture, Staged, IDS};
 use busfactory_depot_core::bus::Availability;
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::driver::{Driver, DriverErrorKind};
+use busfactory_depot_core::driver::{Capabilities, Driver, DriverErrorKind};
 use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::report::{FinalReport, LogStream};
 use busfactory_depot_core::resources::ResourceRequest;
@@ -20,7 +20,11 @@ struct FakeFixture {
 impl FakeFixture {
     fn new() -> Self {
         let clock = Arc::new(FakeClock::default());
-        let fake = Arc::new(FakeDriver::new(clock.clone()));
+        let fake = Arc::new(
+            FakeDriver::new(clock.clone())
+                .owning(FLEET)
+                .tracking_residue(),
+        );
         fake.add_bus("a", ResourceRequest::parse("16", "64GiB").unwrap());
         let chaos = Mutex::new(Arc::new(Chaos::new(fake.clone())));
         Self { clock, fake, chaos }
@@ -34,15 +38,28 @@ impl Fixture for FakeFixture {
     }
 
     async fn restricted(&self) -> Staged<Arc<dyn Driver>> {
-        Err("the fake cannot declare fewer capabilities yet")
+        let whole = self.fake.capabilities();
+        let fewer = Capabilities {
+            gpus: false,
+            volumes: false,
+            secret_files: false,
+            own_queue: false,
+            ..whole
+        };
+        let fake = FakeDriver::new(self.clock.clone())
+            .owning(FLEET)
+            .with_capabilities(fewer);
+        fake.add_bus("a", ResourceRequest::parse("16", "64GiB").unwrap());
+        Ok(Arc::new(fake))
     }
 
     async fn rebuild(&self) -> Staged<()> {
-        Err("the fake cannot be rebuilt on the same state yet")
+        *self.chaos.lock().unwrap() = Arc::new(Chaos::new(Arc::new(self.fake.rebuilt())));
+        Ok(())
     }
 
     async fn second_instance(&self) -> Staged<Arc<dyn Driver>> {
-        Err("the fake cannot be a second instance on the same state yet")
+        Ok(Arc::new(self.fake.rebuilt()))
     }
 
     async fn finish(&self, name: &str, ending: Ending) -> Staged<()> {
@@ -51,26 +68,27 @@ impl Fixture for FakeFixture {
                 self.fake.finish(name, code);
                 Ok(())
             }
-            Ending::Signal(_) => Err("the fake cannot end a job by a signal yet"),
+            Ending::Signal(signal) => {
+                self.fake.finish_signalled(name, signal);
+                Ok(())
+            }
         }
     }
 
-    async fn produce(&self, _: &str, _: &[(&str, &[u8])], _: &[&str]) -> Staged<()> {
-        Err("the fake keeps no files yet")
+    async fn produce(&self, name: &str, files: &[(&str, &[u8])], unmatched: &[&str]) -> Staged<()> {
+        self.fake.produce(name, files, unmatched);
+        Ok(())
     }
 
     async fn emit(&self, name: &str, lines: &[(LogStream, String)]) -> Staged<()> {
-        if lines.iter().any(|(stream, _)| *stream == LogStream::Stderr) {
-            return Err("the fake emits stdout only yet");
-        }
-        for (_, data) in lines {
-            self.fake.push_log(name, data);
+        for (stream, data) in lines {
+            self.fake.push_stream(name, *stream, data);
         }
         Ok(())
     }
 
-    async fn report(&self, _: &str) -> Staged<Option<FinalReport>> {
-        Err("the fake has no runner side to report yet")
+    async fn report(&self, name: &str) -> Staged<Option<FinalReport>> {
+        Ok(self.fake.final_report(name))
     }
 
     async fn lose_next_answer(&self) -> Staged<()> {
@@ -78,12 +96,15 @@ impl Fixture for FakeFixture {
         Ok(())
     }
 
-    async fn side_effects_of(&self, _: &str) -> Staged<usize> {
-        Err("the fake counts creates, not creates per name, yet")
+    async fn side_effects_of(&self, name: &str) -> Staged<usize> {
+        Ok(self.fake.side_effects_of(name))
     }
 
     async fn plant_foreign(&self) -> Staged<String> {
-        Err("the fake cannot hold a foreign job yet")
+        let mut foreign = job();
+        foreign.fleet = "another-fleet".into();
+        self.fake.plant_foreign_job(&foreign);
+        Ok(foreign.name())
     }
 
     async fn survives(&self, name: &str) -> Staged<bool> {
@@ -91,7 +112,7 @@ impl Fixture for FakeFixture {
     }
 
     async fn is_running(&self, name: &str) -> Staged<bool> {
-        Ok(self.fake.has_service(name))
+        Ok(self.fake.is_running(name))
     }
 
     async fn wedge_stop(&self, name: &str, wedged: bool) -> Staged<()> {
@@ -119,15 +140,16 @@ impl Fixture for FakeFixture {
     }
 
     async fn residue(&self) -> Staged<Vec<String>> {
-        Err("the fake tracks no residue yet")
+        Ok(self.fake.residue())
     }
 
     async fn records(&self) -> Staged<String> {
-        Err("the fake keeps no records to read yet")
+        Ok(self.fake.records())
     }
 
-    async fn fill_spool(&self, _: bool) -> Staged<()> {
-        Err("the fake has no spool to fill yet")
+    async fn fill_spool(&self, full: bool) -> Staged<()> {
+        self.fake.set_spool_full(full);
+        Ok(())
     }
 }
 
