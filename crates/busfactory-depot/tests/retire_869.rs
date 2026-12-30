@@ -445,6 +445,11 @@ fn every_workflow_has_a_parity_verdict_evidence_and_a_decision_with_two_alternat
     let root = docs().join("../../..");
     let decision =
         std::fs::read_to_string(docs().join("decision.md")).expect("decision.md is missing");
+    let reruns = rows("reruns.csv");
+    assert_eq!(
+        reruns[0],
+        ["job", "ticket", "commit", "command", "passed", "failed", "rows"]
+    );
     let mut ids = BTreeSet::new();
     for row in &all[1..] {
         let id = &row[0];
@@ -469,12 +474,32 @@ fn every_workflow_has_a_parity_verdict_evidence_and_a_decision_with_two_alternat
         assert_eq!(votes.iter().sum::<u32>(), 10, "{id}: ten seats");
         let winner = ["retire", "defer", "keep"][(0..3).max_by_key(|n| votes[*n]).unwrap()];
         assert_eq!(winner, row[7], "{id}: the decision is not the largest vote");
+        let again: Vec<&Vec<String>> = reruns[1..]
+            .iter()
+            .filter(|rerun| rerun[6].split_whitespace().any(|named| named == id))
+            .collect();
         if row[5] == "PASS" {
             assert!(
-                row[6].contains("job 01a2c"),
-                "{id}: PASS needs a depot job id, got {}",
-                row[6]
+                !again.is_empty(),
+                "{id}: PASS needs a job run again for this record in reruns.csv"
             );
+        }
+        for rerun in again {
+            assert_eq!(rerun.len(), 7, "{id}: {rerun:?}");
+            assert_eq!(rerun[2].len(), 40, "{id}: {} is no full commit", rerun[2]);
+            assert!(
+                row[6].contains(&format!("RERUN job {}", rerun[0])),
+                "{id}: the row does not name its rerun job {}",
+                rerun[0]
+            );
+            if row[5] == "PASS" {
+                assert_eq!(rerun[5], "0", "{id}: job {} had failures", rerun[0]);
+                assert!(
+                    rerun[4].parse::<u32>().unwrap() > 0,
+                    "{id}: job {} ran no test",
+                    rerun[0]
+                );
+            }
         }
         for word in row[3].split_whitespace().chain(row[6].split_whitespace()) {
             let path = word.trim_matches(|c: char| ",;()".contains(c));
@@ -517,6 +542,32 @@ fn the_decision_and_gate_s_are_written_down_once_each_869() {
     };
     assert_eq!(count("Decision: ", ["retire", "defer", "keep"]), 1);
     assert_eq!(count("Gate S: ", ["PASS", "FAIL", "UNPROVEN"]), 1);
+    let all = rows("parity.csv");
+    let tally =
+        |column: usize, word: &str| all[1..].iter().filter(|row| row[column] == word).count();
+    for line in [
+        format!(
+            "Parity, {} rows: {} PASS, {} FAIL, {} UNPROVEN.",
+            all.len() - 1,
+            tally(5, "PASS"),
+            tally(5, "FAIL"),
+            tally(5, "UNPROVEN")
+        ),
+        format!(
+            "Rows by decision, {} rows: {} defer, {} retire, {} keep.",
+            all.len() - 1,
+            tally(7, "defer"),
+            tally(7, "retire"),
+            tally(7, "keep")
+        ),
+        "Seats on the whole question, ten seats: 1 retire, 8 defer, 1 keep.".to_string(),
+        "Recorded on #869 as the decision of this ticket.".to_string(),
+    ] {
+        assert!(
+            text.lines().any(|have| have == line),
+            "decision.md has no line: {line}"
+        );
+    }
     for heading in [
         "## Alternatives",
         "## What the panel disagreed about",
