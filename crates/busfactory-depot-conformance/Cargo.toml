@@ -1,0 +1,16 @@
+[package]
+name = "busfactory-depot-conformance"
+description = "the conformance and chaos suite every depot driver has to pass"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+busfactory-depot-core.workspace = true
+async-trait = "0.1"
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }

@@ -590,6 +590,7 @@ dependencies = [
  "bollard",
  "busfactory-control",
  "busfactory-core",
+ "busfactory-depot-conformance",
  "busfactory-depot-core",
  "busfactory-mcp",
  "busfactory-rigyard-journal",
@@ -628,10 +629,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "busfactory-depot-conformance"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "busfactory-depot-core",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "busfactory-depot-core"
 version = "0.4.2"
 dependencies = [
  "async-trait",
+ "busfactory-depot-conformance",
  "hmac 0.12.1",
  "ignore",
  "regex",

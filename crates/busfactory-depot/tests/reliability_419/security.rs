@@ -9,8 +9,8 @@ use busfactory_depot_core::report::{RUNNER_API, TRIP_ENV};
 use busfactory_depot_core::{PassengerState, TicketId, TripId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::chaos::Call;
 use super::{fleet, fleet_with, request, service, size, token, Fleet};
+use busfactory_depot_conformance::chaos::Call;
 
 /// One request with the target exactly as written, so no client library tidies the path first.
 async fn raw(

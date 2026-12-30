@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::{OutcomeKind, PassengerState};
 
-use super::chaos::Point;
 use super::invariants::History;
 use super::{fleet, operator, Fleet};
+use busfactory_depot_conformance::chaos::Point;
 
 /// Reconciles until a call hangs at `point`, then kills the coordinator there.
 async fn die_at(fleet: Fleet, point: Point) -> Fleet {
