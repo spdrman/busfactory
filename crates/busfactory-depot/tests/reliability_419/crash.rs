@@ -1,5 +1,3 @@
-//! The coordinator dies at each side effect and a new one opens the same journal and fleet.
-
 use std::collections::BTreeSet;
 
 use busfactory_depot_core::driver::Driver;
@@ -9,7 +7,6 @@ use super::invariants::History;
 use super::{fleet, operator, Fleet};
 use busfactory_depot_conformance::chaos::Point;
 
-/// Reconciles until a call hangs at `point`, then kills the coordinator there.
 async fn die_at(fleet: Fleet, point: Point) -> Fleet {
     fleet.chaos.hang_at(Some(point));
     let coordinator = fleet.coordinator.clone();
@@ -135,7 +132,6 @@ async fn one_service_that_will_not_go_does_not_stop_the_queue() {
     let second = fleet.submit("b");
     fleet.tick(3).await;
     assert_eq!(fleet.state(second), PassengerState::Running);
-    // Once it can go, it goes.
     fleet.chaos.refuse_removal_of(None);
     fleet.clock.advance(61_000);
     fleet.tick(2).await;
