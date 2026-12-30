@@ -855,6 +855,8 @@ dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
  "busfactory-rigyard-launch",
+ "busfactory-rigyard-offrig",
+ "busfactory-rigyard-trust",
  "clap",
  "crossterm",
  "nix 0.31.3",

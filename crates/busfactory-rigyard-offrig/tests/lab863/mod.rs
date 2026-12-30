@@ -93,6 +93,7 @@ fn open_adapter(dir: &Path, names: Vec<String>) -> Adapter {
             allow_paths: vec!["**".into()],
             ..Policy::default()
         },
+        verify_outputs: false,
     }
 }
 

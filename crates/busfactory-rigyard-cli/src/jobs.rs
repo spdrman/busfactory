@@ -104,9 +104,9 @@ pub fn resolve(state: &State, text: &str) -> Res<Uuid> {
     }
 }
 
-pub fn submit(state: &mut State, spec: &SubmitSpec) -> Res<(JobView, bool)> {
+pub fn job_of(spec: &SubmitSpec) -> Job {
     let job_id = Uuid::now_v7();
-    let job = Job {
+    Job {
         schema_version: SchemaVersion::CURRENT,
         job_id,
         idempotency_key: spec
@@ -163,7 +163,12 @@ pub fn submit(state: &mut State, spec: &SubmitSpec) -> Res<(JobView, bool)> {
         },
         priority: spec.priority,
         imported_from: None,
-    };
+    }
+}
+
+pub fn submit(state: &mut State, spec: &SubmitSpec) -> Res<(JobView, bool)> {
+    let job = job_of(spec);
+    let job_id = job.job_id;
     let submitted = state.journal.submit(&job)?;
     if submitted.created {
         state.probe_local()?;

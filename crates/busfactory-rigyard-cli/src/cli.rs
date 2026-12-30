@@ -17,7 +17,7 @@ use crate::jobs::{self, SubmitSpec};
 use crate::state::State;
 use crate::tui::{self, Theme};
 use crate::view::{job_view, overview, JobView, Overview};
-use crate::{doctor, mcp, route};
+use crate::{doctor, mcp, remote, route};
 
 #[derive(Parser)]
 #[command(
@@ -391,7 +391,11 @@ pub fn main_code(args: Vec<OsString>) -> i32 {
             }
             Command::Run(work) => {
                 let mut state = State::open()?;
-                run_foreground(&mut state, &spec_of(&work)?, work.min_level)
+                let spec = spec_of(&work)?;
+                match remote::load(spec.host.as_deref())? {
+                    Some(config) => remote::run(&mut state, &spec, &config),
+                    None => run_foreground(&mut state, &spec, work.min_level),
+                }
             }
             Command::Drive { job, min_level } => {
                 let mut state = State::open()?;

@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use busfactory_rigyard_admission::model::{Admitted, Tick};
 use busfactory_rigyard_admission::Ledger;
-use busfactory_rigyard_journal::schema::{DispatchIntent, Job, Target, TargetKind};
+use busfactory_rigyard_journal::schema::{Digest, DispatchIntent, Job, Target, TargetKind};
 use busfactory_rigyard_trust::policy::Policy;
 use busfactory_rigyard_trust::redact::{credential_name, Redactor};
 use busfactory_rigyard_trust::stage::{self, Staged};
 use busfactory_rigyard_trust::writeback::{self, Applied};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::lifecycle::State;
@@ -231,7 +231,11 @@ pub enum Error {
     Trust(#[from] busfactory_rigyard_trust::Refusal),
     #[error("write-back waits for a settled attempt, this one is {}", .0.as_str())]
     NotSettled(State),
+    #[error("the rig's own digests do not match what came back, nothing was applied: {}", .0.join(", "))]
+    Incomplete(Vec<String>),
 }
+
+pub const OUTPUTS: &str = ".rigyard-outputs.sha256";
 
 pub struct Dispatched {
     pub state: State,
@@ -247,6 +251,7 @@ pub struct Adapter {
     pub rigs: Vec<RigEntry>,
     pub work: PathBuf,
     pub policy: Policy,
+    pub verify_outputs: bool,
 }
 
 struct Plan {
@@ -378,6 +383,16 @@ impl Adapter {
             ));
         }
         args.push("--".into());
+        if self.verify_outputs {
+            let tree = format!(
+                "find . \\( -name .git -o -name target -o -name node_modules \\) -prune -o -type f ! -name '{OUTPUTS}*'"
+            );
+            args.extend(["sh".to_owned(), "-c".to_owned()]);
+            args.push(format!(
+                "\"$@\"; rigyard_code=$?; {tree} -exec touch -t 203801010000 {{}} + >/dev/null 2>&1; {tree} -exec sha256sum {{}} + > {OUTPUTS}.part 2>/dev/null; mv {OUTPUTS}.part {OUTPUTS}; exit $rigyard_code"
+            ));
+            args.push("rigyard-run".to_owned());
+        }
         args.extend(job.command.argv.iter().cloned());
         Ok(Plan {
             rig,
@@ -512,6 +527,8 @@ impl Adapter {
         };
         let manifest = serde_json::to_vec(&staged).map_err(|e| Error::Os(e.to_string()))?;
         fs::write(dir.join("staged.json"), manifest).map_err(|e| Error::Os(e.to_string()))?;
+        fs::write(dir.join("cwd"), plan.relative.to_string_lossy().as_bytes())
+            .map_err(|e| Error::Os(e.to_string()))?;
         let log = |name: &str| {
             OpenOptions::new()
                 .create(true)
@@ -568,6 +585,35 @@ impl Adapter {
             .map_err(|e| Error::Os(format!("no staged directory for attempt {attempt_id}: {e}")))?;
         let staged: Staged =
             serde_json::from_slice(&manifest).map_err(|e| Error::Os(e.to_string()))?;
+        if self.verify_outputs {
+            let relative = fs::read_to_string(dir.join("cwd")).unwrap_or_default();
+            let listing = dir.join("stage").join(&relative).join(OUTPUTS);
+            let Ok(listed) = fs::read_to_string(&listing) else {
+                return Err(Error::Incomplete(vec![OUTPUTS.to_owned()]));
+            };
+            let mut missing = Vec::new();
+            for line in listed.lines() {
+                let Some((hex, path)) = line.split_once("  ") else {
+                    missing.push(line.to_owned());
+                    continue;
+                };
+                let path = Path::new(&relative).join(path.strip_prefix("./").unwrap_or(path));
+                let path = path.to_string_lossy().into_owned();
+                if !staged.entries.iter().any(|entry| entry.path == path) {
+                    continue;
+                }
+                let arrived = fs::read(dir.join("stage").join(&path)).is_ok_and(|bytes| {
+                    Digest::of(&bytes).as_str().strip_prefix("sha256:") == Some(hex)
+                });
+                if !arrived {
+                    missing.push(path);
+                }
+            }
+            if !missing.is_empty() {
+                return Err(Error::Incomplete(missing));
+            }
+            fs::remove_file(&listing).map_err(|e| Error::Os(e.to_string()))?;
+        }
         let changes = writeback::diff(&dir.join("stage"), &staged, &self.policy)?;
         Ok(writeback::apply(
             root,
