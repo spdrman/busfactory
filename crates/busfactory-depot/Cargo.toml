@@ -52,6 +52,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 
 [dev-dependencies]
 busfactory-core.workspace = true
+busfactory-depot-conformance = { path = "../busfactory-depot-conformance" }
 busfactory-rigyard-journal = { path = "../busfactory-rigyard-journal", features = ["depot-import"] }
 hmac = "0.12"
 rustix = { version = "1", default-features = false, features = ["std", "stdio"] }

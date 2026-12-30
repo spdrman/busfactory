@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 
+use crate::api::ParcelInfo;
 use crate::bus::{Availability, BusInfo, Platform};
 use crate::clock::{Clock, FakeClock};
 use crate::driver::{
@@ -10,12 +11,14 @@ use crate::driver::{
     FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
     TaskState, CONTRACT,
 };
-use crate::report::{LogChunk, LogStream};
+use crate::report::{FinalReport, LogChunk, LogStream, Termination};
 use crate::resources::ResourceRequest;
+use sha2::{Digest, Sha256};
 
 pub struct FakeDriver {
     clock: Arc<FakeClock>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    caps: Capabilities,
 }
 
 #[derive(Default)]
@@ -47,6 +50,12 @@ struct State {
     doubtful: BTreeMap<String, Vec<String>>,
     foreign: Vec<(String, Vec<String>, Vec<String>)>,
     labels_dropped: Vec<String>,
+    owning: Option<String>,
+    created: BTreeMap<String, usize>,
+    ended: BTreeMap<String, FinalReport>,
+    spool_full: bool,
+    tracking: bool,
+    residue: BTreeSet<String>,
 }
 
 struct Service {
@@ -57,9 +66,52 @@ struct Service {
     oom: Option<bool>,
     logs: Vec<LogChunk>,
     assigned_gpus: Vec<String>,
+    started_ms: u64,
+    finished_ms: u64,
+    termination: Termination,
+    signal: Option<i32>,
+    lost_logs: bool,
+    parcels: Vec<ParcelInfo>,
+    missing: Vec<String>,
+}
+
+impl Service {
+    fn report(&self) -> Option<FinalReport> {
+        matches!(self.task, TaskState::Complete | TaskState::Failed).then(|| FinalReport {
+            ticket_id: self.spec.ticket_id,
+            trip_id: self.spec.trip_id,
+            termination: self.termination,
+            command_exit_code: (self.termination == Termination::Exited)
+                .then_some(self.exit_code)
+                .flatten(),
+            signal: self.signal,
+            started_at_ms: self.started_ms,
+            finished_at_ms: self.finished_ms,
+            last_log_seq: self.logs.len() as u64,
+            logs_truncated: self.lost_logs,
+            parcels: self.parcels.clone(),
+            missing_parcels: self.missing.clone(),
+            oom_killed: false,
+            peak_memory_bytes: None,
+            peak_anon_bytes: None,
+            cpu_usec: None,
+            memory_stall_percent: None,
+            refault_bytes: None,
+            message: None,
+            collection_error: None,
+            cache: None,
+            keep: None,
+        })
+    }
 }
 
 impl State {
+    fn owns(&self, spec: &Launch) -> bool {
+        self.owning
+            .as_deref()
+            .is_none_or(|fleet| fleet == spec.fleet)
+    }
+
     fn reserved(&self, bus: &str) -> ResourceRequest {
         self.services
             .values()
@@ -155,8 +207,122 @@ impl FakeDriver {
     pub fn new(clock: Arc<FakeClock>) -> Self {
         Self {
             clock,
-            state: Mutex::new(State::default()),
+            state: Arc::new(Mutex::new(State::default())),
+            caps: Capabilities {
+                contract: CONTRACT,
+                delivery: Delivery::Runner,
+                own_queue: true,
+                bus_gate: true,
+                reports_reservations: true,
+                gpus: true,
+                sidecars: false,
+                volumes: true,
+                secret_files: true,
+                hard_limits: true,
+                nested_engine: false,
+                quiet_host: false,
+                outlives_driver: true,
+            },
         }
+    }
+
+    pub fn owning(self, fleet: &str) -> Self {
+        self.lock().owning = Some(fleet.to_string());
+        self
+    }
+
+    pub fn tracking_residue(self) -> Self {
+        self.lock().tracking = true;
+        self
+    }
+
+    pub fn with_capabilities(mut self, caps: Capabilities) -> Self {
+        self.caps = caps;
+        self
+    }
+
+    pub fn rebuilt(&self) -> Self {
+        self.lock().doubtful.clear();
+        Self {
+            clock: self.clock.clone(),
+            state: self.state.clone(),
+            caps: self.caps,
+        }
+    }
+
+    pub fn plant_foreign_job(&self, spec: &Launch) {
+        let now = self.clock.now_ms();
+        self.lock().services.insert(
+            spec.name(),
+            Service::new(spec.clone(), TaskState::Running, now),
+        );
+    }
+
+    pub fn side_effects_of(&self, name: &str) -> usize {
+        self.lock().created.get(name).copied().unwrap_or(0)
+    }
+
+    pub fn is_running(&self, name: &str) -> bool {
+        self.lock()
+            .services
+            .get(name)
+            .is_some_and(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+    }
+
+    pub fn final_report(&self, name: &str) -> Option<FinalReport> {
+        let state = self.lock();
+        match state.services.get(name) {
+            Some(s) => s.report(),
+            None => state.ended.get(name).cloned(),
+        }
+    }
+
+    pub fn finish_signalled(&self, name: &str, signal: i32) {
+        let now = self.clock.now_ms();
+        let mut state = self.lock();
+        if let Some(s) = state.services.get_mut(name) {
+            s.task = TaskState::Failed;
+            s.exit_code = None;
+            s.termination = Termination::Signalled;
+            s.signal = Some(signal);
+            s.finished_ms = now;
+        }
+        state.place();
+    }
+
+    pub fn produce(&self, name: &str, files: &[(&str, &[u8])], unmatched: &[&str]) {
+        if let Some(s) = self.lock().services.get_mut(name) {
+            s.parcels = files
+                .iter()
+                .map(|(path, bytes)| {
+                    let sha256: String = Sha256::digest(bytes)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    ParcelInfo {
+                        id: sha256.clone(),
+                        name: (*path).to_string(),
+                        size: bytes.len() as u64,
+                        sha256,
+                    }
+                })
+                .collect();
+            s.missing = unmatched.iter().map(|p| (*p).to_string()).collect();
+        }
+    }
+
+    pub fn residue(&self) -> Vec<String> {
+        self.lock().residue.iter().cloned().collect()
+    }
+
+    pub fn records(&self) -> String {
+        let state = self.lock();
+        let specs: Vec<&Launch> = state.services.values().map(|s| &s.spec).collect();
+        format!("{specs:?} {:?}", state.ended)
+    }
+
+    pub fn set_spool_full(&self, full: bool) {
+        self.lock().spool_full = full;
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -181,6 +347,23 @@ impl FakeDriver {
     fn up(&self) -> Result<MutexGuard<'_, State>, DriverError> {
         let mut state = self.lock();
         state.calls += 1;
+        let now = self.clock.now_ms();
+        let mut expired = false;
+        for s in state.services.values_mut() {
+            let due = s
+                .spec
+                .deadline_ms
+                .is_some_and(|d| now >= s.started_ms.saturating_add(d));
+            if due && matches!(s.task, TaskState::Starting | TaskState::Running) {
+                s.task = TaskState::Failed;
+                s.termination = Termination::TimedOut;
+                s.finished_ms = now;
+                expired = true;
+            }
+        }
+        if expired {
+            state.place();
+        }
         if state.unavailable {
             return Err(DriverError::new(
                 DriverErrorKind::Unavailable,
@@ -429,6 +612,7 @@ impl FakeDriver {
     }
 
     pub fn finish(&self, name: &str, exit_code: i32) {
+        let now = self.clock.now_ms();
         let mut state = self.lock();
         if let Some(s) = state.services.get_mut(name) {
             s.task = if exit_code == 0 {
@@ -437,6 +621,8 @@ impl FakeDriver {
                 TaskState::Failed
             };
             s.exit_code = Some(exit_code);
+            s.termination = Termination::Exited;
+            s.finished_ms = now;
         }
         state.place();
     }
@@ -451,15 +637,46 @@ impl FakeDriver {
     }
 
     pub fn push_log(&self, name: &str, data: &str) {
+        self.push_stream(name, LogStream::Stdout, data);
+    }
+
+    pub fn push_stream(&self, name: &str, stream: LogStream, data: &str) {
         let at_ms = self.clock.now_ms();
-        if let Some(s) = self.lock().services.get_mut(name) {
+        let mut state = self.lock();
+        let full = state.spool_full;
+        if let Some(s) = state.services.get_mut(name) {
+            if full {
+                s.lost_logs = true;
+                return;
+            }
             let seq = s.logs.len() as u64 + 1;
             s.logs.push(LogChunk {
                 seq,
-                stream: LogStream::Stdout,
+                stream,
                 data: data.into(),
                 at_ms,
             });
+        }
+    }
+}
+
+impl Service {
+    fn new(spec: Launch, task: TaskState, now: u64) -> Self {
+        Self {
+            spec,
+            task,
+            bus: None,
+            exit_code: None,
+            oom: None,
+            logs: Vec::new(),
+            assigned_gpus: Vec::new(),
+            started_ms: now,
+            finished_ms: 0,
+            termination: Termination::Exited,
+            signal: None,
+            lost_logs: false,
+            parcels: Vec::new(),
+            missing: Vec::new(),
         }
     }
 }
@@ -485,21 +702,7 @@ impl FakeDriver {
 #[async_trait]
 impl Driver for FakeDriver {
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            contract: CONTRACT,
-            delivery: Delivery::Runner,
-            own_queue: true,
-            bus_gate: true,
-            reports_reservations: true,
-            gpus: true,
-            sidecars: false,
-            volumes: true,
-            secret_files: true,
-            hard_limits: true,
-            nested_engine: false,
-            quiet_host: false,
-            outlives_driver: true,
-        }
+        self.caps
     }
 
     async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
@@ -547,6 +750,7 @@ impl Driver for FakeDriver {
             services: state
                 .services
                 .iter()
+                .filter(|(_, s)| state.owns(&s.spec))
                 .map(|(n, s)| State::observe(n, s))
                 .collect(),
         })
@@ -554,6 +758,24 @@ impl Driver for FakeDriver {
 
     async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
         let mut state = self.up()?;
+        let caps = self.caps;
+        let lacks = if spec.gpus > 0 && !caps.gpus {
+            Some("gpus")
+        } else if !spec.caches.is_empty() && !caps.volumes {
+            Some("volumes")
+        } else if !spec.secrets.is_empty() && !caps.secret_files {
+            Some("secret_files")
+        } else if spec.bus.is_none() && !caps.own_queue {
+            Some("a named bus")
+        } else {
+            None
+        };
+        if let Some(what) = lacks {
+            return Err(DriverError::new(
+                DriverErrorKind::Rejected,
+                format!("this driver cannot run a job that needs {what}"),
+            ));
+        }
         let fail = state.next_create.take();
         if let Some(kind) = fail.filter(|k| *k != DriverErrorKind::Ambiguous) {
             return Err(DriverError::new(kind, "injected create failure"));
@@ -566,17 +788,24 @@ impl Driver for FakeDriver {
             ));
         }
         state.creates += 1;
+        *state.created.entry(name.clone()).or_default() += 1;
+        if state.tracking {
+            let held = [format!("container:{name}"), format!("process:{name}")]
+                .into_iter()
+                .chain(
+                    spec.secrets
+                        .iter()
+                        .map(|s| format!("secret:{name}:{}", s.secret)),
+                )
+                .chain(spec.caches.iter().map(|c| format!("cache:{}", c.volume)))
+                .chain([format!("volume:depot-work-{}", spec.ticket_id.0.simple())])
+                .chain((caps.delivery == Delivery::Driver).then(|| format!("stage:{name}")));
+            state.residue.extend(held);
+        }
+        let now = self.clock.now_ms();
         state.services.insert(
             name,
-            Service {
-                spec: spec.clone(),
-                task: TaskState::Pending(PendingReason::Other),
-                bus: None,
-                exit_code: None,
-                oom: None,
-                logs: Vec::new(),
-                assigned_gpus: Vec::new(),
-            },
+            Service::new(spec.clone(), TaskState::Pending(PendingReason::Other), now),
         );
         state.place();
         match fail {
@@ -609,6 +838,7 @@ impl Driver for FakeDriver {
         if state.container_removal_refused {
             return Err(DriverError::new(DriverErrorKind::Rejected, "refused"));
         }
+        state.residue.remove(container);
         state
             .removed_containers
             .push((bus.into(), container.into()));
@@ -617,18 +847,22 @@ impl Driver for FakeDriver {
     }
 
     async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
-        Ok(self
-            .up()?
-            .services
-            .get(name)
-            .map(|s| State::observe(name, s)))
+        let state = self.up()?;
+        match state.services.get(name) {
+            Some(s) if !state.owns(&s.spec) => Err(DriverError::new(
+                DriverErrorKind::NotOwned,
+                format!("{name} belongs to another fleet"),
+            )),
+            found => Ok(found.map(|s| State::observe(name, s))),
+        }
     }
 
     async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
-        Ok(self
-            .up()?
+        let state = self.up()?;
+        Ok(state
             .services
             .iter()
+            .filter(|(_, s)| state.owns(&s.spec))
             .map(|(n, s)| State::observe(n, s))
             .collect())
     }
@@ -702,6 +936,16 @@ impl Driver for FakeDriver {
         let halt = {
             let mut state = self.up()?;
             state.removals += 1;
+            if state
+                .services
+                .get(name)
+                .is_some_and(|s| !state.owns(&s.spec))
+            {
+                return Err(DriverError::new(
+                    DriverErrorKind::NotOwned,
+                    format!("{name} belongs to another fleet"),
+                ));
+            }
             if state.removals_fail {
                 return Err(DriverError::new(
                     DriverErrorKind::Unavailable,
@@ -730,7 +974,27 @@ impl Driver for FakeDriver {
             if !away.is_empty() {
                 state.doubtful.insert(name.to_string(), away);
             }
-            state.services.remove(name);
+            if let Some(gone) = state.services.remove(name) {
+                if let Some(report) = gone.report() {
+                    state.ended.insert(name.to_string(), report);
+                }
+                if state.tracking {
+                    state.residue.retain(|held| {
+                        ![
+                            format!("container:{name}"),
+                            format!("process:{name}"),
+                            format!("stage:{name}"),
+                        ]
+                        .contains(held)
+                            && !held.starts_with(&format!("secret:{name}:"))
+                    });
+                    state.leftovers.push(Leftover {
+                        service: name.to_string(),
+                        bus: gone.bus.clone().unwrap_or_default(),
+                        container: format!("volume:depot-work-{}", gone.spec.ticket_id.0.simple()),
+                    });
+                }
+            }
             state.place();
             let unconfirmed = state
                 .doubtful
