@@ -400,12 +400,10 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                 {
                     let cards = gpu_image
                         .as_ref()
-                        .map(|image| crate::gpu_probe::DockerCards {
-                            image: image.clone(),
-                        });
+                        .and_then(|image| crate::drivers::card_query(image));
                     let gpu = cards
                         .as_ref()
-                        .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
+                        .map(|c| (c.as_ref(), *gpu_expect));
                     return probe(&client, bus, Path::new("/proc"), *interval, *once, gpu).await;
                 }
                 if let Action::Restart { reason } = &action {

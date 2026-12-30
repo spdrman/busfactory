@@ -27,6 +27,8 @@ use busfactory_depot_core::driver::{
     FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
     TaskState, CONTRACT, GPU_RESOURCE, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
 };
+use crate::drivers::FleetService;
+use crate::pass_waits::Waiting;
 use busfactory_depot_core::report::{LogChunk, LogStream};
 use busfactory_depot_core::{Arch, Availability, BusInfo, Gpus, Platform, ResourceRequest};
 use futures_util::StreamExt;
@@ -70,51 +72,6 @@ pub struct SwarmDriver {
     pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
     declared: Capabilities,
-}
-
-#[derive(Default)]
-pub struct PassWaits {
-    open: usize,
-    since: Option<std::time::Instant>,
-    total: Duration,
-}
-
-impl PassWaits {
-    pub fn total(&self) -> Duration {
-        self.total + self.since.map_or(Duration::ZERO, |since| since.elapsed())
-    }
-}
-
-tokio::task_local! {
-    pub static PASS_WAITS: Arc<Mutex<PassWaits>>;
-}
-
-struct Waiting(Option<Arc<Mutex<PassWaits>>>);
-
-impl Waiting {
-    fn start() -> Self {
-        let waits = PASS_WAITS.try_with(Arc::clone).ok();
-        if let Some(waits) = &waits {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open += 1;
-            waits.since.get_or_insert_with(std::time::Instant::now);
-        }
-        Self(waits)
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        if let Some(waits) = &self.0 {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open -= 1;
-            if waits.open == 0 {
-                if let Some(since) = waits.since.take() {
-                    waits.total += since.elapsed();
-                }
-            }
-        }
-    }
 }
 
 type Writing = tokio::sync::watch::Receiver<Option<Result<(), Arc<Error>>>>;
@@ -176,7 +133,7 @@ impl Slot {
     }
 }
 
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
+const STOP_GRACE: Duration = Duration::from_secs(120);
 
 struct Stopping {
     since: tokio::time::Instant,
@@ -424,13 +381,6 @@ pub fn held_back(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FleetService {
-    pub name: String,
-    pub running: u32,
-    pub failed: Vec<String>,
-}
-
 impl SwarmDriver {
     /// Nothing is contacted until the first call, so a manager that is down at start-up only makes
     /// the fleet unhealthy.
@@ -464,6 +414,7 @@ impl SwarmDriver {
             placement_wait: Mutex::default(),
             declared: Capabilities {
                 contract: CONTRACT,
+                stop_grace_ms: STOP_GRACE.as_millis() as u64,
                 delivery: Delivery::Runner,
                 own_queue: true,
                 bus_gate: true,

@@ -1,12 +1,19 @@
+#[cfg(feature = "driver-swarm")]
 use std::time::Duration;
 
 use async_trait::async_trait;
+#[cfg(feature = "driver-swarm")]
 use bollard::container::LogOutput;
+#[cfg(feature = "driver-swarm")]
 use bollard::models::{ContainerCreateBody, DeviceRequest, HostConfig};
+#[cfg(feature = "driver-swarm")]
 use bollard::query_parameters::{LogsOptionsBuilder, RemoveContainerOptionsBuilder};
+#[cfg(feature = "driver-swarm")]
 use bollard::Docker;
+#[cfg(feature = "driver-swarm")]
 use futures_util::StreamExt;
 
+#[cfg(feature = "driver-swarm")]
 const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[async_trait]
@@ -14,6 +21,7 @@ pub trait CardQuery: Send + Sync {
     async fn list(&self) -> Result<String, String>;
 }
 
+#[cfg(feature = "driver-swarm")]
 pub struct DockerCards {
     pub image: String,
 }
@@ -22,6 +30,7 @@ pub fn is_timeout(error: &str) -> bool {
     error.contains("no answer in") || error.contains("Timeout error")
 }
 
+#[cfg(feature = "driver-swarm")]
 fn first_line(said: &str) -> &str {
     said.lines()
         .map(str::trim)
@@ -29,6 +38,7 @@ fn first_line(said: &str) -> &str {
         .unwrap_or("no output")
 }
 
+#[cfg(feature = "driver-swarm")]
 pub async fn run_container(
     docker: &Docker,
     body: ContainerCreateBody,
@@ -47,6 +57,7 @@ pub async fn run_container(
     outcome
 }
 
+#[cfg(feature = "driver-swarm")]
 async fn finish(docker: &Docker, id: &str, what: &str) -> Result<String, String> {
     docker
         .start_container(id, None)
@@ -83,6 +94,7 @@ async fn finish(docker: &Docker, id: &str, what: &str) -> Result<String, String>
     Err(format!("{what} failed: {}", first_line(said)))
 }
 
+#[cfg(feature = "driver-swarm")]
 impl DockerCards {
     async fn run(&self, docker: &Docker) -> Result<String, String> {
         let body = ContainerCreateBody {
@@ -102,6 +114,7 @@ impl DockerCards {
     }
 }
 
+#[cfg(feature = "driver-swarm")]
 #[async_trait]
 impl CardQuery for DockerCards {
     async fn list(&self) -> Result<String, String> {
