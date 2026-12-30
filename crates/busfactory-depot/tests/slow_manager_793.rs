@@ -150,7 +150,7 @@ async fn the_age_of_an_answer_counts_from_when_its_read_started_776() {
     assert!(swarm.buses().await.is_err());
     tokio::time::sleep(Duration::from_millis(450)).await;
     swarm.buses().await.unwrap();
-    let stale = swarm.stale_reads();
+    let stale = swarm.readings().stale_reads;
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].1 >= 600, "{stale:?}");
 }

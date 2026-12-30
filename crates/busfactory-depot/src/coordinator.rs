@@ -1,7 +1,3 @@
-//! The one active coordinator of a fleet (#412). It journals what it is about to do before it does
-//! it, and then only moves a passenger on what the [`Driver`] shows: nothing is ever run locally, and
-//! nothing whose outcome is unknown is run again unless somebody asks.
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -2970,6 +2966,7 @@ impl Coordinator {
         let waiting = std::time::Instant::now();
         let _one = self.tick.lock().await;
         timings.push((Phase::Lock, elapsed_ms(waiting)));
+        self.backend.take_slowest_call();
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
         let asked = std::time::Instant::now();
