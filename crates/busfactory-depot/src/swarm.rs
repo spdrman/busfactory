@@ -1,9 +1,3 @@
-//! The Docker Swarm [`Driver`] (#413): one `replicated-job` service per trip, and a task state
-//! that is only as certain as what the manager can actually see (ADR-I-001).
-//!
-//! Nothing here updates a service, since an update runs a finished passenger again. Only services
-//! carrying this fleet's labels are ever read or removed.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1319,8 +1313,6 @@ impl SwarmDriver {
             .collect()
     }
 
-    /// Every bus as [`Driver::buses`] reports it, with why the ineligible ones are not
-    /// eligible, for `doctor` (#414).
     pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, DriverError> {
         let docker = self.docker().await?;
         let (buses, _) = self
@@ -1641,18 +1633,18 @@ impl SwarmDriver {
             .map_err(|e| failed(DriverErrorKind::Rejected, "ask the registry", &e))
     }
 
-    pub fn calls(&self) -> u64 {
+    fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
     }
 
-    pub fn placement_wait(&self) -> Option<String> {
+    fn placement_wait(&self) -> Option<String> {
         self.placement_wait
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub fn stale_reads(&self) -> Vec<(String, u64)> {
+    fn stale_reads(&self) -> Vec<(String, u64)> {
         let mut stale: Vec<(String, u64)> = self
             .stale
             .lock()
@@ -1670,18 +1662,11 @@ impl SwarmDriver {
         stale
     }
 
-    pub fn not_yet_listed(&self) -> HashSet<String> {
+    fn not_yet_listed(&self) -> HashSet<String> {
         self.not_yet_listed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    pub fn take_slowest_call(&self) -> Option<(String, u64)> {
-        self.slowest_call
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
     }
 
     async fn read_logs(
@@ -1781,6 +1766,13 @@ impl Driver for SwarmDriver {
         }
     }
 
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.slowest_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
     fn readings(&self) -> Health {
         Health {
             calls: self.calls(),
@@ -1807,7 +1799,6 @@ impl Driver for SwarmDriver {
     }
 
     async fn health(&self) -> Result<String, DriverError> {
-        self.take_slowest_call();
         let docker = self.docker().await?;
         self.kick("nodes", docker, fetch_nodes);
         self.kick("services", docker, fetch_services);
@@ -2230,8 +2221,6 @@ impl Driver for SwarmDriver {
         Ok(self.read_logs(name, 4 << 20, Some(lines)).await?.0)
     }
 
-    /// Succeeds only once the manager has no task record left, which is when the container is
-    /// gone. Otherwise it says [`DriverErrorKind::Ambiguous`] and is asked again.
     async fn prepare(&self, image: &str, bus_id: &str) -> Result<Pull, DriverError> {
         let digest = image.rsplit(':').next().unwrap_or_default();
         let name = format!(

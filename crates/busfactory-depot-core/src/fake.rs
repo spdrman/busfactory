@@ -716,7 +716,6 @@ impl Driver for FakeDriver {
     }
 
     async fn health(&self) -> Result<String, DriverError> {
-        self.lock().slowest_call = None;
         self.lag("health");
         self.up().map(|_| "fake driver".to_string())
     }
@@ -901,6 +900,10 @@ impl Driver for FakeDriver {
             .map(|s| s.logs.as_slice())
             .unwrap_or_default();
         Ok(logs[logs.len().saturating_sub(lines as usize)..].to_vec())
+    }
+
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.lock().slowest_call.take()
     }
 
     fn readings(&self) -> Health {

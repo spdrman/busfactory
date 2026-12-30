@@ -117,3 +117,16 @@ fn the_driver_source_holds_no_word_of_any_one_executor_920() {
         assert!(!source.contains(word), "driver.rs mentions {word}");
     }
 }
+
+#[tokio::test]
+async fn a_health_check_outside_the_pass_leaves_the_slowest_call_alone_920() {
+    let fake = fake();
+    fake.delay("fleet_observation", std::time::Duration::from_millis(5));
+    fake.fleet().await.unwrap();
+    fake.health().await.unwrap();
+    let kept = fake.readings().slowest_call.map(|(call, _)| call);
+    assert_eq!(kept.as_deref(), Some("fleet_observation"));
+    let taken = fake.take_slowest_call().map(|(call, _)| call);
+    assert_eq!(taken.as_deref(), Some("fleet_observation"));
+    assert_eq!(fake.take_slowest_call(), None);
+}
