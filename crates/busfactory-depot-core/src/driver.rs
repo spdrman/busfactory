@@ -269,6 +269,10 @@ pub trait Driver: Send + Sync {
         Health::default()
     }
 
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        None
+    }
+
     async fn buses(&self) -> Result<Vec<BusInfo>, DriverError>;
 
     async fn other_coordinator_services(&self) -> Result<Vec<String>, DriverError> {
