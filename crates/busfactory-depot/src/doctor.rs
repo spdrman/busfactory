@@ -5,9 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{Backend, BackendError};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
+use busfactory_depot_core::driver::{Driver, DriverError};
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
@@ -16,7 +16,7 @@ use busfactory_depot_core::{
 use serde::Serialize;
 
 use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
-use crate::swarm::{FleetService, SwarmBackend};
+use crate::swarm::{FleetService, SwarmDriver};
 
 const PROBE: Duration = Duration::from_secs(15);
 
@@ -826,7 +826,7 @@ fn with_fix(mut c: Check, fix: String) -> Check {
     c
 }
 
-async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<T, String> {
+async fn timed<T>(ask: impl Future<Output = Result<T, DriverError>>) -> Result<T, String> {
     match tokio::time::timeout(PROBE, ask).await {
         Ok(answer) => answer.map_err(|e| e.message),
         Err(_) => Err(format!("no answer in {}s", PROBE.as_secs())),
@@ -1101,7 +1101,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
         }
     }
 
-    let swarm = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
+    let swarm = SwarmDriver::new(None, &config.fleet.name, &config.fleet.node_label)
         .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
         .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
         .with_bus_roles(config.bus_roles());
@@ -1126,7 +1126,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
     });
 
     if local.is_ok() {
-        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.leftovers()).await {
+        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.sweep()).await {
             for l in left {
                 checks.push(with_fix(
                     check(

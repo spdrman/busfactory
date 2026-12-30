@@ -4,8 +4,8 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::Driver;
 use serde_json::json;
 
 #[tokio::test]
@@ -29,8 +29,8 @@ async fn a_replaced_bus_gets_the_label_and_not_the_dead_one_with_its_hostname_74
         ..docker_api::Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    let _ = backend.restore_node_label("mars").await;
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    let _ = backend.gate_bus("mars", true).await;
     let updates: Vec<String> = api
         .lock()
         .unwrap()

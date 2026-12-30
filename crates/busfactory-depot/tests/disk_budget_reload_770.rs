@@ -6,7 +6,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::roster::RoleChange;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId,
 };
@@ -17,7 +17,7 @@ const DISPLAY_NAME: &str = "mercury";
 
 struct Rig {
     dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
@@ -31,7 +31,7 @@ fn config_text(state: &Path, table: &str) -> String {
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let bus: BusInfo = serde_json::from_value(serde_json::json!({
         "id": "bus-id-1",
         "hostname": HOSTNAME,

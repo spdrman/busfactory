@@ -9,10 +9,10 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::cli::DepotCli;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::roster::{BusChange, Standing};
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerState, TicketId};
 use busfactory_rigyard_journal::Journal;
 use clap::CommandFactory;
@@ -62,7 +62,7 @@ fn sha256(path: &Path) -> String {
 struct Yard {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Option<Arc<Coordinator>>,
     steps: Vec<String>,
 }
@@ -77,7 +77,7 @@ impl Yard {
         );
         std::fs::write(dir.path().join("config.toml"), config).unwrap();
         let clock = Arc::new(FakeClock::at(START));
-        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let backend = Arc::new(FakeDriver::new(clock.clone()));
         for bus in BUSES {
             backend.add_bus(bus, size(4, 8));
         }

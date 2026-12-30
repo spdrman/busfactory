@@ -3,10 +3,10 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::cli::{Action, DepotCli};
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec, TaskState};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, Launch, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId, TripId};
 use clap::Parser;
 
@@ -29,14 +29,14 @@ fn alice() -> Principal {
 struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for (id, total) in buses {
         backend.add_bus(id, *total);
     }
@@ -75,7 +75,7 @@ fn request(key: &str, cpus: u64, timeout_seconds: u64, priority: Option<&str>) -
 
 impl Fleet {
     async fn foreign(&self, cpus: u64) {
-        let other = ServiceSpec {
+        let other = Launch {
             fleet: "other".into(),
             ticket_id: TicketId::new(),
             trip_id: TripId::new(),
@@ -86,14 +86,17 @@ impl Fleet {
             resources: size(cpus, 2),
             pids_limit: 64,
             platform: Default::default(),
-            constraints: Vec::new(),
+            bus: None,
+            manifest: None,
+            blobs: None,
+            deadline_ms: None,
             secrets: Vec::new(),
             gpus: 0,
             caches: Vec::new(),
             binds: Vec::new(),
             reserve_memory_bytes: None,
         };
-        self.backend.create(&other).await.unwrap();
+        self.backend.launch(&other).await.unwrap();
     }
 
     fn submit(&self, key: &str, cpus: u64) -> TicketId {
@@ -302,14 +305,11 @@ async fn a_passenger_is_pinned_to_the_bus_depot_picked_for_it() {
         .backend
         .spec(&service_name("local", passenger, 1))
         .unwrap();
-    assert!(
-        spec.constraints.contains(&"node.id==roomy".to_string()),
-        "most room left, and Swarm may not move it: {:?}",
-        spec.constraints
+    assert_eq!(
+        spec.bus.as_deref(),
+        Some("roomy"),
+        "most room left, and the executor may not move it"
     );
-    assert!(spec
-        .constraints
-        .contains(&"node.labels.depot.enabled==true".to_string()));
     let status = fleet.coordinator.status(&alice(), passenger).unwrap();
     assert_eq!(status.trip.bus_id.as_deref(), Some("roomy"));
 }

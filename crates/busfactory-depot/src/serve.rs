@@ -8,7 +8,7 @@ use busfactory_depot_core::{DepotError, ErrorCode};
 use crate::auth::Tokens;
 use crate::coordinator::Coordinator;
 use crate::server;
-use crate::swarm::SwarmBackend;
+use crate::swarm::SwarmDriver;
 
 pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
     let config = DepotConfig::load(discover(config_flag).as_deref())?;
@@ -25,7 +25,7 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
         .map(|dir| PathBuf::from(dir).join(".depot-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
-        let backend = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
+        let backend = SwarmDriver::new(None, &config.fleet.name, &config.fleet.node_label)
             .with_reserve(config.server_reserve()?.unwrap_or_default())
             .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
             .with_bus_roles(config.bus_roles())

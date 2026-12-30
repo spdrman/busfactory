@@ -3,7 +3,7 @@ mod fleet_rig;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::roster::{BusChange, Standing};
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::PassengerState;
 use fleet_rig::{fleet, size, GIB};
 
@@ -35,7 +35,7 @@ async fn the_label_of_a_draining_bus_stays_while_a_list_older_than_its_create_hi
         .await
         .unwrap();
     let name = fleet.backend.list_owned().await.unwrap()[0].name.clone();
-    fleet.backend.remove(&name).await.unwrap();
+    fleet.backend.stop(&name).await.unwrap();
     fleet.backend.set_not_yet_listed(&[&name]);
     fleet.tick().await;
     fleet.tick().await;

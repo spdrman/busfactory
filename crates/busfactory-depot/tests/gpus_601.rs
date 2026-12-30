@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{Bus, DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     BusInfo, GpuProbe, PassengerRequest, PassengerState, ResourceRequest, TicketId,
 };
@@ -29,14 +29,14 @@ fn alice() -> Principal {
 struct Fleet {
     clock: Arc<FakeClock>,
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(buses: &[(&str, u32, u32)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     for (id, declared, advertised) in buses {
         backend.add_bus(id, size(8, 16));
@@ -106,7 +106,7 @@ impl Fleet {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn handed_over(&self, passenger: TicketId) -> Option<ServiceSpec> {
+    fn handed_over(&self, passenger: TicketId) -> Option<Launch> {
         self.backend.spec(&service_name("local", passenger, 1))
     }
 
@@ -124,7 +124,7 @@ async fn a_gpu_passenger_goes_to_the_bus_that_has_a_card_and_asks_swarm_for_it()
     assert_eq!(fleet.state(passenger), PassengerState::Running);
     let spec = fleet.handed_over(passenger).unwrap();
     assert_eq!(spec.gpus, 1);
-    assert!(spec.constraints.iter().any(|c| c == "node.id==mars"));
+    assert_eq!(spec.bus.as_deref(), Some("mars"));
 }
 
 #[tokio::test]

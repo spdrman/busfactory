@@ -6,7 +6,7 @@ use busfactory_depot::role_lease::RoleLeaseChange;
 use busfactory_depot::roster::RoleChange;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 
 const START_MS: u64 = 1_000_000;
 const FORTY_FIVE_MIN_MS: u64 = 45 * 60 * 1000;
@@ -33,7 +33,7 @@ fn open(state: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<Coordinator> {
     Coordinator::open(
         config,
         None,
-        Arc::new(FakeBackend::new(clock.clone())),
+        Arc::new(FakeDriver::new(clock.clone())),
         clock.clone(),
     )
     .unwrap()

@@ -5,7 +5,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::restart::record_intent;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 
 fn rig(text: &str) -> (tempfile::TempDir, std::path::PathBuf, Arc<Coordinator>) {
     let dir = tempfile::tempdir().unwrap();
@@ -17,7 +17,7 @@ fn rig(text: &str) -> (tempfile::TempDir, std::path::PathBuf, Arc<Coordinator>) 
     let coordinator = Coordinator::open(
         DepotConfig::parse(&text).unwrap(),
         None,
-        Arc::new(FakeBackend::new(clock.clone())),
+        Arc::new(FakeDriver::new(clock.clone())),
         clock,
     )
     .unwrap();

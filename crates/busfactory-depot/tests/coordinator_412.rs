@@ -7,11 +7,11 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{service_name, Backend, BackendErrorKind, TaskState};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, DriverErrorKind, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::luggage::{
     pack, EntryKind, LuggageManifest, ManifestEntry, PackOptions,
 };
@@ -25,7 +25,7 @@ const GIB: u64 = 1 << 30;
 struct Rig {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
@@ -45,7 +45,7 @@ fn config(dir: &std::path::Path) -> DepotConfig {
 
 fn open(
     config: DepotConfig,
-    backend: &Arc<FakeBackend>,
+    backend: &Arc<FakeDriver>,
     clock: &Arc<FakeClock>,
 ) -> Arc<Coordinator> {
     Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap()
@@ -55,7 +55,7 @@ fn open(
 fn rig_with(change: impl FnOnce(&mut DepotConfig)) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus("w1", resources(4, 8));
     let mut config = config(dir.path());
     change(&mut config);
@@ -197,7 +197,7 @@ async fn accepted_passengers_survive_a_restart_and_run_once() {
 
 #[tokio::test]
 async fn a_lost_create_response_is_adopted_and_a_create_that_never_happened_is_made() {
-    for kind in [BackendErrorKind::Ambiguous, BackendErrorKind::Unavailable] {
+    for kind in [DriverErrorKind::Ambiguous, DriverErrorKind::Unavailable] {
         let rig = rig();
         let passenger = rig.submit("a", 1);
         rig.backend.fail_next_create(kind);
@@ -217,7 +217,7 @@ async fn a_service_that_vanishes_is_unknown_and_only_an_acknowledged_retry_runs_
     let passenger = rig.submit("a", 1);
     rig.tick().await;
     rig.tick().await;
-    rig.backend.remove(&rig.name(passenger)).await.unwrap();
+    rig.backend.stop(&rig.name(passenger)).await.unwrap();
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(passenger), PassengerState::OutcomeUnknown);

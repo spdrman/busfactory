@@ -1,6 +1,6 @@
 use busfactory_depot_core::api::Reapable;
-use busfactory_depot_core::backend::{service_name, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP};
 use busfactory_depot_core::config::ReapMode;
+use busfactory_depot_core::driver::{service_name, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP};
 use busfactory_depot_core::{TicketId, TripId};
 
 use super::cleaning::{within, ReadLimit, BUS_CALL_TIMEOUT};

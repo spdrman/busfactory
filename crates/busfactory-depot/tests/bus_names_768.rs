@@ -114,7 +114,7 @@ async fn an_unknown_bus_is_answered_with_the_names_that_exist_768() {
 async fn a_bus_that_is_only_declared_in_the_config_is_found_in_any_case_768() {
     let dir = tempfile::tempdir().unwrap();
     let clock = std::sync::Arc::new(busfactory_depot_core::clock::FakeClock::at(1_000_000));
-    let backend = std::sync::Arc::new(busfactory_depot_core::fake::FakeBackend::new(clock.clone()));
+    let backend = std::sync::Arc::new(busfactory_depot_core::fake::FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.fleet.expected_buses = vec!["Colima".into()];

@@ -1,7 +1,7 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::backend::BackendErrorKind;
+use busfactory_depot_core::driver::DriverErrorKind;
 use busfactory_depot_core::{PassengerRequest, PassengerState};
 use rig::{request, rig_with, Rig, Trip};
 use rusqlite::Connection;
@@ -91,7 +91,7 @@ async fn an_out_of_memory_kill_marks_the_key_dirty_even_with_a_report_697() {
 #[tokio::test]
 async fn an_infrastructure_failure_marks_the_key_dirty_697() {
     let rig = keyed_rig().await;
-    rig.backend.fail_next_create(BackendErrorKind::Rejected);
+    rig.backend.fail_next_create(DriverErrorKind::Rejected);
     let passenger = rig
         .coordinator
         .submit(&rig::operator(), &keyed("one", json!({})))

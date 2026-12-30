@@ -153,7 +153,7 @@ async fn j598_a_fleet_without_runners_streams_the_engines_output_too() {
     let mut stream = open(&rig, &format!("passengers={passenger}")).await;
     let mut seen = String::new();
     read_until(&mut stream, &mut seen, "event: state").await;
-    let name = busfactory_depot_core::backend::service_name("local", passenger, 1);
+    let name = busfactory_depot_core::driver::service_name("local", passenger, 1);
     rig.backend.push_log(&name, "engine says hi\n");
     let ticks = async {
         loop {
@@ -189,7 +189,7 @@ async fn j598_a_change_wait_on_a_fleet_without_runners_sleeps_until_the_engine_h
         !waiter.is_finished(),
         "the wait woke by itself on a quiet fleet"
     );
-    let name = busfactory_depot_core::backend::service_name("local", passenger, 1);
+    let name = busfactory_depot_core::driver::service_name("local", passenger, 1);
     rig.backend.push_log(&name, "something\n");
     rig.tick().await;
     let woke = within("the wait", 5, &mut waiter).await.unwrap().unwrap();

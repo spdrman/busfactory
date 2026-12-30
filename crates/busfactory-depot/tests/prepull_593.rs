@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::Pull;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::Pull;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, PassengerRequest, PassengerState, Platform, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
@@ -16,14 +16,14 @@ fn reference(name: &str) -> String {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(buses: &[&str], images: &[(&str, Arch)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for id in buses {
         backend.add_bus(
             id,

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::{PassengerRequest, Platform};
@@ -55,7 +55,7 @@ async fn seven_second_gets(bus_url: bool) {
             toolchains: Vec::new(),
         },
     );
-    let swarm = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let swarm = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let c = Coordinator::open(config, None, Arc::new(swarm), Arc::new(SystemClock)).unwrap();
     for n in 0..60 {
         submit(&c, &format!("k{n}"));

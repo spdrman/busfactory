@@ -3,8 +3,8 @@
 
 use std::net::SocketAddr;
 
-use busfactory_depot_core::backend::{Backend, LABEL_TRIP};
 use busfactory_depot_core::client::DepotClient;
+use busfactory_depot_core::driver::{Driver, LABEL_TRIP};
 use busfactory_depot_core::report::{RUNNER_API, TRIP_ENV};
 use busfactory_depot_core::{PassengerState, TicketId, TripId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -253,7 +253,7 @@ async fn services_the_journal_does_not_know_are_never_removed() {
     let fleet = fleet_with(&[("a", size(4, 8))], |_| {});
     // Same fleet labels, but no passenger here: say, another state directory's.
     let stranger = service();
-    fleet.fake.create(&stranger).await.unwrap();
+    fleet.fake.launch(&stranger).await.unwrap();
     let passenger = fleet.submit("a");
     let name = fleet.name(passenger);
     fleet.tick(2).await;
@@ -277,7 +277,7 @@ async fn a_service_with_a_trip_nobody_made_is_left_alone() {
     let mut squatter = service();
     squatter.ticket_id = passenger;
     assert_eq!(squatter.name(), fleet.name(passenger));
-    fleet.fake.create(&squatter).await.unwrap();
+    fleet.fake.launch(&squatter).await.unwrap();
     fleet.tick(4).await;
     assert_eq!(fleet.state(passenger), PassengerState::InfrastructureFailed);
     assert!(fleet

@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::Driver;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, ResourceRequest, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
@@ -56,9 +56,9 @@ async fn a_removal_that_stopped_on_the_task_record_drops_the_work_volume_on_a_la
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
-    assert!(backend.remove(NAME).await.is_err());
+    assert!(backend.stop(NAME).await.is_err());
     assert!(engine.lock().unwrap().removed_volumes.is_empty());
 
     api.lock().unwrap().tasks.clear();
@@ -87,7 +87,7 @@ async fn a_restarted_coordinator_finds_the_work_volume_of_a_finished_passenger_a
         ..Api::default()
     }));
     let address = docker_api::serve(api).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
     assert_eq!(
@@ -112,7 +112,7 @@ async fn a_finished_volume_of_another_fleet_is_left_alone_697() {
         ..Api::default()
     }));
     let address = docker_api::serve(api).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
     assert_eq!(
@@ -132,7 +132,7 @@ async fn the_volumes_are_listed_before_the_services_so_a_passenger_starting_in_b
         ..Api::default()
     }));
     let address = docker_api::serve(both.clone()).await;
-    let backend = SwarmBackend::new(Some(address.clone()), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address.clone()), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), address)]);
     backend.settle_work_volumes().await.unwrap();
     let calls = both.lock().unwrap().calls.clone();
@@ -157,7 +157,7 @@ async fn an_engine_that_is_down_is_not_asked_again_on_every_pass_697() {
         ..Api::default()
     }));
     let address = docker_api::serve(api).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
     let asked = engine.lock().unwrap().calls.len();
@@ -177,7 +177,7 @@ async fn a_pass_with_nothing_pending_asks_the_engines_nothing_after_the_first_lo
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
     let asked = (
@@ -199,7 +199,7 @@ async fn a_pass_with_nothing_pending_asks_the_engines_nothing_after_the_first_lo
 async fn the_coordinator_settles_pending_work_volumes_on_its_passes_697() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {

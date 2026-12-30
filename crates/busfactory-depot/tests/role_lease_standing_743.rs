@@ -5,13 +5,13 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::role_lease::RoleLeaseChange;
 use busfactory_depot::roster::{BusChange, RoleChange, Standing};
-use busfactory_depot_core::backend::{
-    Backend, BackendError, BackendErrorKind, FleetObservation, ServiceObservation, ServiceSpec,
-};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
-use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::LogChunk;
+use busfactory_depot_core::driver::{
+    Capabilities, Driver, DriverError, DriverErrorKind, FleetObservation, Launch, LogPage,
+    Observation,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::BusInfo;
 use tokio::sync::Notify;
 
@@ -19,7 +19,7 @@ const START_MS: u64 = 1_000_000;
 const TEN_MIN_MS: u64 = 600_000;
 
 struct Labels {
-    inner: Arc<FakeBackend>,
+    inner: Arc<FakeDriver>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
     unreachable: Mutex<bool>,
@@ -27,14 +27,14 @@ struct Labels {
 }
 
 impl Labels {
-    async fn reach(&self) -> Result<(), BackendError> {
+    async fn reach(&self) -> Result<(), DriverError> {
         let gate = self.gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.notified().await;
         }
         if *self.unreachable.lock().unwrap() {
-            return Err(BackendError::new(
-                BackendErrorKind::Unavailable,
+            return Err(DriverError::new(
+                DriverErrorKind::Unavailable,
                 "the bus cannot be reached",
             ));
         }
@@ -43,42 +43,47 @@ impl Labels {
 }
 
 #[async_trait]
-impl Backend for Labels {
-    async fn health(&self) -> Result<String, BackendError> {
+impl Driver for Labels {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    async fn health(&self) -> Result<String, DriverError> {
         self.inner.health().await
     }
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(Vec::new())
     }
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         Ok(FleetObservation {
             buses: Vec::new(),
             services: self.inner.list_owned().await?,
         })
     }
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
+        self.inner.launch(spec).await
     }
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         self.inner.inspect(name).await
     }
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         self.inner.list_owned().await
     }
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        self.inner.output(name, after_seq, max_bytes).await
     }
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
+        self.inner.stop(name).await
     }
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
         self.reach().await?;
-        self.restored.lock().unwrap().push(hostname.to_owned());
-        Ok(())
-    }
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.reach().await?;
-        self.dropped.lock().unwrap().push(hostname.to_owned());
+        let seen = if open { &self.restored } else { &self.dropped };
+        seen.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
 }
@@ -96,7 +101,7 @@ fn open(state: &std::path::Path, clock: &Arc<FakeClock>) -> (Arc<Labels>, Arc<Co
     config.server.state_dir = state.to_path_buf();
     config.fleet.expected_buses = vec!["colima".into(), "MARS".into()];
     let backend = Arc::new(Labels {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         restored: Mutex::default(),
         dropped: Mutex::default(),
         unreachable: Mutex::default(),
@@ -495,7 +500,7 @@ async fn a_role_that_came_from_the_config_file_is_not_written_into_the_roster_74
     let clock = Arc::new(FakeClock::at(START_MS));
     let mut config = DepotConfig::parse("[buses.colima]\nrole = \"control\"\n").unwrap();
     config.server.state_dir = dir.path().join("state");
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
     lease_it(&coordinator, "colima", Role::Bus).await;
     clock.advance(TEN_MIN_MS);

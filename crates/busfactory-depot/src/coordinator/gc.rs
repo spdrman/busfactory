@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use busfactory_depot_core::backend::service_name;
+use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode, TicketId};
 use rusqlite::{params, Connection};

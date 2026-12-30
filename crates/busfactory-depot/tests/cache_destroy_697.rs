@@ -457,7 +457,7 @@ async fn forgetting_a_bus_drops_its_rows_without_asking_it_and_only_for_operator
 }
 
 async fn move_bus(rig: &Rig, id: &str, hostname: &str) {
-    use busfactory_depot_core::backend::Backend;
+    use busfactory_depot_core::driver::Driver;
     let mut bus = rig.backend.buses().await.unwrap().remove(0);
     rig.backend.remove_bus(&bus.id);
     bus.id = id.into();
@@ -593,7 +593,7 @@ async fn reopened_with(
 
 type Rig2 = (
     tempfile::TempDir,
-    Arc<busfactory_depot_core::fake::FakeBackend>,
+    Arc<busfactory_depot_core::fake::FakeDriver>,
 );
 
 #[tokio::test]
@@ -641,7 +641,7 @@ async fn a_queued_passenger_on_a_destroying_key_is_never_placed_707() {
     for _ in 0..3 {
         rig.coordinator.reconcile().await.unwrap();
     }
-    let name = busfactory_depot_core::backend::service_name("local", queued, 1);
+    let name = busfactory_depot_core::driver::service_name("local", queued, 1);
     assert!(
         rig.backend.spec(&name).is_none(),
         "the passenger was placed"
