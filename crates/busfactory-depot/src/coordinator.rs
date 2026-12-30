@@ -20,8 +20,8 @@ use busfactory_depot_core::config::{
     parse_duration_seconds, DepotConfig, DiskUse, Fleet, Reloaded, RETRY_BRAKE_REASON,
 };
 use busfactory_depot_core::driver::{
-    service_name, Capabilities, Driver, DriverError, DriverErrorKind, ErrorClass, Launch,
-    Observation, PendingReason, Pull, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
+    service_name, Capabilities, Delivery, Driver, DriverError, DriverErrorKind, ErrorClass, Launch,
+    Needs, Observation, PendingReason, Pull, TaskState, LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
 };
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
@@ -1691,7 +1691,8 @@ impl Coordinator {
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
-                bus_fit(&self.config(), w, arm.unwrap_or(&arms[0]))
+                let arm = arm.unwrap_or(&arms[0]);
+                bus_fit(&self.config(), w, arm, self.bus_lacks(&w.id, arm))
             })
             .collect();
         Placement {
@@ -2142,6 +2143,26 @@ impl Coordinator {
         Ok(CancelResponse {
             ticket_id: passenger,
             state,
+        })
+    }
+
+    fn bus_lacks(&self, bus: &str, request: &PassengerRequest) -> Option<&'static str> {
+        let capabilities = lock(&self.bus_capabilities)
+            .get(bus)
+            .copied()
+            .unwrap_or_else(|| self.backend.capabilities());
+        let config = self.config();
+        let runner = config.server.bus_url.is_some() && capabilities.delivery == Delivery::Runner;
+        let profile_caches = request
+            .profile
+            .as_deref()
+            .and_then(|name| config.profile(name).ok())
+            .is_some_and(|profile| !profile.caches.is_empty());
+        capabilities.lacks(Needs {
+            gpus: request.gpus > 0,
+            volumes: runner || profile_caches,
+            secret_files: runner,
+            ..Needs::default()
         })
     }
 
@@ -3838,8 +3859,10 @@ impl Coordinator {
                     Some(deadline())
                 }
                 Some("stop:unschedulable") => Some(unschedulable(
-                    &never_fits(buses, &self.holding_later(), &passenger.request)
-                        .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
+                    &never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
+                        self.bus_lacks(&w.id, r)
+                    })
+                    .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
                 )),
                 Some("stop:infrastructure_failed") => Some(refused(
                     &seen
@@ -3975,7 +3998,10 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request)
+                if let Some(message) =
+                    never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
+                        self.bus_lacks(&w.id, r)
+                    })
                 {
                     stops.push(unschedulable(&message));
                     return Ok(());
@@ -4499,7 +4525,11 @@ impl Coordinator {
                 }
                 continue;
             }
-            if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request) {
+            if let Some(message) =
+                never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
+                    self.bus_lacks(&w.id, r)
+                })
+            {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -4534,6 +4564,7 @@ impl Coordinator {
             let carries = |n: &Bus| {
                 requires.iter().all(|r| n.labels.contains(r))
                     && n.exclusive.iter().all(|e| requires.contains(e))
+                    && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
             let ends_at = ends(&passenger);
             let disk = passenger.request.disk_bytes;
@@ -4698,6 +4729,10 @@ impl Coordinator {
                         .filter(|e| !requires.contains(e))
                         .map(String::as_str)
                         .collect();
+                    let incapable = self.bus_lacks(&n.id, &passenger.request);
+                    if let Some(capability) = incapable {
+                        reason.push_str(&format!("; {} lacks the {capability} capability", n.name));
+                    }
                     if !missing.is_empty() {
                         reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
                     }
@@ -4708,7 +4743,7 @@ impl Coordinator {
                             kept_for.join(", ")
                         ));
                     }
-                    if !missing.is_empty() || !kept_for.is_empty() {
+                    if incapable.is_some() || !missing.is_empty() || !kept_for.is_empty() {
                         continue;
                     }
                     let mut short = Vec::new();
@@ -5324,8 +5359,18 @@ fn placement_score(
     }
 }
 
-fn bus_fit(config: &DepotConfig, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
+fn bus_fit(
+    config: &DepotConfig,
+    bus: &BusInfo,
+    request: &PassengerRequest,
+    lacks: Option<&'static str>,
+) -> BusFit {
     let mut blockers = Vec::new();
+    if let Some(missing) = lacks {
+        blockers.push(Blocker::Capability {
+            missing: missing.to_string(),
+        });
+    }
     if !bus.eligible {
         blockers.push(Blocker::NotEligible);
     }
@@ -5474,12 +5519,13 @@ fn never_fits(
     buses: &[BusInfo],
     holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
+    lacks: &dyn Fn(&BusInfo, &PassengerRequest) -> Option<&'static str>,
 ) -> Option<String> {
     if !request.alternatives.is_empty() {
         let reasons: Vec<Option<String>> = request
             .arms()
             .iter()
-            .map(|arm| never_fits(buses, holding_later, arm))
+            .map(|arm| never_fits(buses, holding_later, arm, lacks))
             .collect();
         return reasons
             .iter()
@@ -5488,7 +5534,21 @@ fn never_fits(
     }
     let mut eligible = on_roster(buses, holding_later).peekable();
     eligible.peek()?;
-    let eligible: Vec<&BusInfo> = eligible.collect();
+    let (eligible, incapable): (Vec<&BusInfo>, Vec<&BusInfo>) =
+        eligible.partition(|w| lacks(w, request).is_none());
+    if eligible.is_empty() {
+        let words: Vec<String> = incapable
+            .iter()
+            .filter_map(|w| {
+                Some(format!(
+                    "{} lacks the {} capability",
+                    w.hostname,
+                    lacks(w, request)?
+                ))
+            })
+            .collect();
+        return Some(format!("no eligible bus can run it: {}", words.join("; ")));
+    }
     let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {
         w.could_hold(
             &request.seat_reservation(),

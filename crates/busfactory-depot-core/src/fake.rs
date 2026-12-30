@@ -8,7 +8,7 @@ use crate::bus::{Availability, BusInfo, Platform};
 use crate::clock::{Clock, FakeClock};
 use crate::driver::{
     looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
-    FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
+    FleetObservation, Health, Launch, Leftover, LogPage, Needs, Observation, PendingReason, Pull,
     TaskState, CONTRACT,
 };
 use crate::report::{FinalReport, LogChunk, LogStream, Termination};
@@ -759,17 +759,9 @@ impl Driver for FakeDriver {
     async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
         let mut state = self.up()?;
         let caps = self.caps;
-        let lacks = if spec.gpus > 0 && !caps.gpus {
-            Some("gpus")
-        } else if !spec.caches.is_empty() && !caps.volumes {
-            Some("volumes")
-        } else if !spec.secrets.is_empty() && !caps.secret_files {
-            Some("secret_files")
-        } else if spec.bus.is_none() && !caps.own_queue {
-            Some("a named bus")
-        } else {
-            None
-        };
+        let lacks = caps
+            .lacks(Needs::of(spec))
+            .or_else(|| (spec.bus.is_none() && !caps.own_queue).then_some("a named bus"));
         if let Some(what) = lacks {
             return Err(DriverError::new(
                 DriverErrorKind::Rejected,
