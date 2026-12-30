@@ -14,6 +14,7 @@ use bollard::models::{
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
+    ListContainersOptionsBuilder,
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptions,
     ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
@@ -1147,6 +1148,61 @@ impl SwarmDriver {
         );
     }
 
+    async fn remove_holders(
+        &self,
+        engine: &Docker,
+        hostname: &str,
+        volume: &str,
+    ) -> Result<(), DriverError> {
+        let filters = HashMap::from([("volume", vec![volume.to_string()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let held = tokio::time::timeout(ENGINE_CALL_TIMEOUT, engine.list_containers(Some(options)))
+            .await
+            .map_err(|_| {
+                DriverError::new(
+                    DriverErrorKind::Unavailable,
+                    format!("{hostname}'s engine did not answer in time"),
+                )
+            })?
+            .map_err(unavailable("list the containers holding the work volume"))?;
+        let mut foreign = Vec::new();
+        for id in held.into_iter().filter_map(|c| c.id) {
+            let found = engine
+                .inspect_container(&id, None)
+                .await
+                .map_err(unavailable("inspect the container holding the work volume"))?;
+            if !self.ours(found.config.and_then(|c| c.labels).as_ref()) {
+                foreign.push(id);
+                continue;
+            }
+            let gone = RemoveContainerOptionsBuilder::new().force(true).build();
+            match engine.remove_container(&id, Some(gone)).await {
+                Ok(()) => {}
+                Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) => {
+                    return Err(failed(
+                        DriverErrorKind::Unavailable,
+                        &format!("remove {id}, which holds the work volume on {hostname}"),
+                        &e,
+                    ))
+                }
+            }
+        }
+        if foreign.is_empty() {
+            return Ok(());
+        }
+        Err(DriverError::new(
+            DriverErrorKind::Unavailable,
+            format!(
+                "the work volume {volume} on {hostname} is held by {}, which is not this fleet's, so it stays",
+                foreign.join(", ")
+            ),
+        ))
+    }
+
     async fn drop_work_volume(&self, name: &str) -> Result<(), DriverError> {
         let pending = self
             .work_volumes
@@ -1191,6 +1247,22 @@ impl SwarmDriver {
                 }
                 Ok(Ok(())) => self.engine_answered(hostname, true),
                 Ok(Err(e)) if status_code(&e) == Some(404) => self.engine_answered(hostname, true),
+                Ok(Err(e)) if status_code(&e) == Some(409) => {
+                    self.engine_answered(hostname, true);
+                    self.remove_holders(&engine, hostname, &volume).await?;
+                    let options = RemoveVolumeOptionsBuilder::new().force(true).build();
+                    match engine.remove_volume(&volume, Some(options)).await {
+                        Ok(()) => {}
+                        Err(e) if status_code(&e) == Some(404) => {}
+                        Err(e) => {
+                            return Err(failed(
+                                DriverErrorKind::Unavailable,
+                                &format!("remove the work volume {volume} on {hostname}"),
+                                &e,
+                            ))
+                        }
+                    }
+                }
                 Ok(Err(e)) => {
                     self.engine_answered(hostname, status_code(&e).is_some());
                     return Err(failed(
