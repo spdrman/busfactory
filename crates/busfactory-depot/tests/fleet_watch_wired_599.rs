@@ -240,7 +240,10 @@ async fn the_coordinators_bus_kept_out_on_purpose_logs_one_info_line_and_no_warn
     let mut host = bus(
         "HIGARA",
         Availability::Ready,
-        &["fleet.manager_takes_passengers is false and the coordinator runs here"],
+        &[
+            NO_LABEL,
+            "fleet.manager_takes_passengers is false and the coordinator runs here",
+        ],
     );
     host.hosts_coordinator = true;
     let rig = rig(
