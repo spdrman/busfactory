@@ -321,7 +321,7 @@ async fn work_volume_rows(rig: &rig::Rig) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_service_with_no_work_volume_mounted_queues_no_removal_and_logs_nothing_956() {
+async fn a_service_with_no_work_volume_mounted_logs_nothing_at_warn_956() {
     capture_log();
     let trip = TripId::new();
     let (mut live, finished) = passenger(1, "n1", trip);
