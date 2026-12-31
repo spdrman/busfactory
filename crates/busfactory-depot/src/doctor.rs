@@ -515,37 +515,6 @@ fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -
     found
 }
 
-fn has_engine(config: &DepotConfig, engines: Option<&[String]>, hostname: &str) -> bool {
-    match engines {
-        Some(named) => named.iter().any(|n| n == hostname),
-        None => {
-            config.fleet.bus_engines.contains_key(hostname)
-                || config.cleanup.docker_hosts.contains_key(hostname)
-        }
-    }
-}
-
-fn work_volume_checks(
-    config: &DepotConfig,
-    engines: Option<&[String]>,
-    buses: &[BusInfo],
-) -> Vec<Check> {
-    buses
-        .iter()
-        .filter(|w| w.eligible && !has_engine(config, engines, &w.hostname))
-        .map(|w| {
-            check(
-                "cache-no-engine work volumes",
-                Verdict::Warn,
-                format!(
-                    "work volumes stay on {}: fleet.bus_engines has no address for it, so the driver cannot remove a passenger's work volume there",
-                    w.hostname
-                ),
-            )
-        })
-        .collect()
-}
-
 fn cache_engine_checks(
     config: &DepotConfig,
     keys_in_use: bool,
@@ -557,7 +526,16 @@ fn cache_engine_checks(
     }
     buses
         .iter()
-        .filter(|w| w.eligible && !has_engine(config, engines, &w.hostname))
+        .filter(|w| {
+            w.eligible
+                && match engines {
+                    Some(named) => !named.contains(&w.hostname),
+                    None => {
+                        !config.fleet.bus_engines.contains_key(&w.hostname)
+                            && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+                    }
+                }
+        })
         .map(|w| {
             check(
                 "cache-no-engine",
@@ -1269,11 +1247,6 @@ pub async fn examine(config: &DepotConfig) -> Report {
     checks.extend(cache_engine_checks(
         config,
         cache_in_use,
-        cache_engines.as_deref(),
-        &every_bus,
-    ));
-    checks.extend(work_volume_checks(
-        config,
         cache_engines.as_deref(),
         &every_bus,
     ));

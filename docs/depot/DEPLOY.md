@@ -264,47 +264,15 @@ Saved build caches and the work volume sweep talk to each bus's own engine, thro
 
    The key is the hostname as Swarm shows it.
 
-### The MacBook bus has no engine address
+### A bus with no engine address
 
-`docker-desktop` (the MacBook) has no entry in `fleet.bus_engines`, so the driver can't remove a passenger's work volume there and the volumes pile up on the Mac. The coordinator warns once per bus per start (the rest go to debug) and `busfactory doctor --depot` lists a "work volumes stay on docker-desktop" row for as long as the bus has no address.
+A bus gets a work volume for its passengers only when `fleet.bus_engines` or `cleanup.docker_hosts` names it. On any other bus (today that is `docker-desktop`, the MacBook, and `colima`) a passenger gets no `/work` mount and no `DEPOT_WORK_DIR`, so no work volume is made and nothing piles up there. Only MARS has an engine entry on the live fleet.
 
-Giving it one means the Mac's Docker engine has to be reachable from HIGARA, where the coordinator runs. The way is the same as for MARS above:
+To give the MacBook work volumes, its Docker engine has to be reachable from HIGARA, where the coordinator runs. That is a choice about what the Mac takes on, not a disk fix, and I haven't opened it. The way is the same as for MARS above:
 
-* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket (`~/.docker/run/docker.sock`) rather than `/var/run/docker.sock`. `ssh -L` does not expand `~` in the remote socket path, so write `/Users/<user>/.docker/run/docker.sock`.
+* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket rather than `/var/run/docker.sock`. `ssh -L` does not expand `~` in the remote socket path, so write `/Users/<user>/.docker/run/docker.sock`.
 
-A `cleanup.docker_hosts` entry is not a way out: the driver and its sweep of leftover volumes at each start only read `fleet.bus_engines`. A `docker_hosts` entry only lets the clean-up after each task remove a work volume that a leftover container still has mounted, so the warning still fires at each start and leftover volumes stay. The doctor row can't tell the two sources apart yet (the coordinator reports one merged list), so a bus with only a `docker_hosts` entry gets no row though its volumes stay.
-
-I haven't opened any of this. Whether HIGARA gets a way into the Mac's engine is the owner's call, so until then the volumes stay and the doctor row stays.
-
-## Deploying a new build
-
-What I did on 2026-12-23 to move the live fleet to a new build, in this order:
-
-1. Build the binary and the images while the fleet keeps running. On the NAS, `docker build -f docker/depot-guard/Dockerfile --target build - < src.tar` builds `busfactory` with `cargo build --release --locked -p busfactory` (a `git archive` tarball as the context, so nothing is unpacked on the host), `docker create` plus `docker cp` take the binary out, and the full guard build reuses that stage. Then `depot-rust`, push, `depot-gpu` on the pushed rust tag, and `depot-pw`. For `depot-pw` I passed the previous `depot-pw` tag as `BASE`, since its Dockerfile only adds `/work` and the runner on top, and that saved pulling the Playwright image again.
-2. Wait for the fleet to go quiet: `busfactory depot queue` shows `0 queued, 0 running or starting`.
-3. Stop the coordinator (`docker stop -t 30 depot-coordinator`) and copy `journal.sqlite` with its `-wal` and `-shm`, `runner.key`, `tokens.json`, `config.toml` and the old binary into one backup directory. Migrations only go forward, so that copy is the rollback.
-4. Rename the old container (`docker rename depot-coordinator depot-coordinator-<old build>`) instead of removing it, put the new binary in place, and `docker run` the coordinator again with the same flags plus any new mount. `docker inspect` of the old one has them all.
-5. `busfactory depot restart --reason "deploy <build>: <what changed>"`, so the start that runs the new build carries a reason. It needs the docker CLI and an operator token, so I run it from a throw-away container on the manager with the host's `docker` binary and socket mounted. `busfactory depot audit` then shows the `restart_intent` and a `start` whose `intent` has the reason.
-6. Approve the new image digests and make other reloadable changes with a reload (`busfactory depot reload` or `docker kill --signal=HUP depot-coordinator`). Each shows as its own `config_reload` entry.
-
-Rolling back is the same in reverse: stop the new container and rename it, put the journal files, config, tokens and old binary back from the backup, rename the old container back and start it.
-
-### Before the first portable passenger
-
-Since --platform any is the default (#805), every job with a paired image is a portable passenger. A client of this build against a coordinator that does not know them falls back to the old single-arch request and says so, so the order below is a recommendation for the default and a requirement for an explicit `--platform any`. A passenger with `--platform any`, with `--class`, or on a profile with `platform = "any"`, needs every part of the fleet on a build that knows it, so the order matters:
-
-1. The coordinator. An older one refuses such a passenger, and the client says so.
-2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --depot` and open depot screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one passenger with a second platform or a class, so one such passenger breaks those commands for everybody who still has the old build.
-3. Only then `--platform any`, `--class`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
-
-### The macOS client of Rigyard
-
-No bus can build for macOS: every bus is a Linux engine and none has an Apple SDK (#916). The one exception to the depot rule is `tools/rigyard-mac-client.sh <out dir>`, run from inside a worktree on the Mac. It builds `busfactory-rigyard-cli` with `--features client-only`, a `rigyard` that refuses to run or queue a job on this machine (exit 222 and one line). It sends `rigyard run --host RIG` to a rig listed in `$RIGYARD_HOME/rigs.json` through Offrig (#917, task 1.2), reads the journal and can cancel. That path also needs `rigyard-wrap` next to `rigyard` (or `wrapper` in `rigs.json`) and a macOS `offrig` whose sha256 and version are in `rigs.json`. The script builds `rigyard-wrap` with the client (`cargo build --release --locked -p busfactory-rigyard-offrig --bin rigyard-wrap -j 2`), signs both the same way and stages it beside `rigyard` with its own `rigyard-wrap.sha256`. It does not fetch `offrig`, and `rigyard-wrap` has not been built on macOS yet, so the first run on the Mac is the proof.
-
-- It checks first that the Mac keeps 4 GiB and 1 CPU free on top of what the build takes, about 2 GiB and 2 CPUs (`vm_stat`, `/usr/bin/top`), and does not start cargo when it doesn't. A relative out dir is read from where you start the script.
-- The build is `nice -n 10 cargo build --release --locked -p busfactory-rigyard-cli --features client-only -j 2`. No test runs on the Mac: the tests of the feature run through the depot on Linux with `cargo test --locked -p busfactory-rigyard-cli --features client-only --test client_only_916 --test mac_script_916 --test remote_917` (after `cargo build --locked -p busfactory-rigyard-launch -p busfactory-rigyard-offrig` and `cargo build --locked --examples -p busfactory-rigyard-cli --features client-only`). Never pass `--all-features` to the tests of that crate, since the feature turns the local run path off.
-- The staged file gets `codesign --verify`, and `codesign --force --sign -` only when that fails, as in section 5. It is renamed into `<out dir>/rigyard` and never copied over a running file, next to `rigyard.sha256` and `rigyard.version`, and the same for `rigyard-wrap`.
-- The script installs nothing. Putting the file on `PATH` is a step of the owner.
+The real gap is a bus with only a `cleanup.docker_hosts` entry. It gets work volumes, but the driver and its sweep of leftover volumes at each start only read `fleet.bus_engines`, so it cannot remove them. A `docker_hosts` entry only lets the clean-up after each task remove a work volume that a leftover container still has mounted. The coordinator warns once per bus per start when a passenger that did mount a work volume leaves a bus with no `fleet.bus_engines` address. Give such a bus a `fleet.bus_engines` entry too.
 
 ## arm64 buses and a bus only benchmarks use
 

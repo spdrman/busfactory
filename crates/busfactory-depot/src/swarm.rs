@@ -51,7 +51,7 @@ pub struct SwarmDriver {
     node_label: (String, String),
     docker: OnceCell<Docker>,
     doubtful: Mutex<HashMap<String, Vec<String>>>,
-    work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
+    work_volumes: Mutex<HashMap<String, (String, Vec<String>, bool)>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
     engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     engineless_warned: Mutex<HashSet<String>>,
@@ -1256,7 +1256,7 @@ impl SwarmDriver {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned();
-        let Some((volume, bus_ids)) = pending else {
+        let Some((volume, bus_ids, mounted)) = pending else {
             return Ok(());
         };
         let hostnames: HashMap<String, String> = self
@@ -1269,11 +1269,12 @@ impl SwarmDriver {
         for id in &bus_ids {
             let hostname = hostnames.get(id).unwrap_or(id);
             let Some(host) = self.engines.get(hostname) else {
-                let first = self
-                    .engineless_warned
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(hostname.clone());
+                let first = mounted
+                    && self
+                        .engineless_warned
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(hostname.clone());
                 if first {
                     tracing::warn!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
                 } else {
@@ -2493,7 +2494,7 @@ impl Driver for SwarmDriver {
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(
                             format!("{WORK_VOLUME_PREFIX}{trip}@{hostname}"),
-                            (volume, vec![hostname.clone()]),
+                            (volume, vec![hostname.clone()], true),
                         );
                 }
             }
@@ -2595,13 +2596,20 @@ impl Driver for SwarmDriver {
             let tasks = self.tasks(service.id.as_deref()).await?;
             if let Some(trip) = labels_of(&service).and_then(|l| l.get(LABEL_TRIP)) {
                 let bus_ids: Vec<String> = tasks.iter().filter_map(|t| t.node_id.clone()).collect();
+                let volume = format!("{WORK_VOLUME_PREFIX}{trip}");
+                let mounted = service
+                    .spec
+                    .as_ref()
+                    .and_then(|spec| spec.task_template.as_ref())
+                    .and_then(|task| task.container_spec.as_ref())
+                    .and_then(|container| container.mounts.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .any(|mount| mount.source.as_deref() == Some(volume.as_str()));
                 self.work_volumes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(
-                        name.to_string(),
-                        (format!("{WORK_VOLUME_PREFIX}{trip}"), bus_ids),
-                    );
+                    .insert(name.to_string(), (volume, bus_ids, mounted));
             }
             let ready = self.ready_buses().await?;
             let away: Vec<String> = tasks
