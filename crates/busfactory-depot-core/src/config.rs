@@ -1136,6 +1136,93 @@ impl DepotConfig {
                 )));
             }
         }
+        let queues = self.queues();
+        let mut claimed: BTreeMap<BTreeSet<&str>, &str> = BTreeMap::new();
+        for (name, queue) in &self.queues {
+            let at = |key: &str, what: String| invalid(format!("queues.{name}.{key} {what}"));
+            if !is_name(name) {
+                return Err(invalid(format!(
+                    "queues.{name}: the name must be lower case letters, digits, `.`, `_` or `-`"
+                )));
+            }
+            if queue.priority > 100 {
+                return Err(at("priority", "must be 0 to 100".into()));
+            }
+            if let Some(label) = queue.labels.iter().find(|l| !is_name(l)) {
+                return Err(at("labels", format!("{label:?} is not a plain name")));
+            }
+            let unknown = queue.buses.iter().find(|b| {
+                !(self.buses.keys().chain(&self.fleet.expected_buses))
+                    .any(|k| k.eq_ignore_ascii_case(b))
+            });
+            if let Some(bus) = unknown {
+                return Err(at(
+                    "buses",
+                    format!(
+                        "names {bus:?}, which is in neither [buses.*] nor fleet.expected_buses"
+                    ),
+                ));
+            }
+            if queues[name].buses.is_empty() && name != "default" {
+                return Err(at(
+                    "buses",
+                    "names no bus: list buses, or labels that a bus carries".into(),
+                ));
+            }
+            if let Some(target) = queue
+                .lend_to
+                .iter()
+                .find(|t| *t == name || !queues.contains_key(*t))
+            {
+                return Err(at(
+                    "lend_to",
+                    format!("names {target:?}, which is this queue or not a queue"),
+                ));
+            }
+            if let Some(label) = queue.requires.iter().find(|label| {
+                queues[name].buses.iter().any(|bus| {
+                    !self
+                        .buses
+                        .iter()
+                        .any(|(key, b)| key.eq_ignore_ascii_case(bus) && b.labels.contains(label))
+                })
+            }) {
+                return Err(at(
+                    "requires",
+                    format!("lists {label:?}, which not every bus of the queue carries"),
+                ));
+            }
+            if !queue.requires.is_empty() {
+                let set: BTreeSet<&str> = queue.requires.iter().map(String::as_str).collect();
+                if let Some(other) = claimed.insert(set, name) {
+                    return Err(at(
+                        "requires",
+                        format!("is the same set as queues.{other}.requires"),
+                    ));
+                }
+            }
+            if let Some(cpu) = &queue.max_cpu {
+                if parse_cpu(cpu).map_err(|e| at("max_cpu", e.message))? > cap.nano_cpus {
+                    return Err(at("max_cpu", format!("{cpu:?} is above limits.max_cpu")));
+                }
+            }
+            if let Some(memory) = &queue.max_memory {
+                if parse_bytes(memory).map_err(|e| at("max_memory", e.message))? > cap.memory_bytes
+                {
+                    return Err(at(
+                        "max_memory",
+                        format!("{memory:?} is above limits.max_memory"),
+                    ));
+                }
+            }
+        }
+        for (name, profile) in &self.profiles {
+            if let Some(queue) = profile.queue.as_ref().filter(|q| !queues.contains_key(*q)) {
+                return Err(invalid(format!(
+                    "profiles.{name}.queue names {queue:?}, which is not a queue"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -1197,7 +1284,86 @@ impl DepotConfig {
     }
 
     pub fn queues(&self) -> BTreeMap<String, Queue> {
-        BTreeMap::new()
+        let mut known: Vec<&str> = Vec::new();
+        for name in self.buses.keys().chain(&self.fleet.expected_buses) {
+            if !known.iter().any(|k| k.eq_ignore_ascii_case(name)) {
+                known.push(name);
+            }
+        }
+        known.sort_unstable();
+        let canonical = |name: &str| {
+            known
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(name))
+                .map_or_else(|| name.to_string(), |k| k.to_string())
+        };
+        let exclusive_of = |name: &str| {
+            self.buses
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map_or(&[][..], |(_, bus)| bus.exclusive.as_slice())
+        };
+        let mut queues = BTreeMap::new();
+        if self.queues.is_empty() {
+            let labels: BTreeSet<&String> =
+                self.buses.values().flat_map(|b| &b.exclusive).collect();
+            for label in labels {
+                queues.insert(
+                    label.clone(),
+                    Queue {
+                        buses: known
+                            .iter()
+                            .filter(|k| exclusive_of(k).contains(label))
+                            .map(|k| k.to_string())
+                            .collect(),
+                        requires: vec![label.clone()],
+                        ..Queue::default()
+                    },
+                );
+            }
+            queues.insert(
+                "default".to_string(),
+                Queue {
+                    buses: known
+                        .iter()
+                        .filter(|k| exclusive_of(k).is_empty())
+                        .map(|k| k.to_string())
+                        .collect(),
+                    ..Queue::default()
+                },
+            );
+            return queues;
+        }
+        for (name, queue) in &self.queues {
+            let mut buses: BTreeSet<String> = queue.buses.iter().map(|b| canonical(b)).collect();
+            if !queue.labels.is_empty() {
+                buses.extend(
+                    self.buses
+                        .iter()
+                        .filter(|(_, bus)| queue.labels.iter().all(|l| bus.labels.contains(l)))
+                        .map(|(key, _)| key.clone()),
+                );
+            }
+            queues.insert(
+                name.clone(),
+                Queue {
+                    buses: buses.into_iter().collect(),
+                    ..queue.clone()
+                },
+            );
+        }
+        let named: BTreeSet<String> = queues.values().flat_map(|q| q.buses.clone()).collect();
+        let unnamed: Vec<String> = known
+            .iter()
+            .filter(|k| !named.contains(**k))
+            .map(|k| k.to_string())
+            .collect();
+        if !unnamed.is_empty() || queues.contains_key("default") {
+            let default = queues.entry("default".to_string()).or_default();
+            default.buses.extend(unnamed);
+            default.buses.sort();
+        }
+        queues
     }
 
     pub fn refuse_queue_removal(
@@ -1205,8 +1371,20 @@ impl DepotConfig {
         next: &DepotConfig,
         unfinished: &BTreeMap<String, u64>,
     ) -> Result<(), DepotError> {
-        let _ = (next, unfinished);
-        Ok(())
+        let kept = next.queues();
+        match self
+            .queues()
+            .keys()
+            .filter(|name| !kept.contains_key(*name))
+            .find_map(|name| unfinished.get(name).filter(|n| **n > 0).map(|n| (name, n)))
+        {
+            Some((name, count)) => Err(invalid(format!(
+                "queues.{name} cannot be removed while {count} passenger{} in it {} unfinished",
+                if *count == 1 { "" } else { "s" },
+                if *count == 1 { "is" } else { "are" },
+            ))),
+            None => Ok(()),
+        }
     }
 
     pub fn reloaded(&self, mut next: DepotConfig) -> Reloaded {
