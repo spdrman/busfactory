@@ -106,7 +106,7 @@ impl Coordinator {
     }
 
     pub(super) async fn riding_on(&self, name: &str) -> Result<usize, DepotError> {
-        let buses = self.merged_buses().await.map_err(|e| {
+        let buses = self.live_buses(Some(name)).await.map_err(|e| {
             DepotError::new(
                 ErrorCode::ManagerUnavailable,
                 format!("cannot tell who rides on {name}: {}", e.message),

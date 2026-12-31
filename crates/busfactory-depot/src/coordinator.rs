@@ -336,42 +336,6 @@ fn ended(kind: OutcomeKind, code: Option<ErrorCode>, message: &str) -> Passenger
 }
 
 impl Coordinator {
-    pub fn open_drivers(
-        config: DepotConfig,
-        fleet_locks: Option<&Path>,
-        drivers: Vec<Arc<dyn Driver>>,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Arc<Self>, DepotError> {
-        let invalid = |message: String| DepotError::new(ErrorCode::InvalidConfig, message);
-        let mut by_name = BTreeMap::new();
-        for driver in drivers {
-            let name = driver.capabilities().name.to_string();
-            if by_name.insert(name.clone(), driver).is_some() {
-                return Err(invalid(format!("two drivers are called {name:?}")));
-            }
-        }
-        let fleet_driver = match (&config.fleet.driver, by_name.len()) {
-            (Some(name), _) => name.clone(),
-            (None, 1) => by_name.keys().next().cloned().unwrap_or_default(),
-            (None, _) => config.fleet_driver().to_string(),
-        };
-        let wanted = config
-            .buses
-            .values()
-            .filter_map(|bus| bus.driver.as_deref())
-            .chain([fleet_driver.as_str()]);
-        for name in wanted {
-            if !by_name.contains_key(name) {
-                return Err(invalid(format!(
-                    "driver {name:?} is configured but this coordinator was started without it; restart it with the driver in the config"
-                )));
-            }
-        }
-        Self::open_with(config, fleet_locks, by_name, fleet_driver, clock)
-    }
-
-    /// Takes ownership of the state directory (and, with `fleet_locks`, of the fleet name on this
-    /// machine) and opens the journal. A second coordinator is refused.
     pub fn open(
         config: DepotConfig,
         fleet_locks: Option<&Path>,
@@ -381,14 +345,39 @@ impl Coordinator {
         Self::open_drivers(config, fleet_locks, vec![backend], clock)
     }
 
-    fn open_with(
+    pub fn open_drivers(
         config: DepotConfig,
         fleet_locks: Option<&Path>,
-        drivers: BTreeMap<String, Arc<dyn Driver>>,
-        fleet_driver: String,
+        given: Vec<Arc<dyn Driver>>,
         clock: Arc<dyn Clock>,
     ) -> Result<Arc<Self>, DepotError> {
+        let invalid = |message: String| DepotError::new(ErrorCode::InvalidConfig, message);
+        let mut drivers = BTreeMap::new();
+        for driver in given {
+            let name = driver.capabilities().name.to_string();
+            if drivers.insert(name.clone(), driver).is_some() {
+                return Err(invalid(format!("two drivers are called {name:?}")));
+            }
+        }
+        let fleet_driver = match (&config.fleet.driver, drivers.len()) {
+            (Some(name), _) => name.clone(),
+            (None, 1) => drivers.keys().next().cloned().unwrap_or_default(),
+            (None, _) => config.fleet_driver().to_string(),
+        };
+        let wanted = config
+            .buses
+            .values()
+            .filter_map(|bus| bus.driver.as_deref())
+            .chain([fleet_driver.as_str()]);
+        for name in wanted {
+            if !drivers.contains_key(name) {
+                return Err(invalid(format!(
+                    "driver {name:?} is configured but this coordinator was started without it; restart it with the driver in the config"
+                )));
+            }
+        }
         config.validate()?;
+
         let dir = &config.server.state_dir;
         let make = |dir: &Path| {
             std::fs::create_dir_all(dir).map_err(|e| {
@@ -650,7 +639,7 @@ impl Coordinator {
         name: &str,
         must_exist: bool,
     ) -> Result<String, DepotError> {
-        let live = self.merged_buses().await.ok();
+        let live = self.live_buses(None).await.ok();
         if let Some(buses) = &live {
             if let Some(bus) = buses
                 .iter()
@@ -719,7 +708,7 @@ impl Coordinator {
         lease: Option<&RoleLeaseChange>,
     ) -> Result<(), DepotError> {
         use busfactory_depot_core::config::Role;
-        let hostname = match self.merged_buses().await {
+        let hostname = match self.live_buses(Some(name)).await {
             Ok(buses) if !buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name)) => {
                 let mut named = buses.iter().filter(|w| {
                     w.host
@@ -735,7 +724,7 @@ impl Coordinator {
         };
         let name = hostname.as_deref().unwrap_or(name);
         if change.role == Role::Bus && self.config().server.reserve.is_none() {
-            let buses = self.merged_buses().await.map_err(|e| {
+            let buses = self.live_buses(Some(name)).await.map_err(|e| {
                 DepotError::new(
                     ErrorCode::ManagerUnavailable,
                     format!("the manager cannot be asked, so it is not known whether {name} runs the coordinator: {}", e.message),
@@ -897,7 +886,7 @@ impl Coordinator {
                 role == busfactory_depot_core::config::Role::Control
                     && bus.eq_ignore_ascii_case(name)
             });
-            let by_host = self.merged_buses().await.is_ok_and(|buses| {
+            let by_host = self.live_buses(Some(name)).await.is_ok_and(|buses| {
                 buses
                     .iter()
                     .any(|w| w.hostname.eq_ignore_ascii_case(name) && config.is_control(w))
@@ -1025,6 +1014,7 @@ impl Coordinator {
             let janitor = crate::drivers::janitor(&reloaded.config)?;
             *lock(&self.janitor) = janitor.map(Arc::new);
             *current = Arc::new(reloaded.config.clone());
+            lock(&self.routes).bus.clear();
             reloaded
         };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
@@ -2512,9 +2502,21 @@ impl Coordinator {
     }
 
     async fn fleet_buses(&self) -> Result<Vec<BusInfo>, DriverError> {
-        Ok(self.with_driver(
-            self.with_maintenance(self.with_disk(self.with_loads(self.visible_buses().await?))),
-        ))
+        let mut merged = Vec::new();
+        let mut failed = Vec::new();
+        for (name, driver) in &self.drivers {
+            match driver.buses().await {
+                Ok(buses) => merged.extend(self.own_buses(name, buses)),
+                Err(e) => failed.push((name, e)),
+            }
+        }
+        if let (true, Some((name, e))) = (failed.len() == self.drivers.len(), failed.first()) {
+            return Err(self.named_error(name, e.clone()));
+        }
+        for (name, e) in failed {
+            merged.extend(self.parked_buses(name, &e.message));
+        }
+        Ok(self.with_driver(self.with_maintenance(self.with_disk(self.with_loads(merged)))))
     }
 
     fn with_driver(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
@@ -3205,14 +3207,16 @@ impl Coordinator {
             fleet_observation
                 .buses
                 .extend(self.own_buses(name, observation.buses));
-            self.set_services(
-                name,
-                observation
-                    .services
-                    .iter()
-                    .map(|s| s.name.clone())
-                    .collect(),
-            );
+            {
+                let mut routes = lock(&self.routes);
+                routes.service.retain(|_, held| held != name);
+                routes.service.extend(
+                    observation
+                        .services
+                        .iter()
+                        .map(|s| (s.name.clone(), name.clone())),
+                );
+            }
             fleet_observation.services.extend(observation.services);
             stale.extend(readings.stale_reads);
             unlisted.extend(readings.not_yet_listed);
@@ -4687,11 +4691,11 @@ impl Coordinator {
                 })
             })
             .collect();
+        let down = self.unreachable_drivers();
         let held_back: Vec<String> = held_back
             .into_iter()
             .chain(
-                self.unreachable_drivers()
-                    .into_iter()
+                down.iter()
                     .map(|(driver, why)| format!("driver {driver} is unreachable: {why}")),
             )
             .collect();
@@ -4857,7 +4861,10 @@ impl Coordinator {
                 }
                 continue;
             }
-            if let Some((driver, why)) = self.requires_unreachable(&passenger.request.requires) {
+            if let Some((driver, why)) = passenger.request.requires.iter().find_map(|label| {
+                let driver = label.strip_prefix(DRIVER_LABEL)?;
+                Some((driver, down.get(driver)?))
+            }) {
                 let reason = format!("waits for driver {driver}, which is unreachable ({why})");
                 if steady_reason(passenger.reason.as_deref().unwrap_or_default())
                     != steady_reason(&reason)
@@ -5313,7 +5320,7 @@ impl Coordinator {
     }
 
     async fn work_volume_options(&self, bus: &str) -> Option<Option<BTreeMap<String, String>>> {
-        let buses = self.merged_buses().await.ok()?;
+        let buses = self.live_buses(Some(bus)).await.ok()?;
         let hostname = buses
             .iter()
             .find(|w| w.id == bus)
@@ -5479,7 +5486,9 @@ impl Coordinator {
         );
         let driver = self.driver_named(&driver_name);
         let answer = driver.launch(spec).await;
-        self.remember_service(&driver_name, spec.name());
+        lock(&self.routes)
+            .service
+            .insert(spec.name(), driver_name.clone());
         let said = match &answer {
             Ok(()) => Some("ok"),
             Err(e) => match e.kind.class() {

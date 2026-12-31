@@ -165,9 +165,9 @@ pub fn is_safe_relative(path: &str) -> bool {
         && path.split('/').all(|part| part != "..")
 }
 
-/// Image aliases, profile names: `[a-z0-9][a-z0-9._-]{0,63}`.
 pub const DRIVER_LABEL: &str = "driver:";
 
+/// Image aliases, profile names: `[a-z0-9][a-z0-9._-]{0,63}`.
 pub fn is_name(s: &str) -> bool {
     s.len() <= 64
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())

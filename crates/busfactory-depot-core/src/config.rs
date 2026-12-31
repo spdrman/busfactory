@@ -1044,9 +1044,18 @@ impl DepotConfig {
                 )));
             }
         }
+        let drivers: BTreeSet<&str> = self
+            .buses
+            .values()
+            .filter_map(|bus| bus.driver.as_deref())
+            .chain([self.fleet_driver()])
+            .collect();
         for (name, profile) in &self.profiles {
             if let Some(label) = profile.requires.iter().find(|l| {
-                !is_label(l) || !(declared.contains(l.as_str()) || l.starts_with(DRIVER_LABEL))
+                !is_label(l)
+                    || !(declared.contains(l.as_str())
+                        || l.strip_prefix(DRIVER_LABEL)
+                            .is_some_and(|driver| drivers.contains(driver)))
             }) {
                 return Err(invalid(format!(
                     "profiles.{name}: requires {label:?}, which no [buses.*] declares"
@@ -1212,14 +1221,6 @@ impl DepotConfig {
 
     pub fn fleet_driver(&self) -> &str {
         self.fleet.driver.as_deref().unwrap_or("swarm")
-    }
-
-    pub fn driver_names(&self) -> BTreeSet<&str> {
-        self.buses
-            .values()
-            .filter_map(|bus| bus.driver.as_deref())
-            .chain([self.fleet_driver()])
-            .collect()
     }
 
     pub fn is_control(&self, bus: &BusInfo) -> bool {

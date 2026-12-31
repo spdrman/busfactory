@@ -471,7 +471,7 @@ async fn a_runner_launch_on_a_healthy_bus_keeps_its_work_volume_while_another_dr
 fn a_profile_requiring_a_driver_no_bus_has_is_a_config_error_920() {
     let dir = tempfile::tempdir().unwrap();
     let text = format!(
-        "{}\n[profiles.p]\nrequires = [\"driver:offrig\"]\n",
+        "{}\n[profiles.p]\ncpu = \"1\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\nrequires = [\"driver:offrig\"]\n",
         config_text(&dir.path().join("state"), SPLIT)
     );
     let refused = DepotConfig::parse(&text)
