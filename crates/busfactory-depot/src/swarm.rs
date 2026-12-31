@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::drivers::FleetService;
+use crate::pass_waits::Waiting;
 use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
@@ -27,8 +29,6 @@ use busfactory_depot_core::driver::{
     FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
     TaskState, CONTRACT, GPU_RESOURCE, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
 };
-use crate::drivers::FleetService;
-use crate::pass_waits::Waiting;
 use busfactory_depot_core::report::{LogChunk, LogStream};
 use busfactory_depot_core::{Arch, Availability, BusInfo, Gpus, Platform, ResourceRequest};
 use futures_util::StreamExt;

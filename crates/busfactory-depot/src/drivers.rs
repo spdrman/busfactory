@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::driver::Driver;
-use busfactory_depot_core::{DepotError, ErrorCode};
+use busfactory_depot_core::DepotError;
 
 use crate::cleanup::{BusDocker, Janitor};
 
@@ -97,7 +97,7 @@ pub fn build(config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
 #[cfg(not(feature = "driver-swarm"))]
 pub fn build(_config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
     Err(DepotError::new(
-        ErrorCode::InvalidConfig,
+        busfactory_depot_core::ErrorCode::InvalidConfig,
         "this build has no driver compiled in",
     ))
 }
