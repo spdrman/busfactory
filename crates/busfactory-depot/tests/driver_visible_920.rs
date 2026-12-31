@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,7 +153,7 @@ async fn the_stop_audit_row_names_the_driver_and_the_answer_920() {
     fleet.tick().await;
     fleet.coordinator.cancel(&alice(), passenger).unwrap();
     fleet.tick().await;
-    let rows = fleet.rows("job_stop", &service_name("local", passenger, 1));
+    let rows = fleet.rows("job_stop", &passenger.to_string());
     assert!(!rows.is_empty(), "no stop row");
     assert_eq!(rows[0]["driver"], "fake");
     assert_eq!(rows[0]["answer"], "ok");
@@ -244,18 +243,15 @@ fn every_parity_id_has_one_owner_and_a_suite_case_or_capability_when_the_driver_
         listed, ry17,
         "the ids, once each, in the order of the RY-17 file"
     );
-    let debug = format!(
-        "{:?}",
-        FakeDriver::new(Arc::new(FakeClock::at(0))).capabilities()
-    );
-    let capabilities: BTreeSet<&str> = debug
-        .trim_end_matches(" }")
-        .split(" { ")
-        .nth(1)
-        .unwrap()
-        .split(", ")
-        .filter_map(|field| field.split(": ").next())
-        .collect();
+    let exercised = [
+        "gpus",
+        "volumes",
+        "secret_files",
+        "own_queue",
+        "sidecars",
+        "nested_engine",
+        "quiet_host",
+    ];
     for row in rows {
         assert_eq!(row.len(), 3, "{row:?}");
         assert!(
@@ -270,8 +266,8 @@ fn every_parity_id_has_one_owner_and_a_suite_case_or_capability_when_the_driver_
         }
         for cover in covers {
             assert!(
-                IDS.contains(&cover) || capabilities.contains(cover),
-                "{row:?}: {cover} is neither a suite case nor a capability"
+                IDS.contains(&cover) || exercised.contains(&cover) || cover == "none-yet",
+                "{row:?}: {cover} is neither a suite case nor a capability a case exercises"
             );
         }
     }

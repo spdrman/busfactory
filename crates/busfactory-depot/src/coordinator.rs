@@ -142,6 +142,7 @@ pub struct Coordinator {
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     unremoved: Mutex<HashMap<String, u64>>,
+    stops_audited: Mutex<std::collections::HashSet<String>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -502,6 +503,7 @@ impl Coordinator {
             reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
             unremoved: Mutex::new(HashMap::new()),
+            stops_audited: Mutex::default(),
             bus_capabilities: Mutex::default(),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
@@ -3703,11 +3705,24 @@ impl Coordinator {
     }
 
     fn audit_stop(&self, name: &str, answer: &str) {
+        if answer == "ok" && !lock(&self.stops_audited).insert(name.to_string()) {
+            return;
+        }
+        let (subject, trip) = match self.trip_behind(name) {
+            Ok(Some((passenger, _, trip))) => (passenger.to_string(), Some(trip)),
+            _ => (name.to_string(), None),
+        };
         self.audit(
             "coordinator",
             "job_stop",
-            name,
-            serde_json::json!({ "driver": self.backend.capabilities().name, "answer": answer }),
+            &subject,
+            serde_json::json!({
+                "driver": self.backend.capabilities().name,
+                "passenger": subject,
+                "trip": trip,
+                "name": name,
+                "answer": answer,
+            }),
         );
     }
 
@@ -5269,6 +5284,8 @@ impl Coordinator {
                 &passenger.id.to_string(),
                 serde_json::json!({
                     "driver": self.backend.capabilities().name,
+                    "passenger": passenger.id.to_string(),
+                    "trip_id": passenger.trip.id.to_string(),
                     "bus": spec.bus,
                     "name": spec.name(),
                     "trip": spec.trip_number,

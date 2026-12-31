@@ -1160,15 +1160,17 @@ pub async fn examine(config: &DepotConfig) -> Report {
         (None, Err(e)) => check("manager", Verdict::Fail, e.clone()),
     });
     #[cfg(feature = "driver-swarm")]
-    checks.push(check(
-        format!("driver {}", swarm.capabilities().name),
-        if local.is_ok() {
-            Verdict::Ok
-        } else {
-            Verdict::Warn
-        },
-        driver_detail(&swarm.capabilities(), &local),
-    ));
+    if local.is_ok() || !managed_elsewhere {
+        checks.push(check(
+            format!("driver {}", swarm.capabilities().name),
+            if local.is_ok() {
+                Verdict::Ok
+            } else {
+                Verdict::Warn
+            },
+            driver_detail(&swarm.capabilities(), &local),
+        ));
+    }
 
     if local.is_ok() {
         if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.sweep()).await {

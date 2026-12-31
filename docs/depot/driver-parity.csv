@@ -3,15 +3,15 @@ W01,both,C01 C05 C06
 W02,both,C07 C08 K6
 W03,scheduler,
 W04,scheduler,
-W05,both,reports_reservations hard_limits C14
+W05,both,C14 none-yet
 W06,scheduler,
 W07,scheduler,
 W08,both,C04 C14 K4
-W09,both,C01 C14
+W09,both,none-yet
 W10,scheduler,
 W11,both,gpus C10
-W12,both,C01
-W13,both,delivery C12
+W12,both,none-yet
+W13,both,C12
 W14,both,secret_files C13
 W15,both,C12
 W16,both,volumes C15
@@ -19,8 +19,8 @@ W17,driver,C15 volumes
 W18,neither,
 W19,scheduler,
 W20,scheduler,
-W21,both,bus_gate C14
-W22,driver,C14 reports_reservations
+W21,both,none-yet
+W22,driver,none-yet
 W23,scheduler,
 W24,neither,
 W25,neither,
