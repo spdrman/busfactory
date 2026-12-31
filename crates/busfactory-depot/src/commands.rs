@@ -1569,14 +1569,26 @@ pub async fn stage_workspace(
     }
     let asked = tokio::time::Instant::now();
     let mut pause = Duration::from_millis(250);
+    let mut told = false;
     let staged = loop {
         match client.stage(&packed.manifest, &archive).await {
             Err(e) if e.code == ErrorCode::QuotaExceeded && asked.elapsed() < RECONNECT => {
-                if pause == Duration::from_millis(250) {
+                if !told {
+                    told = true;
                     eprintln!("depot: waiting to send the source: {}", plain(&e.message));
                 }
-                tokio::time::sleep(pause).await;
-                pause = (pause * 2).min(Duration::from_secs(1));
+                let wait = match e.retry_after_seconds {
+                    Some(seconds) => Duration::from_secs(seconds)
+                        .saturating_add(Duration::from_millis(rand::random_range(0..=500)))
+                        .max(Duration::from_millis(250))
+                        .min(RECONNECT.saturating_sub(asked.elapsed())),
+                    None => {
+                        let wait = pause;
+                        pause = (pause * 2).min(Duration::from_secs(1));
+                        wait
+                    }
+                };
+                tokio::time::sleep(wait).await;
             }
             reply => break reply?,
         }

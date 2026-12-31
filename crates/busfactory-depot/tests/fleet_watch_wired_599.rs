@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use async_trait::async_trait;
 use busfactory_depot::buses::remove_from_config;
 use busfactory_depot::coordinator::Coordinator;
@@ -10,6 +8,7 @@ use busfactory_depot_core::driver::{
 };
 use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, Platform, ResourceRequest};
+use std::sync::{Arc, Mutex};
 
 const NO_LABEL: &str = "no bus label depot.enabled=true";
 
@@ -107,8 +106,47 @@ fn bus(host: &str, availability: Availability, reasons: &[&str]) -> BusInfo {
     }
 }
 
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct Captured;
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        CAPTURED.with(|log| log.borrow_mut().extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture_log() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(|| Captured)
+            .init();
+    });
+    CAPTURED.with(|log| log.borrow_mut().clear());
+}
+
+fn logged(text: &str) -> Vec<String> {
+    CAPTURED.with(|log| {
+        String::from_utf8_lossy(&log.borrow())
+            .lines()
+            .filter(|line| line.contains(text))
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
 struct Rig {
     _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
     scripted: Arc<Scripted>,
     coordinator: Arc<Coordinator>,
 }
@@ -127,9 +165,10 @@ fn rig(expected: &[&str], restore: bool, buses: Vec<BusInfo>) -> Rig {
     config.fleet.expected_buses = expected.iter().map(|s| (*s).to_owned()).collect();
     config.fleet.restore_label = restore;
     config.fleet.label_drift_grace_seconds = 0;
-    let coordinator = Coordinator::open(config, None, scripted.clone(), clock).unwrap();
+    let coordinator = Coordinator::open(config, None, scripted.clone(), clock.clone()).unwrap();
     Rig {
         _dir: dir,
+        clock,
         scripted,
         coordinator,
     }
@@ -193,6 +232,35 @@ async fn adding_a_control_bus_to_the_roster_is_refused_by_role_and_by_hosting_th
     let backend = Arc::new(FakeDriver::new(clock.clone()));
     let by_role = Coordinator::open(config, None, backend, clock).unwrap();
     assert!(by_role.set_bus(&operator, "nas", &add).await.is_err());
+}
+
+#[tokio::test]
+async fn the_coordinators_bus_kept_out_on_purpose_logs_one_info_line_and_no_warning_957() {
+    capture_log();
+    let mut host = bus(
+        "HIGARA",
+        Availability::Ready,
+        &[
+            NO_LABEL,
+            "fleet.manager_takes_passengers is false and the coordinator runs here",
+        ],
+    );
+    host.hosts_coordinator = true;
+    let rig = rig(
+        &["MARS"],
+        false,
+        vec![host, bus("MARS", Availability::Ready, &[])],
+    );
+    for _ in 0..10 {
+        rig.coordinator.reconcile().await.unwrap();
+        rig.clock.advance(1_800_000);
+    }
+    let lines: Vec<String> = logged("fleet_watch")
+        .into_iter()
+        .filter(|line| line.contains("HIGARA"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("INFO"), "{}", lines[0]);
 }
 
 #[tokio::test]
