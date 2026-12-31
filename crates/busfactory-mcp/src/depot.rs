@@ -81,6 +81,7 @@ fn input_schema(tool: &str) -> Value {
                 "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Pins the job to one CPU type. Left out, the job runs on whichever bus is free, amd64 or arm64, unless the profile names a platform, it asks for gpus, or its image has no partner for the other CPU type; a build whose output is arch-specific has to pass this." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
+                "queue": { "type": "string", "description": "Name of the fleet queue to submit to (lower case letters, digits, . _ -). Left out, the coordinator picks one." },
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
                 "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the passenger waits for a bus with that many free." },
@@ -396,6 +397,7 @@ async fn answer(
                     "platform",
                     "timeout",
                     "queue_timeout",
+                    "queue",
                     "priority",
                     "requires",
                     "gpus",
@@ -455,6 +457,7 @@ async fn answer(
                 cwd: owned("cwd")?,
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
+                queue: owned("queue")?,
                 priority: string(name, m, "priority")?
                     .map(str::parse)
                     .transpose()?

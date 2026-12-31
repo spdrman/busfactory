@@ -83,6 +83,7 @@ fn request() -> PassengerRequest {
         queue: None,
         reserve_memory_bytes: None,
         class: None,
+        queue: None,
     }
 }
 

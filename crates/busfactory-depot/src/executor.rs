@@ -376,6 +376,7 @@ fn throw_away(
         cache_reset: false,
         reserve_memory_bytes: None,
         class: None,
+        queue: None,
     }
 }
 
