@@ -37,6 +37,7 @@ pub enum Ending {
 #[async_trait]
 pub trait Fixture: Send + Sync {
     fn chaos(&self) -> Arc<Chaos>;
+    async fn started(&self, name: &str) -> Staged<()>;
     async fn restricted(&self) -> Staged<Arc<dyn Driver>>;
     async fn rebuild(&self) -> Staged<()>;
     async fn second_instance(&self) -> Staged<Arc<dyn Driver>>;

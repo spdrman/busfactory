@@ -37,6 +37,10 @@ impl Fixture for FakeFixture {
         self.chaos.lock().unwrap().clone()
     }
 
+    async fn started(&self, _name: &str) -> Staged<()> {
+        Ok(())
+    }
+
     async fn restricted(&self) -> Staged<Arc<dyn Driver>> {
         let whole = self.fake.capabilities();
         let fewer = Capabilities {
