@@ -80,7 +80,6 @@ fn request() -> PassengerRequest {
         repo: None,
         cache_reset: false,
         alternatives: Vec::new(),
-        queue: None,
         reserve_memory_bytes: None,
         class: None,
         queue: None,

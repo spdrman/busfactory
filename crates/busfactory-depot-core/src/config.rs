@@ -1639,7 +1639,6 @@ impl DepotConfig {
             repo: spec.repo,
             cache_reset: spec.cache_reset,
             alternatives: Vec::new(),
-            queue: None,
             class: spec.class,
             queue: spec.queue,
             reserve_memory_bytes: profile

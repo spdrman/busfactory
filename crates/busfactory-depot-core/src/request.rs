@@ -138,8 +138,6 @@ pub struct PassengerRequest {
     pub queue: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -323,7 +321,6 @@ impl PassengerRequest {
                 image: alt.image.clone(),
                 platform: alt.platform,
                 alternatives: Vec::new(),
-                queue: None,
                 ..self.clone()
             })
             .collect()

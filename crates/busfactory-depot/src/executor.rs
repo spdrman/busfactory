@@ -344,7 +344,6 @@ fn throw_away(
 ) -> PassengerRequest {
     PassengerRequest {
         alternatives: Vec::new(),
-        queue: None,
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         cwd: ".".into(),
         image: alias.to_owned(),
