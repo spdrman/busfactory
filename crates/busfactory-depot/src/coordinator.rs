@@ -4902,6 +4902,7 @@ impl Coordinator {
         };
         let mut outstanding = placed.len();
         let mut waiting = 0;
+        let mut barrier_open = true;
         let keys_of = |passenger: &PassengerStatus| -> Vec<(String, &'static str, String)> {
             passenger
                 .request
@@ -5106,13 +5107,13 @@ impl Coordinator {
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
                 .filter(|_| !passenger.request.alternatives.is_empty());
-            let pick = |want: ResourceRequest, gap: u64| {
+            let pick = |want: ResourceRequest, gap: u64, capped: bool| {
                 slots
                     .iter()
                     .enumerate()
                     .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
                     .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
-                    .filter(|(_, n)| !bus_full(n))
+                    .filter(|(_, n)| !(capped && bus_full(n)))
                     .filter(|(_, n)| want.fits(&n.free))
                     .filter(|(_, n)| disk_short(n).is_none())
                     .filter(|(_, n)| disk_wait(n).is_none())
@@ -5140,10 +5141,10 @@ impl Coordinator {
                     })
                     .map(|(i, _)| i)
             };
-            let overcommitted = pick(want, gap);
+            let overcommitted = pick(want, gap, true);
             let at_full_limit = overcommitted.is_none() && held_too_long;
             let chosen = if at_full_limit {
-                pick(whole, 0)
+                pick(whole, 0, true)
             } else {
                 overcommitted
             };
@@ -5160,7 +5161,11 @@ impl Coordinator {
                 for key in keys_of(&passenger) {
                     key_holder.entry(key).or_insert(passenger.id);
                 }
-                if waiting == 0 {
+                let held_by_cap = queue.max_running_per_bus > 0
+                    && (pick(want, gap, false).is_some()
+                        || held_too_long && pick(whole, 0, false).is_some());
+                if barrier_open && !held_by_cap {
+                    barrier_open = false;
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = slots
                         .iter()
                         .map(|n| {
@@ -6225,17 +6230,13 @@ fn never_fits(
         .copied()
         .filter(|w| w.serves(queues, queue))
         .collect();
-    if members.is_empty() {
-        return verdict(&eligible)
-            .or_else(|| Some(format!("no bus in queue {queue} can ever hold it")));
+    if let Some(why) = verdict(&eligible) {
+        return Some(why);
     }
-    verdict(&members).map(|why| {
-        if members.len() < eligible.len() {
-            format!("{why} (queue {queue})")
-        } else {
-            why
-        }
-    })
+    if members.is_empty() {
+        return Some(format!("no bus in queue {queue} can ever hold it"));
+    }
+    verdict(&members).map(|why| format!("{why} (queue {queue})"))
 }
 
 #[cfg(test)]
