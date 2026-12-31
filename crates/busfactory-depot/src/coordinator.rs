@@ -960,7 +960,7 @@ impl Coordinator {
         let reloaded = {
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let reloaded = current.reloaded(next);
-            let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
+            let janitor = crate::drivers::janitor(&reloaded.config)?;
             *lock(&self.janitor) = janitor.map(Arc::new);
             *current = Arc::new(reloaded.config.clone());
             reloaded
@@ -2464,7 +2464,9 @@ impl Coordinator {
         status.observed_at_ms = now;
         status.stuck_removals = lock(&self.unremoved)
             .values()
-            .filter(|since| removal::is_stuck(**since, now))
+            .filter(|since| {
+                removal::is_stuck(**since, now, self.backend.capabilities().stop_grace_ms)
+            })
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         let passes = fleet::spread(lock(&self.pass_window_ms).iter().copied().collect());
@@ -2909,8 +2911,8 @@ impl Coordinator {
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
         let commits_before = self.journal_commits();
         let mut timings: Vec<(Phase, u64)> = Vec::new();
-        let waits: Arc<Mutex<crate::swarm::PassWaits>> = Arc::default();
-        let result = crate::swarm::PASS_WAITS
+        let waits: Arc<Mutex<crate::pass_waits::PassWaits>> = Arc::default();
+        let result = crate::pass_waits::PASS_WAITS
             .scope(waits.clone(), self.pass(started, &mut timings))
             .await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -3674,9 +3676,9 @@ impl Coordinator {
 
     fn removal_stuck(&self, name: &str) -> bool {
         let now = self.clock.now_ms();
-        lock(&self.unremoved)
-            .get(name)
-            .is_some_and(|since| removal::is_stuck(*since, now))
+        lock(&self.unremoved).get(name).is_some_and(|since| {
+            removal::is_stuck(*since, now, self.backend.capabilities().stop_grace_ms)
+        })
     }
 
     fn removal_pending(&self, name: &str) -> bool {

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::{PassWaits, SwarmDriver, PASS_WAITS};
+use busfactory_depot::pass_waits::{PassWaits, PASS_WAITS};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::driver::Driver;

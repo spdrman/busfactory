@@ -236,6 +236,7 @@ pub enum Delivery {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     pub contract: u32,
+    pub stop_grace_ms: u64,
     pub delivery: Delivery,
     pub own_queue: bool,
     pub bus_gate: bool,

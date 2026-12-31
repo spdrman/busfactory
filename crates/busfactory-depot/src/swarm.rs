@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::drivers::FleetService;
+use crate::pass_waits::Waiting;
 use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
@@ -14,8 +16,8 @@ use bollard::models::{
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
-    ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptions,
-    ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
+    ListContainersOptionsBuilder, ListSecretsOptionsBuilder, ListServicesOptionsBuilder,
+    ListTasksOptions, ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
@@ -24,7 +26,7 @@ use busfactory_depot_core::clock::{Clock, SystemClock};
 use busfactory_depot_core::config::Role;
 use busfactory_depot_core::driver::{
     looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
-    FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
+    FleetObservation, Health, Launch, Leftover, LogPage, Needs, Observation, PendingReason, Pull,
     TaskState, CONTRACT, GPU_RESOURCE, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
 };
 use busfactory_depot_core::report::{LogChunk, LogStream};
@@ -69,51 +71,7 @@ pub struct SwarmDriver {
     not_yet_listed: Mutex<HashSet<String>>,
     pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
-}
-
-#[derive(Default)]
-pub struct PassWaits {
-    open: usize,
-    since: Option<std::time::Instant>,
-    total: Duration,
-}
-
-impl PassWaits {
-    pub fn total(&self) -> Duration {
-        self.total + self.since.map_or(Duration::ZERO, |since| since.elapsed())
-    }
-}
-
-tokio::task_local! {
-    pub static PASS_WAITS: Arc<Mutex<PassWaits>>;
-}
-
-struct Waiting(Option<Arc<Mutex<PassWaits>>>);
-
-impl Waiting {
-    fn start() -> Self {
-        let waits = PASS_WAITS.try_with(Arc::clone).ok();
-        if let Some(waits) = &waits {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open += 1;
-            waits.since.get_or_insert_with(std::time::Instant::now);
-        }
-        Self(waits)
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        if let Some(waits) = &self.0 {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open -= 1;
-            if waits.open == 0 {
-                if let Some(since) = waits.since.take() {
-                    waits.total += since.elapsed();
-                }
-            }
-        }
-    }
+    declared: Capabilities,
 }
 
 type Writing = tokio::sync::watch::Receiver<Option<Result<(), Arc<Error>>>>;
@@ -175,7 +133,7 @@ impl Slot {
     }
 }
 
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
+const STOP_GRACE: Duration = Duration::from_secs(120);
 
 struct Stopping {
     since: tokio::time::Instant,
@@ -423,13 +381,6 @@ pub fn held_back(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FleetService {
-    pub name: String,
-    pub running: u32,
-    pub failed: Vec<String>,
-}
-
 impl SwarmDriver {
     /// Nothing is contacted until the first call, so a manager that is down at start-up only makes
     /// the fleet unhealthy.
@@ -461,7 +412,28 @@ impl SwarmDriver {
             not_yet_listed: Mutex::default(),
             pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
+            declared: Capabilities {
+                contract: CONTRACT,
+                stop_grace_ms: STOP_GRACE.as_millis() as u64,
+                delivery: Delivery::Runner,
+                own_queue: true,
+                bus_gate: true,
+                reports_reservations: true,
+                gpus: true,
+                sidecars: false,
+                volumes: true,
+                secret_files: true,
+                hard_limits: true,
+                nested_engine: false,
+                quiet_host: false,
+                outlives_driver: true,
+            },
         }
+    }
+
+    pub fn with_capabilities(mut self, declared: Capabilities) -> Self {
+        self.declared = declared;
+        self
     }
 
     pub fn with_stale_limit(mut self, limit: Duration) -> Self {
@@ -1175,6 +1147,88 @@ impl SwarmDriver {
         );
     }
 
+    async fn engine_call<T>(
+        &self,
+        hostname: &str,
+        call: impl std::future::Future<Output = Result<T, bollard::errors::Error>>,
+    ) -> Result<Result<T, bollard::errors::Error>, DriverError> {
+        match tokio::time::timeout(ENGINE_CALL_TIMEOUT, call).await {
+            Ok(answer) => {
+                let answered = answer
+                    .as_ref()
+                    .map_or_else(|e| status_code(e).is_some(), |_| true);
+                self.engine_answered(hostname, answered);
+                Ok(answer)
+            }
+            Err(_) => {
+                self.engine_answered(hostname, false);
+                Err(DriverError::new(
+                    DriverErrorKind::Unavailable,
+                    format!("{hostname}'s engine did not answer in time"),
+                ))
+            }
+        }
+    }
+
+    async fn remove_holders(
+        &self,
+        engine: &Docker,
+        hostname: &str,
+        volume: &str,
+    ) -> Result<(), DriverError> {
+        let trip = volume.strip_prefix("depot-work-").unwrap_or(volume);
+        let filters = HashMap::from([("volume", vec![volume.to_string()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let held = self
+            .engine_call(hostname, engine.list_containers(Some(options)))
+            .await?
+            .map_err(unavailable("list the containers holding the work volume"))?;
+        let mut foreign = Vec::new();
+        for id in held.into_iter().filter_map(|c| c.id) {
+            let found = self
+                .engine_call(hostname, engine.inspect_container(&id, None))
+                .await?
+                .map_err(unavailable("inspect the container holding the work volume"))?;
+            let labels = found.config.and_then(|c| c.labels);
+            let of_this_trip = labels
+                .as_ref()
+                .and_then(|l| l.get(LABEL_TRIP))
+                .is_some_and(|t| t == trip);
+            if !of_this_trip || !self.ours(labels.as_ref()) {
+                foreign.push(id);
+                continue;
+            }
+            let gone = RemoveContainerOptionsBuilder::new().force(true).build();
+            match self
+                .engine_call(hostname, engine.remove_container(&id, Some(gone)))
+                .await?
+            {
+                Ok(()) => {}
+                Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) => {
+                    return Err(failed(
+                        DriverErrorKind::Unavailable,
+                        &format!("remove {id}, which holds the work volume on {hostname}"),
+                        &e,
+                    ))
+                }
+            }
+        }
+        if foreign.is_empty() {
+            return Ok(());
+        }
+        Err(DriverError::new(
+            DriverErrorKind::Unavailable,
+            format!(
+                "the work volume {volume} on {hostname} is held by {}, which is not this trip's, so it stays",
+                foreign.join(", ")
+            ),
+        ))
+    }
+
     async fn drop_work_volume(&self, name: &str) -> Result<(), DriverError> {
         let pending = self
             .work_volumes
@@ -1219,6 +1273,25 @@ impl SwarmDriver {
                 }
                 Ok(Ok(())) => self.engine_answered(hostname, true),
                 Ok(Err(e)) if status_code(&e) == Some(404) => self.engine_answered(hostname, true),
+                Ok(Err(e)) if status_code(&e) == Some(409) => {
+                    self.engine_answered(hostname, true);
+                    self.remove_holders(&engine, hostname, &volume).await?;
+                    let options = RemoveVolumeOptionsBuilder::new().force(true).build();
+                    match self
+                        .engine_call(hostname, engine.remove_volume(&volume, Some(options)))
+                        .await?
+                    {
+                        Ok(()) => {}
+                        Err(e) if status_code(&e) == Some(404) => {}
+                        Err(e) => {
+                            return Err(failed(
+                                DriverErrorKind::Unavailable,
+                                &format!("remove the work volume {volume} on {hostname}"),
+                                &e,
+                            ))
+                        }
+                    }
+                }
                 Ok(Err(e)) => {
                     self.engine_answered(hostname, status_code(&e).is_some());
                     return Err(failed(
@@ -1672,6 +1745,7 @@ impl SwarmDriver {
     async fn read_logs(
         &self,
         name: &str,
+        after_seq: u64,
         max_bytes: u32,
         tail: Option<u32>,
     ) -> Result<(Vec<LogChunk>, bool), DriverError> {
@@ -1692,9 +1766,10 @@ impl SwarmDriver {
         };
         let mut stream = self.docker().await?.service_logs(name, Some(options));
         let read = async {
-            let mut chunks = Vec::new();
+            let mut chunks: Vec<LogChunk> = Vec::new();
             let mut cut = false;
             let mut left = max_bytes as usize;
+            let mut seen = 0u64;
             while let Some(item) = stream.next().await {
                 let item = match item {
                     Err(e)
@@ -1702,12 +1777,14 @@ impl SwarmDriver {
                             .contains("invalid multiplexed frame header: [3,") =>
                     {
                         tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
-                        chunks.push(LogChunk {
-                            seq: chunks.len() as u64 + 1,
-                            stream: LogStream::Stderr,
-                            data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
-                            at_ms: SystemClock.now_ms(),
-                        });
+                        if seen + 1 > after_seq {
+                            chunks.push(LogChunk {
+                                seq: seen + 1,
+                                stream: LogStream::Stderr,
+                                data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
+                                at_ms: SystemClock.now_ms(),
+                            });
+                        }
                         break;
                     }
                     item => item.map_err(unavailable("read logs"))?,
@@ -1722,14 +1799,21 @@ impl SwarmDriver {
                     }
                     bollard::container::LogOutput::StdIn { .. } => continue,
                 };
+                seen += 1;
+                if seen <= after_seq {
+                    continue;
+                }
                 let data = String::from_utf8_lossy(&bytes).into_owned();
-                let Some(rest) = left.checked_sub(data.len()) else {
-                    cut = true;
-                    break;
-                };
-                left = rest;
+                match left.checked_sub(data.len()) {
+                    Some(rest) => left = rest,
+                    None if chunks.is_empty() => left = 0,
+                    None => {
+                        cut = true;
+                        break;
+                    }
+                }
                 chunks.push(LogChunk {
-                    seq: chunks.len() as u64 + 1,
+                    seq: seen,
                     stream: kind,
                     data,
                     at_ms: SystemClock.now_ms(),
@@ -1749,21 +1833,7 @@ impl SwarmDriver {
 #[async_trait]
 impl Driver for SwarmDriver {
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            contract: CONTRACT,
-            delivery: Delivery::Runner,
-            own_queue: true,
-            bus_gate: true,
-            reports_reservations: true,
-            gpus: true,
-            sidecars: false,
-            volumes: true,
-            secret_files: true,
-            hard_limits: true,
-            nested_engine: false,
-            quiet_host: false,
-            outlives_driver: true,
-        }
+        self.declared
     }
 
     fn take_slowest_call(&self) -> Option<(String, u64)> {
@@ -1971,6 +2041,13 @@ impl Driver for SwarmDriver {
         }
         if !spec.image.contains("@sha256:") {
             return Err(rejected("the image is not pinned by digest"));
+        }
+        let lacking = self
+            .declared
+            .lacks(Needs::of(spec))
+            .or_else(|| (spec.bus.is_none() && !self.declared.own_queue).then_some("own_queue"));
+        if let Some(what) = lacking {
+            return Err(rejected(&format!("this driver does not declare {what}")));
         }
         let (Ok(nano_cpus), Ok(memory)) = (
             i64::try_from(spec.resources.nano_cpus),
@@ -2210,15 +2287,12 @@ impl Driver for SwarmDriver {
         after_seq: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DriverError> {
-        let (chunks, truncated) = self.read_logs(name, max_bytes, None).await?;
-        Ok(LogPage {
-            chunks: chunks.into_iter().filter(|c| c.seq > after_seq).collect(),
-            truncated,
-        })
+        let (chunks, truncated) = self.read_logs(name, after_seq, max_bytes, None).await?;
+        Ok(LogPage { chunks, truncated })
     }
 
     async fn tail(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, DriverError> {
-        Ok(self.read_logs(name, 4 << 20, Some(lines)).await?.0)
+        Ok(self.read_logs(name, 0, 4 << 20, Some(lines)).await?.0)
     }
 
     async fn prepare(&self, image: &str, bus_id: &str) -> Result<Pull, DriverError> {

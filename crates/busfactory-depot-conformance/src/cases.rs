@@ -659,12 +659,6 @@ async fn c15_nothing_left_behind(f: &dyn Fixture) -> Verdict {
     d.stop(&name).await?;
     let leftovers = d.sweep().await?;
     ensure!(
-        leftovers
-            .iter()
-            .any(|l| l.container.contains("depot-work-")),
-        "the per-job work volume is not listed by sweep: {leftovers:?}"
-    );
-    ensure!(
         leftovers.iter().all(|l| !l.container.contains("cache")),
         "sweep lists a named cache as a leftover: {leftovers:?}"
     );

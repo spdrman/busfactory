@@ -206,7 +206,22 @@ fn answer(
                 None => reply(201, json!({"ID": format!("id-{name}")})),
             }
         }
-        ("GET", ["containers", "json"]) => reply(200, json!(api.containers)),
+        ("GET", ["containers", "json"]) => {
+            let held = filter(query, "volume");
+            let listed: Vec<Value> = api
+                .containers
+                .iter()
+                .filter(|c| {
+                    held.iter().all(|volume| {
+                        c["Mounts"]
+                            .as_array()
+                            .is_some_and(|m| m.iter().any(|m| m["Name"] == volume.as_str()))
+                    })
+                })
+                .cloned()
+                .collect();
+            reply(200, json!(listed))
+        }
         ("GET", ["containers", id, "json"]) => {
             match api.containers.iter().find(|c| c["Id"] == *id) {
                 Some(c) => reply(200, c.clone()),
@@ -227,6 +242,22 @@ fn answer(
         }
         ("GET", ["volumes"]) => reply(200, json!({"Volumes": api.volumes, "Warnings": null})),
         ("DELETE", ["volumes", name]) => {
+            let holders: Vec<String> = api
+                .containers
+                .iter()
+                .filter(|c| {
+                    c["Mounts"]
+                        .as_array()
+                        .is_some_and(|m| m.iter().any(|m| m["Name"] == *name))
+                })
+                .filter_map(|c| c["Id"].as_str().map(str::to_string))
+                .collect();
+            if !holders.is_empty() {
+                return reply(
+                    409,
+                    json!({"message": format!("remove {name}: volume is in use - [{}]", holders.join(", "))}),
+                );
+            }
             api.volumes.retain(|v| v["Name"] != *name);
             api.removed_volumes.push(name.to_string());
             reply(204, json!({}))
