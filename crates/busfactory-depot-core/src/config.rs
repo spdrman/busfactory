@@ -46,6 +46,47 @@ pub struct DepotConfig {
     pub chosen: Option<String>,
     pub buses: BTreeMap<String, Bus>,
     pub disk_groups: BTreeMap<String, DiskGroup>,
+    pub queues: BTreeMap<String, Queue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Queue {
+    pub buses: Vec<String>,
+    pub labels: Vec<String>,
+    pub priority: u32,
+    pub max_cpu: Option<String>,
+    pub max_memory: Option<String>,
+    pub max_running: u32,
+    pub max_running_per_bus: u32,
+    pub max_unfinished: u32,
+    pub max_unfinished_per_project: u32,
+    pub submitters: Vec<String>,
+    pub requires: Vec<String>,
+    pub lend_to: Vec<String>,
+    pub reclaim_grace_seconds: u64,
+    pub settle_seconds: u64,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self {
+            buses: Vec::new(),
+            labels: Vec::new(),
+            priority: 50,
+            max_cpu: None,
+            max_memory: None,
+            max_running: 0,
+            max_running_per_bus: 0,
+            max_unfinished: 0,
+            max_unfinished_per_project: 0,
+            submitters: Vec::new(),
+            requires: Vec::new(),
+            lend_to: Vec::new(),
+            reclaim_grace_seconds: 120,
+            settle_seconds: 30,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -515,6 +556,8 @@ pub struct Profile {
     pub cache_key: Option<String>,
     #[serde(default)]
     pub platform: Option<ProfilePlatform>,
+    #[serde(default)]
+    pub queue: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1133,6 +1176,7 @@ impl DepotConfig {
                 image: None,
                 disk: None,
                 disk_use: DiskUse::Heavy,
+                queue: None,
                 caches: Vec::new(),
                 requires: Vec::new(),
                 gpus: 0,
@@ -1150,6 +1194,19 @@ impl DepotConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn queues(&self) -> BTreeMap<String, Queue> {
+        BTreeMap::new()
+    }
+
+    pub fn refuse_queue_removal(
+        &self,
+        next: &DepotConfig,
+        unfinished: &BTreeMap<String, u64>,
+    ) -> Result<(), DepotError> {
+        let _ = (next, unfinished);
+        Ok(())
     }
 
     pub fn reloaded(&self, mut next: DepotConfig) -> Reloaded {
