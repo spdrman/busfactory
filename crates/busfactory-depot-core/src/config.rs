@@ -24,7 +24,6 @@ use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest, NA
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
 pub const DEFAULT_IMAGE: &str = "rust";
-pub const DEFAULT_DRIVER: &str = "swarm";
 /// The execution timeout used when neither a flag nor a profile gives one.
 pub const DEFAULT_EXECUTION_TIMEOUT_SECONDS: u64 = 1800;
 
@@ -1212,7 +1211,7 @@ impl DepotConfig {
     }
 
     pub fn fleet_driver(&self) -> &str {
-        self.fleet.driver.as_deref().unwrap_or(DEFAULT_DRIVER)
+        self.fleet.driver.as_deref().unwrap_or("swarm")
     }
 
     pub fn driver_names(&self) -> BTreeSet<&str> {

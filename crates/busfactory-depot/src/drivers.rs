@@ -77,19 +77,17 @@ pub fn local(_config: &DepotConfig) -> Local {
     Local
 }
 
-type Make = fn(&DepotConfig) -> Result<Arc<dyn Driver>, DepotError>;
-
-const COMPILED: &[(&str, Make)] = &[
-    #[cfg(feature = "driver-swarm")]
-    ("swarm", build),
-];
-
 pub fn registry(config: &DepotConfig) -> Result<Vec<Arc<dyn Driver>>, DepotError> {
+    type Make = fn(&DepotConfig) -> Result<Arc<dyn Driver>, DepotError>;
+    let compiled: &[(&str, Make)] = &[
+        #[cfg(feature = "driver-swarm")]
+        ("swarm", build),
+    ];
     config
         .driver_names()
         .into_iter()
         .map(
-            |wanted| match COMPILED.iter().find(|(name, _)| *name == wanted) {
+            |wanted| match compiled.iter().find(|(name, _)| *name == wanted) {
                 Some((_, make)) => make(config),
                 None => Err(DepotError::new(
                     busfactory_depot_core::ErrorCode::InvalidConfig,
