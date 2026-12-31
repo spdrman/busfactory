@@ -1578,10 +1578,10 @@ pub async fn stage_workspace(
                     eprintln!("depot: waiting to send the source: {}", plain(&e.message));
                 }
                 let wait = match e.retry_after_seconds {
-                    Some(seconds) => {
-                        Duration::from_secs(seconds)
-                            + Duration::from_millis(rand::random_range(0..=500))
-                    }
+                    Some(seconds) => Duration::from_secs(seconds)
+                        .saturating_add(Duration::from_millis(rand::random_range(0..=500)))
+                        .max(Duration::from_millis(250))
+                        .min(RECONNECT.saturating_sub(asked.elapsed())),
                     None => {
                         let wait = pause;
                         pause = (pause * 2).min(Duration::from_secs(1));
