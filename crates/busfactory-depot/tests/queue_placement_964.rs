@@ -216,3 +216,58 @@ async fn a_waiting_queue_head_keeps_its_barrier_against_a_lower_queue_on_a_share
     assert_eq!(fleet.state(small), PassengerState::Queued);
     assert!(fleet.placed_on(small).is_none());
 }
+
+#[tokio::test]
+async fn a_waiting_head_of_a_lower_queue_still_gets_its_barrier_while_a_higher_queue_waits_on_its_cap_968(
+) {
+    let fleet = fleet(BENCH, &[("plain", 4), ("colima", 4)]);
+    let bench_running = fleet.submit("bench-running", "bench", 1, 600);
+    let filler = fleet.submit("filler", "", 2, 600);
+    fleet.tick().await;
+    assert_eq!(fleet.state(bench_running), PassengerState::Running);
+    assert_eq!(fleet.state(filler), PassengerState::Running);
+    fleet.submit("bench-waiting", "bench", 1, 600);
+    let head = fleet.submit("head", "", 4, 600);
+    let small = fleet.submit("small", "", 2, 3600);
+    fleet.tick().await;
+    assert_eq!(fleet.state(head), PassengerState::Queued);
+    assert_eq!(fleet.state(small), PassengerState::Queued);
+    assert!(fleet.placed_on(small).is_none());
+}
+
+const DERIVED: &str = r#"
+[buses.colima]
+labels = ["bench"]
+exclusive = ["bench"]
+"#;
+
+#[tokio::test]
+async fn with_no_queues_a_passenger_only_the_exclusive_bus_could_hold_keeps_its_hint_968() {
+    let fleet = fleet(DERIVED, &[("open", 4), ("colima", 8)]);
+    let passenger = fleet.submit("wide", "", 6, 600);
+    fleet.tick().await;
+    let reason = fleet.reason(passenger);
+    assert_eq!(
+        fleet.state(passenger),
+        PassengerState::Unschedulable,
+        "{reason}"
+    );
+    assert!(
+        reason.contains("colima takes only passengers that require bench"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+async fn with_no_queues_the_unschedulable_wording_names_no_queue_968() {
+    let fleet = fleet(DERIVED, &[("open", 4), ("colima", 8)]);
+    let passenger = fleet.submit("huge", "", 16, 600);
+    fleet.tick().await;
+    let reason = fleet.reason(passenger);
+    assert_eq!(
+        fleet.state(passenger),
+        PassengerState::Unschedulable,
+        "{reason}"
+    );
+    assert!(!reason.contains("(queue"), "{reason}");
+}
