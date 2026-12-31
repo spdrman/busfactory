@@ -67,6 +67,7 @@ fn fleet(bus_url: Option<&str>) -> Fleet {
             cache_key: None,
             platform: None,
             disk_use: Default::default(),
+            queue: None,
             disk: None,
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },
