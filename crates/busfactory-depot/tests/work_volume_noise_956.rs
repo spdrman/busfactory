@@ -330,13 +330,17 @@ async fn doctor_names_a_bus_whose_work_volumes_stay_because_it_has_no_engine_add
         "{rows:?}"
     );
     assert!(
+        !rows[0]["detail"].as_str().unwrap().contains("docker_hosts"),
+        "{rows:?}"
+    );
+    assert!(
         rows[0]["fix"].as_str().unwrap().contains("bus_engines"),
         "{rows:?}"
     );
 }
 
 #[tokio::test]
-async fn doctor_says_nothing_for_a_bus_with_an_engine_address_or_a_cleanup_docker_host_956() {
+async fn doctor_lists_no_row_for_an_engine_address_or_a_docker_host_which_is_a_known_gap_956() {
     let with_engine = rig::rig_with(|config, _| {
         config
             .fleet
