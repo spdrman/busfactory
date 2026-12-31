@@ -46,6 +46,9 @@ fn launch() -> Launch {
         caches: Vec::new(),
         binds: Vec::new(),
         reserve_memory_bytes: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
     }
 }
 
@@ -107,7 +110,16 @@ async fn a_driver_that_declares_fewer_capabilities_refuses_what_it_cannot_do_920
     });
     let mut needs_a_queue = launch();
     needs_a_queue.bus = None;
+    let mut needs_sidecars = launch();
+    needs_sidecars.sidecars = true;
+    let mut needs_a_nested_engine = launch();
+    needs_a_nested_engine.nested_engine = true;
+    let mut needs_a_quiet_host = launch();
+    needs_a_quiet_host.quiet_host = true;
     for (what, wanted) in [
+        ("sidecars", needs_sidecars),
+        ("a nested engine", needs_a_nested_engine),
+        ("a quiet host", needs_a_quiet_host),
         ("gpus", needs_gpus),
         ("volumes", needs_volumes),
         ("secret files", needs_secrets),
