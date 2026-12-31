@@ -110,7 +110,7 @@ async fn a_forced_cancel_has_the_leftover_container_removed_on_its_bus() {
         .cancel_force(&alice(), passenger)
         .await
         .unwrap();
-    assert_eq!(reply.state, PassengerState::OutcomeUnknown);
+    assert_eq!(reply.state, PassengerState::Cancelled);
     assert_eq!(
         fleet.backend.containers_removed(),
         [("w1".to_string(), "c0ffee".to_string())]
@@ -130,7 +130,7 @@ async fn a_bus_that_refuses_does_not_stop_the_forced_cancel_from_settling() {
         .cancel_force(&alice(), passenger)
         .await
         .unwrap();
-    assert_eq!(reply.state, PassengerState::OutcomeUnknown);
+    assert_eq!(reply.state, PassengerState::Cancelled);
     assert!(fleet.backend.containers_removed().is_empty());
 }
 
