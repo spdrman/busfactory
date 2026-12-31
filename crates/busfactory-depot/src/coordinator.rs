@@ -1646,6 +1646,7 @@ impl Coordinator {
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
         let queue = resolve_queue(&self.config(), request)?;
+        self.config().admit_to_queue(&queue, &who.name, request)?;
         let hint = hint_from(&peaks, &starved, request);
         let tx = db.transaction().map_err(internal)?;
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
@@ -1690,6 +1691,46 @@ impl Coordinator {
                     who.name
                 ),
             ));
+        }
+        let rules = self.config().queues().remove(&queue).unwrap_or_default();
+        if rules.max_unfinished > 0 {
+            let in_queue: u32 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
+                     WHERE a.finished_ms IS NULL AND a.gone = 0 AND j.queue = ?1",
+                    [queue.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            if in_queue >= rules.max_unfinished {
+                return Err(DepotError::new(
+                    ErrorCode::QuotaExceeded,
+                    format!(
+                        "queue {queue:?} already holds {in_queue} unfinished passengers, its limit (queues.{queue}.max_unfinished); retry in about {RETRY_AFTER_SECONDS}s"
+                    ),
+                ));
+            }
+        }
+        if rules.max_unfinished_per_project > 0 {
+            let held_in_queue: u32 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
+                     WHERE a.finished_ms IS NULL AND a.gone = 0 AND j.principal = ?1
+                       AND j.queue = ?2
+                       AND COALESCE(json_extract(j.request, '$.project'), '') = ?3",
+                    [who.name.as_str(), queue.as_str(), project],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            if held_in_queue >= rules.max_unfinished_per_project {
+                return Err(DepotError::new(
+                    ErrorCode::QuotaExceeded,
+                    format!(
+                        "{} already holds {held_in_queue} unfinished passengers in project {project:?} in queue {queue:?}, its share of that queue (queues.{queue}.max_unfinished_per_project); retry in about {RETRY_AFTER_SECONDS}s",
+                        who.name
+                    ),
+                ));
+            }
         }
         let passenger = TicketId::new();
         let mut stored = request.clone();
