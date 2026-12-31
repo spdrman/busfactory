@@ -2465,7 +2465,7 @@ impl Driver for SwarmDriver {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .values()
-                .map(|(volume, _)| volume.clone())
+                .map(|(volume, _, _)| volume.clone())
                 .collect();
             let ours = |labels: &HashMap<String, String>| {
                 labels.get(LABEL_MANAGED).is_some_and(|v| v == "true")
