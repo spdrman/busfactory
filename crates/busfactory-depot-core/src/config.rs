@@ -1231,6 +1231,12 @@ impl DepotConfig {
                 }
             }
         }
+        if !self.queues.is_empty() && queues.get("default").map_or(true, |q| q.buses.is_empty()) {
+            return Err(invalid(
+                "queues.default.buses names no bus: every bus is in another queue, so leave one out of them or list it under [queues.default]"
+                    .into(),
+            ));
+        }
         for (name, profile) in &self.profiles {
             if let Some(queue) = profile.queue.as_ref().filter(|q| !queues.contains_key(*q)) {
                 return Err(invalid(format!(

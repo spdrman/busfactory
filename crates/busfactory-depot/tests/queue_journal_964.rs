@@ -149,6 +149,37 @@ fn the_unfinished_are_resolved_once_at_the_first_start_and_never_again_964() {
 }
 
 #[test]
+fn the_runbook_way_down_then_up_again_resolves_the_unfinished_once_more_966() {
+    let rig = previous_build_rig();
+    assert_eq!(rig.queue_of(WANTS_BENCH), "bench");
+    let Rig { dir, coordinator } = rig;
+    drop(coordinator);
+    let runbook = include_str!("../../../docs/depot/RUNBOOK.md");
+    let block = runbook
+        .split("From 101")
+        .nth(1)
+        .expect("RUNBOOK has a From 101 block")
+        .split("```sql")
+        .nth(1)
+        .expect("the From 101 block has its statements")
+        .split("```")
+        .next()
+        .unwrap();
+    let db = Connection::open(journal(dir.path())).unwrap();
+    db.execute_batch(block).unwrap();
+    let version: u32 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 100);
+    drop(db);
+    let again = Rig {
+        coordinator: open_in(dir.path(), ""),
+        dir,
+    };
+    assert_eq!(again.queue_of(WANTS_BENCH), "bench");
+}
+
+#[test]
 fn queue_bench_without_require_bench_lands_in_bench_964() {
     let rig = rig("");
     let id = rig.submit("a", json!({"queue": "bench"}));

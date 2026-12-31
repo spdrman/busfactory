@@ -264,6 +264,16 @@ Saved build caches and the work volume sweep talk to each bus's own engine, thro
 
    The key is the hostname as Swarm shows it.
 
+### A bus with no engine address
+
+A bus gets a work volume for its passengers only when `fleet.bus_engines` or `cleanup.docker_hosts` names it. On any other bus (today that is `docker-desktop`, the MacBook, and `colima`) a passenger gets no `/work` mount and no `DEPOT_WORK_DIR`, so no work volume is made and nothing piles up there. Only MARS has an engine entry on the live fleet.
+
+To give the MacBook work volumes, its Docker engine has to be reachable from HIGARA, where the coordinator runs. That is a choice about what the Mac takes on, not a disk fix, and I haven't opened it. The way is the same as for MARS above:
+
+* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket rather than `/var/run/docker.sock`. `ssh -L` does not expand `~` in the remote socket path, so write `/Users/<user>/.docker/run/docker.sock`.
+
+The real gap is a bus with only a `cleanup.docker_hosts` entry. It gets work volumes, but the driver and its sweep of leftover volumes at each start only read `fleet.bus_engines`, so it cannot remove them. A `docker_hosts` entry only lets the clean-up after each task remove a work volume that a leftover container still has mounted. The coordinator warns once per bus per start when a passenger that did mount a work volume leaves a bus with no `fleet.bus_engines` address. Give such a bus a `fleet.bus_engines` entry too.
+
 ## Deploying a new build
 
 What I did on 2026-12-23 to move the live fleet to a new build, in this order:
