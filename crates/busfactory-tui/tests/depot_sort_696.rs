@@ -58,6 +58,7 @@ fn passenger(s: &Spec) -> PassengerStatus {
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
             cpu_usec: None,
             peak_memory_bytes: None,
             peak_anon_bytes: None,

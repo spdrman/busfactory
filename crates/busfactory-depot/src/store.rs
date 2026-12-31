@@ -367,6 +367,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
                 reserved_memory_bytes: Some(request.seat_reservation().memory_bytes),
+                last_borrower_at_ms: None,
             },
             request,
             principal: r.get(1)?,

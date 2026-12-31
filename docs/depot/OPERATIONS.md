@@ -80,6 +80,8 @@ On a machine that also does other work, treat all of this as best effort. Swarm 
 
 depot never runs a command twice unless the passenger asked for retries (`--retries N`, at most `limits.max_auto_retries`, default 2, never above 5), and never after an unknown outcome. Only `infrastructure_failed` is retried by itself, and `timed_out` only with `--retry-on timed_out`; `failed` and `cancelled` never are. Each retry waits 30 s, 60 s, 120 s (with jitter), prefers another bus, and the fleet retries at most `limits.max_auto_retries_per_hour` times an hour (default 20), holding the rest as `queued` with the reason in `status`. A manual `retry` does not count against the automatic budget, and a passenger stops at 50 trips.
 
+Lending is the one exception to the line above. When a queue lists another in `lend_to`, the other queue's passengers may ride its idle buses, and one still running when the lender queue gets a passenger (after `reclaim_grace_seconds`), or when the lent bus stops being ready, is stopped and goes back into its own queue as a new trip. The command runs again from the start. That trip counts against neither the retry budget nor the trip limits, and each lend and reclaim is in the audit (`queue_lend`, `queue_reclaim`). A job that must not run twice goes in a queue nothing lends to. Timed rows stay on `bench-queue.sh` until the quiet host check of #822 exists.
+
 ## Security boundary
 
 * Clients authenticate with a bearer token from a file only the coordinator's account can read. A client that isn't an operator sees and manages only its own passengers.
