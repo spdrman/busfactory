@@ -237,6 +237,22 @@ impl Drop for Reader<'_> {
     }
 }
 
+pub fn bump_generation(db: &Connection) -> Result<u64, DepotError> {
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES ('driver_generation', '1')
+         ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        [],
+    )
+    .map_err(internal)?;
+    db.query_row(
+        "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'driver_generation'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|generation| generation as u64)
+    .map_err(internal)
+}
+
 pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
     let mut db = Connection::open(path).map_err(internal)?;
     db.busy_timeout(std::time::Duration::from_secs(5))

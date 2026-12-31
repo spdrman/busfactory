@@ -24,11 +24,11 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
         .map(|dir| PathBuf::from(dir).join(".depot-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
-        let backend = crate::drivers::build(&config)?;
-        let coordinator = Coordinator::open(
+        let drivers = crate::drivers::registry(&config)?;
+        let coordinator = Coordinator::open_drivers(
             config,
             fleet_locks.as_deref(),
-            backend,
+            drivers,
             Arc::new(SystemClock),
         )?;
         coordinator.refuse_another_coordinator().await?;

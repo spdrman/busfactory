@@ -93,7 +93,7 @@ impl Coordinator {
     }
 
     async fn bus_hostname(&self, bus: &str) -> String {
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -120,7 +120,7 @@ impl Coordinator {
             .flat_map(|k| &k.copies)
             .map(|c| (c.bus.as_str(), c.volume.as_str()))
             .collect();
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -303,7 +303,7 @@ impl Coordinator {
                 "only an operator forgets the cache copies of a bus",
             ));
         }
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -502,7 +502,7 @@ impl Coordinator {
                 );
                 let mut stray = Vec::new();
                 let forgotten = store::forgotten_buses(&*self.readers.get()?)?;
-                let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+                let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
                     .await
                     .ok()
                     .and_then(Result::ok)

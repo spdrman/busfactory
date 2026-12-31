@@ -52,7 +52,7 @@ impl Coordinator {
         if !config.buses.values().any(|bus| bus.drive_counters) {
             return;
         }
-        let buses = tokio::time::timeout(Duration::from_secs(15), self.backend.buses())
+        let buses = tokio::time::timeout(Duration::from_secs(15), self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)

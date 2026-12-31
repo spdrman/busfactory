@@ -77,8 +77,36 @@ pub fn local(_config: &DepotConfig) -> Local {
     Local
 }
 
+pub fn registry(config: &DepotConfig) -> Result<Vec<Arc<dyn Driver>>, DepotError> {
+    type Make = fn(&DepotConfig) -> Result<Arc<dyn Driver>, DepotError>;
+    let compiled: &[(&str, Make)] = &[
+        #[cfg(feature = "driver-swarm")]
+        ("swarm", build),
+    ];
+    let wanted: std::collections::BTreeSet<&str> = config
+        .buses
+        .values()
+        .filter_map(|bus| bus.driver.as_deref())
+        .chain([config.fleet_driver()])
+        .collect();
+    wanted
+        .into_iter()
+        .map(
+            |wanted| match compiled.iter().find(|(name, _)| *name == wanted) {
+                Some((_, make)) => make(config),
+                None => Err(DepotError::new(
+                    busfactory_depot_core::ErrorCode::InvalidConfig,
+                    format!(
+                    "driver {wanted:?} is not in this build: it needs the driver-{wanted} feature"
+                ),
+                )),
+            },
+        )
+        .collect()
+}
+
 #[cfg(feature = "driver-swarm")]
-pub fn build(config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
+fn build(config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
     Ok(Arc::new(
         crate::swarm::SwarmDriver::new(None, &config.fleet.name, &config.fleet.node_label)
             .with_reserve(config.server_reserve()?.unwrap_or_default())
@@ -91,14 +119,6 @@ pub fn build(config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
             .with_stale_limit(std::time::Duration::from_secs(
                 config.limits.manager_stale_seconds,
             )),
-    ))
-}
-
-#[cfg(not(feature = "driver-swarm"))]
-pub fn build(_config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
-    Err(DepotError::new(
-        busfactory_depot_core::ErrorCode::InvalidConfig,
-        "this build has no driver compiled in",
     ))
 }
 
