@@ -2417,7 +2417,9 @@ impl Coordinator {
         status.observed_at_ms = now;
         status.stuck_removals = lock(&self.unremoved)
             .values()
-            .filter(|since| removal::is_stuck(**since, now, self.backend.capabilities().stop_grace_ms))
+            .filter(|since| {
+                removal::is_stuck(**since, now, self.backend.capabilities().stop_grace_ms)
+            })
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         let passes = fleet::spread(lock(&self.pass_window_ms).iter().copied().collect());
@@ -3598,9 +3600,9 @@ impl Coordinator {
 
     fn removal_stuck(&self, name: &str) -> bool {
         let now = self.clock.now_ms();
-        lock(&self.unremoved)
-            .get(name)
-            .is_some_and(|since| removal::is_stuck(*since, now, self.backend.capabilities().stop_grace_ms))
+        lock(&self.unremoved).get(name).is_some_and(|since| {
+            removal::is_stuck(*since, now, self.backend.capabilities().stop_grace_ms)
+        })
     }
 
     fn removal_pending(&self, name: &str) -> bool {

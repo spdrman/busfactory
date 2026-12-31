@@ -131,6 +131,7 @@ impl Driver for OnTheLab {
 struct SwarmFixture {
     chaos: Mutex<Arc<Chaos>>,
     manager: Docker,
+    reports: Mutex<HashMap<String, FinalReport>>,
 }
 
 impl SwarmFixture {
@@ -139,6 +140,7 @@ impl SwarmFixture {
         Self {
             chaos: Mutex::new(Arc::new(Chaos::new(driver))),
             manager: Docker::connect_with_defaults().expect("DOCKER_HOST of the lab manager"),
+            reports: Mutex::default(),
         }
     }
 
@@ -351,7 +353,7 @@ impl Fixture for SwarmFixture {
 
     async fn report(&self, name: &str) -> Staged<Option<FinalReport>> {
         let Ok(Some(seen)) = self.raw().inspect(name).await else {
-            return Ok(None);
+            return Ok(self.reports.lock().unwrap().get(name).cloned());
         };
         let (Some(code), true) = (
             seen.exit_code,
@@ -373,7 +375,14 @@ impl Fixture for SwarmFixture {
             "parcels": [],
             "missing_parcels": [],
         });
-        Ok(serde_json::from_value(report).ok())
+        let made: Option<FinalReport> = serde_json::from_value(report).ok();
+        if let Some(report) = &made {
+            self.reports
+                .lock()
+                .unwrap()
+                .insert(name.to_string(), report.clone());
+        }
+        Ok(made)
     }
 
     async fn lose_next_answer(&self) -> Staged<()> {
