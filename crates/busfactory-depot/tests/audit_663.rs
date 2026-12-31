@@ -102,6 +102,7 @@ fn bus(host: &str, reasons: &[&str]) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: host == "HIGARA",
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }

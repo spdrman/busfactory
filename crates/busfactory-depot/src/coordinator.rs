@@ -142,6 +142,7 @@ pub struct Coordinator {
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     unremoved: Mutex<HashMap<String, u64>>,
+    stops_audited: Mutex<std::collections::HashSet<String>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -502,6 +503,7 @@ impl Coordinator {
             reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
             unremoved: Mutex::new(HashMap::new()),
+            stops_audited: Mutex::default(),
             bus_capabilities: Mutex::default(),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
@@ -2190,6 +2192,7 @@ impl Coordinator {
                 "cancel_force",
                 &passenger.to_string(),
                 serde_json::json!({
+                    "driver": self.backend.capabilities().name,
                     "state": status.state.as_str(),
                     "settled": settled,
                     "why": why,
@@ -2445,7 +2448,23 @@ impl Coordinator {
     }
 
     async fn fleet_buses(&self) -> Result<Vec<BusInfo>, DriverError> {
-        Ok(self.with_maintenance(self.with_disk(self.with_loads(self.backend.buses().await?))))
+        Ok(self.with_driver(
+            self.with_maintenance(self.with_disk(self.with_loads(self.backend.buses().await?))),
+        ))
+    }
+
+    fn with_driver(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
+        let declared = lock(&self.bus_capabilities);
+        let fleet_driver = self.backend.capabilities().name;
+        for bus in &mut buses {
+            bus.driver = Some(
+                declared
+                    .get(&bus.id)
+                    .map_or(fleet_driver, |c| c.name)
+                    .to_string(),
+            );
+        }
+        buses
     }
 
     fn with_disk(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
@@ -2920,6 +2939,8 @@ impl Coordinator {
         let waited_on_reads = u64::try_from(lock(&waits).total().as_millis()).unwrap_or(u64::MAX);
         self.note_pass(duration_ms, waited_on_reads);
         let readings = self.backend.readings();
+        let backend_calls = readings.calls.saturating_sub(calls);
+        let driver = self.backend.capabilities().name;
         let slowest_call = readings.slowest_call;
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
             let timed = |wanted: Phase| {
@@ -2945,10 +2966,11 @@ impl Coordinator {
                         busfactory_depot_core::journal_disk::parse_io_pressure_avg10(&text)
                     })
                     .map(|percent| (percent * 100.0).round() as u32),
+                driver: Some(driver.to_string()),
+                backend_calls,
             }
         });
         self.track_budget(slow.clone());
-        let backend_calls = readings.calls.saturating_sub(calls);
         let journal_commits = self.journal_commits().saturating_sub(commits_before);
         let journal_ms = self
             .journal_micros
@@ -2958,6 +2980,7 @@ impl Coordinator {
         if let Some(slow) = slow {
             tracing::warn!(
                 duration_ms,
+                driver,
                 backend_calls,
                 journal_ms,
                 journal_commits,
@@ -2974,6 +2997,7 @@ impl Coordinator {
         } else {
             tracing::debug!(
                 duration_ms,
+                driver,
                 backend_calls,
                 journal_ms,
                 journal_commits,
@@ -3078,7 +3102,9 @@ impl Coordinator {
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let buses = self.with_maintenance(self.with_disk(self.with_loads(fleet_observation.buses)));
+        let buses = self.with_driver(
+            self.with_maintenance(self.with_disk(self.with_loads(fleet_observation.buses))),
+        );
         *lock(&self.seen_buses) = buses.clone();
         let services: HashMap<String, Observation> = fleet_observation
             .services
@@ -3645,9 +3671,13 @@ impl Coordinator {
             Ok(()) => {
                 lock(&self.holding).remove(name);
                 lock(&self.unremoved).remove(name);
+                self.audit_stop(name, "ok");
                 Ok(())
             }
             Err(e) if e.kind.class() == ErrorClass::UnknownOutcome => {
+                if !lock(&self.unremoved).contains_key(name) {
+                    self.audit_stop(name, "unproven");
+                }
                 lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
@@ -3672,6 +3702,28 @@ impl Coordinator {
                 Err(e)
             }
         }
+    }
+
+    fn audit_stop(&self, name: &str, answer: &str) {
+        if answer == "ok" && !lock(&self.stops_audited).insert(name.to_string()) {
+            return;
+        }
+        let (subject, trip) = match self.trip_behind(name) {
+            Ok(Some((passenger, _, trip))) => (passenger.to_string(), Some(trip)),
+            _ => (name.to_string(), None),
+        };
+        self.audit(
+            "coordinator",
+            "job_stop",
+            &subject,
+            serde_json::json!({
+                "driver": self.backend.capabilities().name,
+                "passenger": subject,
+                "trip": trip,
+                "name": name,
+                "answer": answer,
+            }),
+        );
     }
 
     fn removal_stuck(&self, name: &str) -> bool {
@@ -5216,7 +5268,32 @@ impl Coordinator {
     }
 
     async fn launch(&self, passenger: &PassengerStatus, spec: &Launch) -> Result<bool, DepotError> {
-        match self.backend.launch(spec).await {
+        let answer = self.backend.launch(spec).await;
+        let said = match &answer {
+            Ok(()) => Some("ok"),
+            Err(e) => match e.kind.class() {
+                ErrorClass::Fatal => Some("refused"),
+                ErrorClass::UnknownOutcome => Some("unknown"),
+                ErrorClass::Adopt | ErrorClass::Retryable => None,
+            },
+        };
+        if let Some(said) = said {
+            self.audit(
+                "coordinator",
+                "job_launch",
+                &passenger.id.to_string(),
+                serde_json::json!({
+                    "driver": self.backend.capabilities().name,
+                    "passenger": passenger.id.to_string(),
+                    "trip_id": passenger.trip.id.to_string(),
+                    "bus": spec.bus,
+                    "name": spec.name(),
+                    "trip": spec.trip_number,
+                    "answer": said,
+                }),
+            );
+        }
+        match answer {
             Ok(()) => Ok(true),
             Err(e) => match e.kind.class() {
                 ErrorClass::Fatal => self
@@ -5228,7 +5305,8 @@ impl Coordinator {
                         Ok(Some(_)) => Ok(true),
                         Ok(None) | Err(_) => {
                             let message = format!(
-                                "the launch answer was lost and {name} was not found by name; not launching again"
+                                "the launch answer was lost and {name} was not found by name; not launching again. Ways out: busfactory depot cancel --force {id}, or busfactory depot retry --acknowledge-unknown {id}; a job that shows up under that name later is adopted",
+                                id = passenger.id
                             );
                             let change = Change {
                                 reason: Some(&message),

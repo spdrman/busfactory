@@ -25,6 +25,7 @@ fn silent(host: &str, arch: Arch) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }

@@ -24,6 +24,7 @@ fn bus(total: ResourceRequest, reserved: Option<ResourceRequest>) -> BusInfo {
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         host: None,

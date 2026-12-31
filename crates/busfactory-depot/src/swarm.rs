@@ -413,6 +413,7 @@ impl SwarmDriver {
             pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
             declared: Capabilities {
+                name: "swarm",
                 contract: CONTRACT,
                 stop_grace_ms: STOP_GRACE.as_millis() as u64,
                 delivery: Delivery::Runner,
@@ -1585,6 +1586,7 @@ impl SwarmDriver {
                     held_back: None,
                     guard: Some(guard_service),
                     hosts_coordinator: is_local,
+                    driver: None,
                     disk_note: None,
                     disk_cache_bytes: None,
                     id,

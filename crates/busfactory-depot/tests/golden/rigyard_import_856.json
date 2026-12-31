@@ -25,7 +25,7 @@
     "unknown": 3
   },
   "not_imported_rows": {
-    "audit": 1,
+    "audit": 8,
     "buses": 3,
     "cache_destroyed": 0,
     "cache_forgotten_buses": 0,
