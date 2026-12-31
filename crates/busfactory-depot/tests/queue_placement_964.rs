@@ -101,6 +101,8 @@ impl Fleet {
 }
 
 const BENCH: &str = r#"
+[buses.plain]
+
 [buses.colima]
 labels = ["bench"]
 exclusive = ["bench"]
@@ -114,6 +116,7 @@ max_running_per_bus = 1
 
 const SHARED: &str = r#"
 [buses.shared]
+[buses.spare]
 
 [queues.hi]
 buses = ["shared"]
@@ -172,7 +175,7 @@ async fn a_higher_queue_goes_first_on_a_shared_bus_968() {
 #[tokio::test]
 async fn max_running_holds_passengers_back_with_the_named_reason_968() {
     let fleet = fleet(
-        "[buses.big]\n[queues.e2e]\nbuses = [\"big\"]\nmax_running = 2\n",
+        "[buses.big]\n[buses.spare]\n[queues.e2e]\nbuses = [\"big\"]\nmax_running = 2\n",
         &[("big", 16)],
     );
     let ids: Vec<TicketId> = (0..3)
