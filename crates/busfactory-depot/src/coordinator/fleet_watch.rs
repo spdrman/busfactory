@@ -42,11 +42,24 @@ impl Coordinator {
 
     pub(super) async fn watch_fleet(&self, buses: &[BusInfo]) {
         let now = self.clock.now_ms();
-        let events = lock(&self.bus_watch).observe(now, buses);
+        let events = {
+            let mut watch = lock(&self.bus_watch);
+            watch.quiet_coordinator_bus = !self.config().fleet.manager_takes_passengers;
+            watch.observe(now, buses)
+        };
         for event in events {
             match event {
                 BusEvent::Out { hostname, reasons } => {
                     tracing::warn!(bus = %hostname, why = %reasons.join("; "), "a bus left the fleet");
+                    self.audit(
+                        "coordinator",
+                        "bus_out",
+                        &hostname,
+                        serde_json::json!({ "why": reasons }),
+                    );
+                }
+                BusEvent::OutByDesign { hostname, reasons } => {
+                    tracing::info!(bus = %hostname, why = %reasons.join("; "), "a bus is out of the fleet by design");
                     self.audit(
                         "coordinator",
                         "bus_out",
