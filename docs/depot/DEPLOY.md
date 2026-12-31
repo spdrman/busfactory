@@ -264,6 +264,17 @@ Saved build caches and the work volume sweep talk to each bus's own engine, thro
 
    The key is the hostname as Swarm shows it.
 
+### The MacBook bus has no engine address
+
+`docker-desktop` (the MacBook) has no entry in `fleet.bus_engines`, so the driver can't remove a passenger's work volume there and the volumes pile up on the Mac. The coordinator warns once per bus per start (the rest go to debug) and `busfactory doctor --depot` lists a "work volumes stay on docker-desktop" row for as long as the bus has no address.
+
+Giving it one means the Mac's Docker engine has to be reachable from HIGARA, where the coordinator runs. Two ways, both the same as for MARS above:
+
+* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket (`~/.docker/run/docker.sock`) rather than `/var/run/docker.sock`.
+* Or name a `cleanup.docker_hosts` entry for the bus, which the clean-up already reads.
+
+I haven't opened any of this. Whether HIGARA gets a way into the Mac's engine is the owner's call, so until then the volumes stay and the doctor row stays.
+
 ## Deploying a new build
 
 What I did on 2026-12-23 to move the live fleet to a new build, in this order:

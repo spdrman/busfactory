@@ -6,6 +6,8 @@ mod rig;
 
 use std::sync::{Arc, Mutex};
 
+use busfactory_depot::cleanup::{Janitor, Policy};
+use busfactory_depot::cleanup_docker::connect;
 use busfactory_depot::doctor::examine;
 use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::config::DepotConfig;
@@ -202,7 +204,10 @@ async fn a_bus_with_no_engine_address_is_warned_about_once_however_many_passenge
     for n in 1..=3 {
         swarm.stop(&name_of(n)).await.unwrap();
     }
-    let warned = logged("fleet.bus_engines has no address");
+    let warned: Vec<String> = logged("fleet.bus_engines has no address")
+        .into_iter()
+        .filter(|l| l.contains("WARN"))
+        .collect();
     assert_eq!(warned.len(), 2, "{warned:?}");
     assert!(warned.iter().all(|l| l.contains("WARN")), "{warned:?}");
     assert!(warned.iter().any(|l| l.contains("bus=n1")), "{warned:?}");
@@ -341,13 +346,22 @@ async fn doctor_says_nothing_for_a_bus_with_an_engine_address_or_a_cleanup_docke
     .await;
     let rows = work_volume_rows(&with_engine).await;
     assert!(rows.is_empty(), "{rows:?}");
-    let with_host = rig::rig_with(|config, _| {
-        config
-            .cleanup
-            .docker_hosts
-            .insert("w1".into(), "tcp://127.0.0.1:1".into());
-    })
-    .await;
+    let with_host = rig::rig().await;
+    with_host.coordinator.set_janitor(Janitor {
+        buses: connect(
+            &std::collections::BTreeMap::from([(
+                "w1".to_string(),
+                "tcp://127.0.0.1:1".to_string(),
+            )]),
+            "local",
+        )
+        .unwrap(),
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 0,
+            fleet_repos: Vec::new(),
+        },
+    });
     let rows = work_volume_rows(&with_host).await;
     assert!(rows.is_empty(), "{rows:?}");
 }

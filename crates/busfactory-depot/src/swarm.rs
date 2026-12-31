@@ -54,6 +54,7 @@ pub struct SwarmDriver {
     work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
     engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
+    engineless_warned: Mutex<HashSet<String>>,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     slowest_call: Mutex<Option<(String, u64)>>,
@@ -154,6 +155,10 @@ fn status_code(e: &Error) -> Option<u16> {
         Error::DockerResponseServerError { status_code, .. } => Some(*status_code),
         _ => None,
     }
+}
+
+fn already_in_progress(e: &Error) -> bool {
+    status_code(e) == Some(409) && e.to_string().contains("already in progress")
 }
 
 fn labels_of(service: &Service) -> Option<&HashMap<String, String>> {
@@ -395,6 +400,7 @@ impl SwarmDriver {
             work_volumes: Mutex::default(),
             work_volumes_scanned: Mutex::default(),
             engine_backoff: Mutex::default(),
+            engineless_warned: Mutex::default(),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             slowest_call: Mutex::default(),
@@ -1189,10 +1195,20 @@ impl SwarmDriver {
             .map_err(unavailable("list the containers holding the work volume"))?;
         let mut foreign = Vec::new();
         for id in held.into_iter().filter_map(|c| c.id) {
-            let found = self
+            let found = match self
                 .engine_call(hostname, engine.inspect_container(&id, None))
                 .await?
-                .map_err(unavailable("inspect the container holding the work volume"))?;
+            {
+                Ok(found) => found,
+                Err(e) if status_code(&e) == Some(404) => continue,
+                Err(e) => {
+                    return Err(failed(
+                        DriverErrorKind::Unavailable,
+                        "inspect the container holding the work volume",
+                        &e,
+                    ))
+                }
+            };
             let labels = found.config.and_then(|c| c.labels);
             let of_this_trip = labels
                 .as_ref()
@@ -1209,6 +1225,9 @@ impl SwarmDriver {
             {
                 Ok(()) => {}
                 Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) if already_in_progress(&e) => {
+                    tracing::debug!(bus = %hostname, container = %id, "its removal is already in progress");
+                }
                 Err(e) => {
                     return Err(failed(
                         DriverErrorKind::Unavailable,
@@ -1250,7 +1269,16 @@ impl SwarmDriver {
         for id in &bus_ids {
             let hostname = hostnames.get(id).unwrap_or(id);
             let Some(host) = self.engines.get(hostname) else {
-                tracing::warn!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                let first = self
+                    .engineless_warned
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(hostname.clone());
+                if first {
+                    tracing::warn!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                } else {
+                    tracing::debug!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                }
                 continue;
             };
             if self.engine_backed_off(hostname) {
@@ -1284,6 +1312,9 @@ impl SwarmDriver {
                     {
                         Ok(()) => {}
                         Err(e) if status_code(&e) == Some(404) => {}
+                        Err(e) if already_in_progress(&e) => {
+                            tracing::debug!(bus = %hostname, volume = %volume, "its removal is already in progress");
+                        }
                         Err(e) => {
                             return Err(failed(
                                 DriverErrorKind::Unavailable,
