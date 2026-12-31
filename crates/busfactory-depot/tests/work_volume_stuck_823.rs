@@ -2,6 +2,7 @@
 mod docker_api;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::driver::Driver;
@@ -11,12 +12,22 @@ use serde_json::{json, Value};
 
 const NAME: &str = "depot-local-passenger-1";
 
-fn holder(id: &str, volume: &str, fleet: &str) -> Value {
+fn holder(id: &str, volume: &str, fleet: &str, trip: &str) -> Value {
     json!({
         "Id": id,
-        "Config": {"Labels": {"depot.managed": "true", "depot.fleet": fleet}},
+        "Config": {"Labels": {"depot.managed": "true", "depot.fleet": fleet, "depot.trip": trip}},
         "Mounts": [{"Type": "volume", "Name": volume}],
     })
+}
+
+fn trip_of(volume: &str) -> &str {
+    volume.strip_prefix("depot-work-").unwrap()
+}
+
+fn point_the_holder_at(engine: &Shared, volume: &str, trip: &str) {
+    let mut engine = engine.lock().unwrap();
+    engine.containers[0]["Mounts"] = json!([{"Type": "volume", "Name": volume}]);
+    engine.containers[0]["Config"]["Labels"]["depot.trip"] = json!(trip);
 }
 
 async fn finished_trip_with(holders: Vec<Value>) -> (SwarmDriver, Shared, Shared, String) {
@@ -55,8 +66,8 @@ async fn finished_trip_with(holders: Vec<Value>) -> (SwarmDriver, Shared, Shared
 async fn a_finished_trip_whose_container_holds_its_volume_has_no_stuck_removal_after_two_passes_823(
 ) {
     let (swarm, manager, engine, volume) =
-        finished_trip_with(vec![holder("c1", "PLACEHOLDER", "local")]).await;
-    engine.lock().unwrap().containers[0]["Mounts"] = json!([{"Type": "volume", "Name": volume}]);
+        finished_trip_with(vec![holder("c1", "PLACEHOLDER", "local", "PLACEHOLDER")]).await;
+    point_the_holder_at(&engine, &volume, trip_of(&volume));
     assert!(swarm.stop(NAME).await.is_err());
     manager.lock().unwrap().tasks.clear();
     let second = swarm.stop(NAME).await;
@@ -79,8 +90,8 @@ async fn a_finished_trip_whose_container_holds_its_volume_has_no_stuck_removal_a
 #[tokio::test]
 async fn a_holder_of_another_fleet_is_left_alone_and_named_in_the_error_823() {
     let (swarm, manager, engine, volume) =
-        finished_trip_with(vec![holder("c9", "PLACEHOLDER", "other")]).await;
-    engine.lock().unwrap().containers[0]["Mounts"] = json!([{"Type": "volume", "Name": volume}]);
+        finished_trip_with(vec![holder("c9", "PLACEHOLDER", "other", "PLACEHOLDER")]).await;
+    point_the_holder_at(&engine, &volume, trip_of(&volume));
     assert!(swarm.stop(NAME).await.is_err());
     manager.lock().unwrap().tasks.clear();
     let held = swarm.stop(NAME).await.unwrap_err();
@@ -92,4 +103,40 @@ async fn a_holder_of_another_fleet_is_left_alone_and_named_in_the_error_823() {
     let engine = engine.lock().unwrap();
     assert!(engine.removed_containers.is_empty());
     assert!(engine.removed_volumes.is_empty());
+}
+
+#[tokio::test]
+async fn a_holder_of_another_trip_is_left_alone_and_named_in_the_error_823() {
+    let (swarm, manager, engine, volume) =
+        finished_trip_with(vec![holder("c5", "PLACEHOLDER", "local", "PLACEHOLDER")]).await;
+    point_the_holder_at(&engine, &volume, "someone-elses-trip");
+    assert!(swarm.stop(NAME).await.is_err());
+    manager.lock().unwrap().tasks.clear();
+    let held = swarm.stop(NAME).await.unwrap_err();
+    assert!(held.message.contains("c5"), "{}", held.message);
+    let engine = engine.lock().unwrap();
+    assert!(engine.removed_containers.is_empty());
+    assert!(engine.removed_volumes.is_empty());
+}
+
+async fn a_stalled_engine_call_ends_the_second_pass_823(stalled: &'static str) {
+    let (swarm, manager, engine, volume) =
+        finished_trip_with(vec![holder("c1", "PLACEHOLDER", "local", "PLACEHOLDER")]).await;
+    point_the_holder_at(&engine, &volume, trip_of(&volume));
+    assert!(swarm.stop(NAME).await.is_err());
+    manager.lock().unwrap().tasks.clear();
+    engine.lock().unwrap().delays = vec![(stalled, Duration::from_secs(40))];
+    let ended = tokio::time::timeout(Duration::from_secs(16), swarm.stop(NAME)).await;
+    let answer = ended.unwrap_or_else(|_| panic!("{stalled} was waited on for more than 16s"));
+    assert!(answer.is_err());
+}
+
+#[tokio::test]
+async fn an_inspect_that_never_answers_does_not_hold_the_pass_823() {
+    a_stalled_engine_call_ends_the_second_pass_823("GET /containers/c1/json").await;
+}
+
+#[tokio::test]
+async fn a_container_removal_that_never_answers_does_not_hold_the_pass_823() {
+    a_stalled_engine_call_ends_the_second_pass_823("DELETE /containers/c1").await;
 }
