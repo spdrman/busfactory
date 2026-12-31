@@ -73,6 +73,7 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | a passenger sits in submitted, starting or collecting | `stuck` | busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger> |
 | a container is still running after its passenger was removed | `leftover` | ssh <bus> docker rm -f <container> |
 | the registry or guard service is down or failing | `fleet-services` | docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack |
+| a driver does not answer, or declares less than the passengers need | `driver` | busfactory doctor --depot names what it can and cannot do; fix the manager it talks to, see docs/depot/DRIVER-CONTRACT.md |
 | a bus lists fewer cards than it should or a card probe fails | `gpu` | busfactory depot buses, then check nvidia-smi on the bus and the probe's gpu_image |
 | a bus left the fleet and nobody removed it | `gone-buses` | busfactory depot bus check-out <name> if the bus left on purpose, else bring it back and relabel it |
 | a bus in the expected list is not taking passengers | `expected-buses` | busfactory depot buses for the reason per bus; busfactory depot bus check-out <name> to take one out on purpose |
