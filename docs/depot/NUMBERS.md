@@ -1,11 +1,12 @@
 # Depot numbers
 
-One definition for every number the depot reports. The code that computes them is `crates/busfactory-depot-core/src/stats.rs`, and `depot status`, `depot queue`, `depot report`, `--json`, the MCP reply and the screen carry the same `Load`. A docs test (`crates/busfactory-depot-core/tests/stats_991.rs`) fails when a field of `Load` or of a series point has no row here.
+One definition for every number the depot reports. The code that computes them is `crates/busfactory-depot-core/src/stats.rs`. P13 (#993) and P14 (#994) make `depot status`, `depot queue`, `depot report`, `--json`, the MCP reply and the screen carry the same `Load`; until they land nothing outside core carries it. A docs test (`crates/busfactory-depot-core/tests/stats_991.rs`) fails when a field of `Load` or of a series point has no row in the first table.
 
 Counting rules:
 
 - A passenger is accepted once and leaves once, however many trips it had.
 - A retry, an auto retry, a reclaim and a pin stop requeue a trip. They are not a second arrival and not a finish.
+- Any trip that has a later trip of the same passenger is a requeue, whatever its own ending.
 - finished is succeeded plus failed. Timed out, cancelled and expired passengers are never completions.
 - in_system at the end of a window equals in_system at its start plus accepted minus finished, ended_early and left_unserved.
 - Percentiles use the nearest rank: the value at position ceil(n times percent over 100) of the sorted samples. A p50 needs 5 samples and a p95 needs 20, under that the value is absent and the count stays.
@@ -14,7 +15,7 @@ Counting rules:
 
 | field | unit | definition | window | floor |
 |---|---|---|---|---|
-| `state` | word | ok, busy, overloaded or held. Overloaded when clear_ms stays above fleet.overload_clear_seconds (3600) for 15 minutes or a passenger expired in the last hour; back down only after 15 minutes under half of it. Busy above a quarter of it. Held when everything queued waits by rule. | 15 minutes each way | none |
+| `state` | word | ok, busy, overloaded or held. Overloaded when clear_ms stays above the threshold (3600 seconds, a parameter of the gate; its config key is reserved below) for 15 minutes or a passenger expired in the last hour; back down only after 15 minutes under half of it. Busy above a quarter of it. Held when everything queued waits by rule. | 15 minutes each way | none |
 | `clear_ms` | ms | Passengers waiting for room divided by service_rate_per_hour. Absent when there is no service rate. | tick | needs a service rate |
 | `accepted_per_hour` | rate | Passengers accepted per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
 | `finished_per_hour` | rate | Passengers finished per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
@@ -44,11 +45,19 @@ Counting rules:
 | `requeued` | trips | Trips ended by a retry, an auto retry, a reclaim or a pin stop. Never an arrival and never a finish. | bucket | none |
 | `last` | passengers | A level at the end of the bucket. When buckets fold, the last bucket value. | bucket | none |
 | `max` | passengers | The larger of a level at the start and at the end of the bucket. When buckets fold, the largest. | bucket | none |
-| `requeue_wait_ms` | ms | The wait of a later trip of a passenger. | hour or day | 5 samples for a p50, 20 for a p95 |
-| `time_to_placement_ms` | ms | Accepted to handed to a bus (what tune calls queue wait today). | 7 or 30 days | 5 samples for a p50, 20 for a p95 |
-| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. | 7 days | 20 samples |
-| `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events |
-| `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events |
-| `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none |
-| `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples |
-| `seats` | passengers | How many passengers the fleet ran at once while something waited for room, p50 and p95, with busy minutes and busy periods. | 7 days | not enough data under the floors |
+
+## Reserved names
+
+These name things that do not exist yet. They are written down so later issues use these names and no others. The issue that brings each is in the last column.
+
+| field | unit | definition | window | floor | brought by |
+|---|---|---|---|---|---|
+| `requeue_wait_ms` | ms | The wait of a later trip of a passenger. | hour or day | 5 samples for a p50, 20 for a p95 | P12 (#992) |
+| `time_to_placement_ms` | ms | Accepted to handed to a bus (what tune calls queue wait today). | 7 or 30 days | 5 samples for a p50, 20 for a p95 | P12 (#992) |
+| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. | 7 days | 20 samples | P13 (#993) |
+| `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events | P13 (#993) |
+| `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P13 (#993) |
+| `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none | P13 (#993) |
+| `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples | P13 (#993) |
+| `seats` | passengers | How many passengers the fleet ran at once while something waited for room, p50 and p95, with busy minutes and busy periods. | 7 days | not enough data under the floors | P10 (#989) |
+| `fleet.overload_clear_seconds` | seconds | The config key for the overload threshold, 3600 by default. | config | none | P13 (#993) |

@@ -2,12 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const P50_FLOOR: usize = 5;
-pub const P95_FLOOR: usize = 20;
-pub const RATE_FLOOR: usize = 20;
-pub const MEASURE_FLOOR: u32 = 10;
-pub const RATE_WINDOWS_MS: [u64; 3] = [900_000, 1_800_000, 3_600_000];
-pub const HOLD_MS: u64 = 900_000;
 const HOUR_MS: f64 = 3_600_000.0;
 
 pub fn percentile<T: Copy>(sorted: &[T], percent: usize) -> T {
@@ -26,8 +20,8 @@ pub fn spread(values: &[u64]) -> Spread {
     sorted.sort_unstable();
     Spread {
         count: u32::try_from(sorted.len()).unwrap_or(u32::MAX),
-        p50: (sorted.len() >= P50_FLOOR).then(|| percentile(&sorted, 50)),
-        p95: (sorted.len() >= P95_FLOOR).then(|| percentile(&sorted, 95)),
+        p50: (sorted.len() >= 5).then(|| percentile(&sorted, 50)),
+        p95: (sorted.len() >= 20).then(|| percentile(&sorted, 95)),
     }
 }
 
@@ -104,9 +98,11 @@ pub fn fold(rows: &[TripRow], from_ms: u64, bucket_ms: u64, count: usize) -> Vec
         if let Some(started) = journey.iter().find_map(|row| row.started_ms) {
             bump(started, |b| b.started += 1);
         }
-        for row in journey {
+        for (position, row) in journey.iter().enumerate() {
             let at = row.ended_ms.unwrap_or(row.created_ms);
+            let later = position + 1 < journey.len();
             match row.end {
+                Some(_) if later => bump(at, |b| b.requeued += 1),
                 Some(TripEnd::Retried | TripEnd::Reclaimed | TripEnd::PinStopped) => {
                     bump(at, |b| b.requeued += 1);
                 }
@@ -212,9 +208,10 @@ pub fn rate(at_ms: &[u64], now_ms: u64) -> Rate {
             .filter(|at| **at <= now_ms && now_ms - **at < window)
             .count()
     };
-    for window in RATE_WINDOWS_MS {
+    const WINDOWS_MS: [u64; 3] = [900_000, 1_800_000, 3_600_000];
+    for window in WINDOWS_MS {
         let events = within(window);
-        if events >= RATE_FLOOR {
+        if events >= 20 {
             return Rate {
                 events: events as u32,
                 window_ms: window,
@@ -222,7 +219,7 @@ pub fn rate(at_ms: &[u64], now_ms: u64) -> Rate {
             };
         }
     }
-    let widest = RATE_WINDOWS_MS[RATE_WINDOWS_MS.len() - 1];
+    let widest = WINDOWS_MS[WINDOWS_MS.len() - 1];
     Rate {
         events: within(widest) as u32,
         window_ms: widest,
@@ -239,7 +236,7 @@ pub enum Source {
 }
 
 pub fn service_rate(finished: u32, busy_ms: u64, nominal_per_hour: f64) -> (f64, Source) {
-    if finished >= MEASURE_FLOOR && busy_ms > 0 {
+    if finished >= 10 && busy_ms > 0 {
         (finished as f64 * HOUR_MS / busy_ms as f64, Source::Measured)
     } else {
         (nominal_per_hour, Source::Nominal)
@@ -273,6 +270,7 @@ impl Gate {
         expired_last_hour: u32,
         threshold_ms: u64,
     ) -> State {
+        const HOLD_MS: u64 = 900_000;
         if expired_last_hour > 0 {
             self.state = State::Overloaded;
             self.above_since = None;
@@ -280,6 +278,7 @@ impl Gate {
             return self.state;
         }
         if waiting_for_room == 0 && waiting_by_rule > 0 {
+            self.above_since = None;
             return State::Held;
         }
         let clear = clear_ms.unwrap_or(0);
