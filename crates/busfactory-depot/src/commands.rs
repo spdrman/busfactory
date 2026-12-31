@@ -1727,6 +1727,7 @@ async fn send(
         repo: passenger.repo,
         cache_reset: passenger.cache_reset,
         class: passenger.class,
+        queue: passenger.queue,
         branch,
         project: passenger.project,
         driver: passenger.driver,
