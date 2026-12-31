@@ -1,10 +1,14 @@
 #![allow(dead_code)]
 
+use busfactory_depot_core::pin::{
+    boarding, choose_bus, guaranteed_start, hard_end, Holder as PinHolder, Limit, Start,
+};
+
 pub const MARGIN: i64 = 180;
 pub const STARVATION: i64 = 3600;
 pub const DRAIN_AFTER: i64 = 1800;
 pub const QUEUE_TIMEOUT: i64 = 14400;
-pub const RUNNER_GRACE: i64 = 1800;
+pub const START_TIMEOUT: i64 = 600;
 
 #[derive(Clone, Copy)]
 pub struct Want {
@@ -69,16 +73,95 @@ fn free_heavy(bus: &Bus, b: usize, held: &[Holder]) -> u32 {
     bus.heavy_slots.saturating_sub(used)
 }
 
+fn want_vec(w: Want) -> Vec<u64> {
+    vec![w.cpu as u64, w.heavy as u64]
+}
+
+fn limits(bus: &Bus) -> Vec<Limit> {
+    vec![
+        Limit {
+            capacity: bus.cpu.saturating_sub(bus.outside_cpu) as u64,
+            spareable: true,
+        },
+        Limit {
+            capacity: bus.heavy_slots as u64,
+            spareable: false,
+        },
+    ]
+}
+
+fn pin_holders(b: usize, held: &[Holder]) -> Vec<PinHolder> {
+    held.iter()
+        .filter(|h| h.bus == b)
+        .map(|h| PinHolder {
+            want: want_vec(h.want),
+            hard_end: Some(hard_end(
+                h.started_at,
+                h.placed_at,
+                START_TIMEOUT,
+                h.timeout,
+                MARGIN,
+            )),
+            expected_end: None,
+        })
+        .collect()
+}
+
+struct BusPin {
+    id: u32,
+    at: i64,
+    spare: Vec<u64>,
+}
+
 pub fn dispatch(pins: bool, buses: &[Bus], holders: &[Holder], queue: &[Cand], now: i64) -> Plan {
+    dispatch_from(pins, &[], buses, holders, queue, now)
+}
+
+pub fn dispatch_from(
+    pins: bool,
+    previous: &[(u32, usize)],
+    buses: &[Bus],
+    holders: &[Holder],
+    queue: &[Cand],
+    now: i64,
+) -> Plan {
     let mut held = holders.to_vec();
     let mut order: Vec<&Cand> = queue.iter().collect();
     order.sort_by_key(|c| (!c.high, c.arrived, c.id));
+    order.sort_by_key(|c| !previous.iter().any(|p| p.0 == c.id));
     let mut plan = Plan::default();
-    let mut barrier: Option<(usize, i64, u32)> = None;
-    let mut waiting = false;
+    let mut bus_pin: Vec<Option<BusPin>> = buses.iter().map(|_| None).collect();
+    if pins {
+        for (id, b) in previous {
+            let Some(c) = queue.iter().find(|c| c.id == *id) else {
+                continue;
+            };
+            if let Some(s) = guaranteed_start(
+                &limits(&buses[*b]),
+                &pin_holders(*b, &held),
+                &want_vec(c.want),
+                now,
+            ) {
+                plan.pins.push((c.id, *b, s.at));
+                bus_pin[*b] = Some(BusPin {
+                    id: c.id,
+                    at: s.at,
+                    spare: s.spare,
+                });
+            }
+        }
+    }
     for c in order {
+        let own = bus_pin
+            .iter()
+            .position(|p| p.as_ref().map_or(false, |p| p.id == c.id));
+        let tries: Vec<usize> = own
+            .into_iter()
+            .chain((0..buses.len()).filter(|b| Some(*b) != own))
+            .collect();
         let mut picked = None;
-        for (b, bus) in buses.iter().enumerate() {
+        for b in tries {
+            let bus = &buses[b];
             if bus.arch != c.arch
                 || free_cpu(bus, b, &held) < c.want.cpu
                 || free_heavy(bus, b, &held) < c.want.heavy
@@ -86,15 +169,19 @@ pub fn dispatch(pins: bool, buses: &[Bus], holders: &[Holder], queue: &[Cand], n
                 continue;
             }
             if pins {
-                if let Some((bb, shadow, spare)) = barrier.as_mut() {
-                    if *bb == b {
-                        let ends = now + c.timeout + RUNNER_GRACE;
-                        if ends <= *shadow {
-                        } else if c.want.cpu <= *spare {
-                            *spare -= c.want.cpu;
-                        } else {
-                            continue;
-                        }
+                if let Some(p) = bus_pin[b].as_mut() {
+                    if p.id != c.id
+                        && boarding(
+                            p.at,
+                            &mut p.spare,
+                            &want_vec(c.want),
+                            now + c.timeout + MARGIN,
+                            None,
+                            MARGIN,
+                        )
+                        .is_none()
+                    {
+                        continue;
                     }
                 }
             }
@@ -102,6 +189,12 @@ pub fn dispatch(pins: bool, buses: &[Bus], holders: &[Holder], queue: &[Cand], n
             break;
         }
         if let Some(b) = picked {
+            for p in bus_pin.iter_mut() {
+                if p.as_ref().map_or(false, |p| p.id == c.id) {
+                    *p = None;
+                }
+            }
+            plan.pins.retain(|p| p.0 != c.id);
             held.push(Holder {
                 bus: b,
                 want: c.want,
@@ -112,46 +205,26 @@ pub fn dispatch(pins: bool, buses: &[Bus], holders: &[Holder], queue: &[Cand], n
             plan.placed.push((c.id, b));
             continue;
         }
-        if !pins || waiting {
+        if !pins || own.is_some() {
             continue;
         }
-        waiting = true;
-        let mut best: Option<(usize, i64, u32)> = None;
-        for (b, bus) in buses.iter().enumerate() {
-            if bus.arch != c.arch || c.want.cpu > bus.cpu {
-                continue;
-            }
-            let mut ends: Vec<(i64, u32)> = held
-                .iter()
-                .filter(|h| h.bus == b)
-                .map(|h| {
-                    (
-                        h.started_at.unwrap_or(now) + h.timeout + RUNNER_GRACE,
-                        h.want.cpu,
-                    )
-                })
-                .collect();
-            ends.sort();
-            let mut room = free_cpu(bus, b, &held);
-            let mut shadow = if room >= c.want.cpu { Some(now) } else { None };
-            for (end, cpu) in ends {
-                if shadow.is_some() {
-                    break;
-                }
-                room += cpu;
-                if room >= c.want.cpu {
-                    shadow = Some(end);
-                }
-            }
-            if let Some(s) = shadow {
-                if best.map_or(true, |x| s < x.1) {
-                    best = Some((b, s, room - c.want.cpu));
-                }
-            }
-        }
-        if let Some((b, s, spare)) = best {
-            barrier = Some((b, s, spare));
-            plan.pins.push((c.id, b, s));
+        let options: Vec<(usize, Start)> = buses
+            .iter()
+            .enumerate()
+            .filter(|(b, bus)| bus.arch == c.arch && bus_pin[*b].is_none())
+            .filter_map(|(b, bus)| {
+                guaranteed_start(&limits(bus), &pin_holders(b, &held), &want_vec(c.want), now)
+                    .map(|s| (b, s))
+            })
+            .collect();
+        if let Some(b) = choose_bus(&options, None, 0) {
+            let s = options.into_iter().find(|o| o.0 == b).unwrap().1;
+            plan.pins.push((c.id, b, s.at));
+            bus_pin[b] = Some(BusPin {
+                id: c.id,
+                at: s.at,
+                spare: s.spare,
+            });
         }
     }
     plan
@@ -192,6 +265,7 @@ pub fn run(pins: bool, buses: &[Bus], jobs: &[Job], horizon: i64) -> Vec<Rec> {
     let mut arrived = 0;
     let mut queue: Vec<Cand> = Vec::new();
     let mut running: Vec<(Holder, usize, i64)> = Vec::new();
+    let mut pinned: Vec<(u32, usize)> = Vec::new();
     loop {
         let next_arrival = jobs.get(arrived).map_or(i64::MAX, |j| j.cand.arrived);
         let next_end = running.iter().map(|r| r.2).min().unwrap_or(i64::MAX);
@@ -218,7 +292,8 @@ pub fn run(pins: bool, buses: &[Bus], jobs: &[Job], horizon: i64) -> Vec<Rec> {
             arrived += 1;
         }
         let holders: Vec<Holder> = running.iter().map(|r| r.0.clone()).collect();
-        let plan = dispatch(pins, buses, &holders, &queue, now);
+        let plan = dispatch_from(pins, &pinned, buses, &holders, &queue, now);
+        pinned = plan.pins.iter().map(|p| (p.0, p.1)).collect();
         for (id, _, s) in &plan.pins {
             recs[*id as usize].first_pin.get_or_insert(*s);
         }
