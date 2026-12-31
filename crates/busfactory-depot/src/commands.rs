@@ -1526,6 +1526,7 @@ pub async fn stage_workspace(
 ) -> Result<String, DepotError> {
     let internal = |e: String| DepotError::new(ErrorCode::Internal, format!("packing: {e}"));
     let exclude = config.client.exclude.clone();
+    let no_git = config.client.no_git;
     let limits = LuggageLimits {
         max_bytes: parse_bytes(&config.limits.max_luggage)?,
         ..LuggageLimits::default()
@@ -1541,6 +1542,7 @@ pub async fn stage_workspace(
             exclude: &exclude,
             limits,
             progress: None,
+            no_git,
         };
         pack(&root, &archive, &options).map(|packed| (packed, archive))
     })
@@ -1611,6 +1613,9 @@ async fn send(
     config: &DepotConfig,
     client: &dyn DepotClient,
 ) -> Result<(SubmitResponse, String), DepotError> {
+    let mut with_flag = config.clone();
+    with_flag.client.no_git |= passenger.no_git;
+    let config = &with_flag;
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &passenger.env {

@@ -65,11 +65,10 @@ const GIT_REDIRECTS: &[&str] = &[
 
 #[derive(Clone, Copy, Default)]
 pub struct PackOptions<'a> {
-    /// Extra gitignore lines, applied after the built-in secret patterns.
     pub exclude: &'a [String],
     pub limits: LuggageLimits,
-    /// Called with each path once its bytes are in the archive.
     pub progress: Option<&'a dyn Fn(&str)>,
+    pub no_git: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -156,7 +155,7 @@ fn pack_once(
     secrets: &Gitignore,
     options: &PackOptions,
 ) -> Result<Packed, DepotError> {
-    let (stamps, excluded) = survey(root, secrets)?;
+    let (stamps, excluded) = survey(root, secrets, options.no_git)?;
 
     // Refuse on shape and size before reading any content.
     let unread = "0".repeat(64);
@@ -234,7 +233,7 @@ fn pack_once(
         .map_err(out)?;
 
     // The same files, with the same stamps, as before the first byte was read.
-    let (after, _) = survey(root, secrets)?;
+    let (after, _) = survey(root, secrets, options.no_git)?;
     if after != stamps {
         let path = stamps
             .keys()
@@ -246,14 +245,14 @@ fn pack_once(
     Ok(Packed { manifest, excluded })
 }
 
-/// Every path that belongs in the luggage with its stamp, and what was left out.
 fn survey(
     root: &Path,
     secrets: &Gitignore,
+    no_git: bool,
 ) -> Result<(BTreeMap<String, Stamp>, Vec<String>), DepotError> {
     let mut paths = BTreeSet::new();
     let mut excluded = Vec::new();
-    if in_repository(root)? {
+    if !no_git && in_repository(root)? {
         list_git(root, "", &mut paths, &mut excluded)?;
     } else {
         list_plain(root, &mut paths)?;
@@ -266,9 +265,49 @@ fn survey(
         {
             continue;
         }
-        if secrets
-            .matched_path_or_any_parents(&path, false)
-            .is_ignore()
+        let references_only = path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
+            && !path.rsplit_once('/').is_some_and(|(parent, _)| {
+                secrets
+                    .matched_path_or_any_parents(parent, true)
+                    .is_ignore()
+            })
+            && fs::read_to_string(root.join(&path)).is_ok_and(|text| {
+                text.len() <= 64 * 1024
+                    && text.lines().map(str::trim).all(|line| {
+                        let Some((key, value)) = line.split_once('=') else {
+                            return true;
+                        };
+                        if line.starts_with(['#', ';']) {
+                            return true;
+                        }
+                        let (key, value) = (key.to_ascii_lowercase(), value.trim());
+                        let reference = value
+                            .strip_prefix("${")
+                            .and_then(|rest| rest.strip_suffix('}'))
+                            .map(|name| name.trim_end_matches('?'))
+                            .is_some_and(|name| {
+                                !name.starts_with(|c: char| c.is_ascii_digit())
+                                    && !name.is_empty()
+                                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                            });
+                        let sensitive = ["auth", "pass", "token", "secret", "key"]
+                            .iter()
+                            .any(|word| key.contains(word));
+                        let userinfo = value.split_once("://").is_some_and(|(_, rest)| {
+                            rest.split('/')
+                                .next()
+                                .is_some_and(|host| host.contains('@'))
+                        });
+                        !userinfo && (!sensitive || reference || matches!(value, "true" | "false"))
+                    })
+            });
+        if !references_only
+            && secrets
+                .matched_path_or_any_parents(&path, false)
+                .is_ignore()
         {
             if root.join(&path).symlink_metadata().is_ok() {
                 excluded.push(path);

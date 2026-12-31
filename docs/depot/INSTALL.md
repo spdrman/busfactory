@@ -197,7 +197,7 @@ The command runs without a shell. Ask for one with `-- sh -lc '...'`.
 
 ### What gets sent
 
-Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory. Outside a worktree, and without `--workspace`, nothing is sent.
+Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory (`--no-git` packs a plain one without asking git). A tracked `.npmrc` goes along when every line that holds a token, password or auth value is a `${VAR}` reference; with a literal value in it, it is left out like any other secret. Outside a worktree, and without `--workspace`, nothing is sent.
 
 By default only the current worktree may be sent. To allow other directories, or to leave more out:
 
