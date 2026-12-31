@@ -348,6 +348,12 @@ fn disk_floor_checks(config: &DepotConfig, buses: &[BusInfo]) -> Vec<Check> {
                         limits.disk_floor_percent,
                         limits.floor_bytes(disk.total.unwrap_or(0)),
                     )
+                    .or_else(|| {
+                        disk.host_below_floor(
+                            limits.disk_floor_percent,
+                            limits.floor_bytes(disk.host_total.unwrap_or(0)),
+                        )
+                    })
                     .map(|why| check("disk floor", Verdict::Warn, format!("{} is held: {why}", w.hostname))),
                 None => Some(check(
                     "disk floor",

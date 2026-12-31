@@ -972,6 +972,16 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .io_top
             .get(&w.id)
             .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
+        let host_volume = w
+            .disk
+            .and_then(|d| d.host_free.zip(d.host_total))
+            .map_or_else(String::new, |(free, total)| {
+                format!(
+                    "  host volume {} free of {}",
+                    format_bytes(free),
+                    format_bytes(total)
+                )
+            });
         let space = match (
             w.disk.and_then(|d| d.free.zip(d.total)),
             w.disk_note.as_deref(),
@@ -989,6 +999,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             (None, Some(note), _) => format!("  {note}"),
             (None, None, _) => String::new(),
         };
+        let space = format!("{space}{host_volume}");
         let driver = format!("  driver {}", plain(w.driver.as_deref().unwrap_or("swarm")));
         let why = format!("{reason}{driver}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
@@ -997,7 +1008,11 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             plain(&w.hostname),
             format!("{:?}", w.platform.arch).to_lowercase(),
             format!("{:?}", w.availability).to_lowercase(),
-            if w.eligible { "yes" } else { "no" },
+            if w.eligible && w.availability == busfactory_depot_core::Availability::Ready {
+                "yes"
+            } else {
+                "no"
+            },
             size(&w.total),
             disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
@@ -1060,6 +1075,10 @@ pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
 #[cfg(not(unix))]
 pub fn disk_figures(_path: &Path) -> Option<(u64, u64)> {
     None
+}
+
+fn host_volume_figures(proc_root: &Path) -> Option<(u64, u64)> {
+    disk_figures(&proc_root.parent()?.join("host-volume"))
 }
 
 fn read_mem_available(proc_root: &Path) -> Option<u64> {
@@ -1148,11 +1167,15 @@ pub async fn probe(
                 None => None,
             };
             let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+            let (host_disk_free_bytes, host_disk_total_bytes) =
+                host_volume_figures(proc_root).unzip();
             let report = LoadReport {
                 load,
                 mem_available_bytes: read_mem_available(proc_root),
                 disk_free_bytes,
                 disk_total_bytes,
+                host_disk_free_bytes,
+                host_disk_total_bytes,
                 gpu,
                 hardware: Some(hardware),
                 io_top: None,
@@ -1178,6 +1201,7 @@ pub async fn probe(
             None
         };
         let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+        let (host_disk_free_bytes, host_disk_total_bytes) = host_volume_figures(proc_root).unzip();
         let diskstats = std::fs::read_to_string(proc_root.join("diskstats")).ok();
         let tick_ms = started.elapsed().as_millis() as u64;
         let disk_rates = previous_disks
@@ -1197,6 +1221,8 @@ pub async fn probe(
             mem_available_bytes: read_mem_available(proc_root),
             disk_free_bytes,
             disk_total_bytes,
+            host_disk_free_bytes,
+            host_disk_total_bytes,
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
@@ -1226,7 +1252,8 @@ pub async fn probe(
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
                         let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
                         let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
+                        let (host_disk_free_bytes, host_disk_total_bytes) = host_volume_figures(proc_root).unzip();
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, host_disk_free_bytes, host_disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
                         if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }

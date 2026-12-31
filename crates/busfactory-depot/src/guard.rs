@@ -62,6 +62,10 @@ for variable in 'BUS_ID={{.Node.ID}}' 'DEPOT_CONFIG=/etc/depot/config.toml'; do
   printf '%s\n' "$have" | grep -qx -F "env $variable" || set -- "$@" --env-add "$variable"
 done
 @SOCKET@
+node=$(docker service ps "$g" --filter desired-state=running --format '{{.Node}}' | head -n 1)
+if [ "$(docker node inspect --format '{{.Description.Hostname}}' "$node" 2>/dev/null)" = docker-desktop ]; then
+  printf '%s\n' "$have" | grep -qx -F 'mount /host-volume' || set -- "$@" --mount-add type=bind,src=/Users,dst=/host-volume,readonly
+fi
 docker service update --detach "$@" @SEAT@@USER@--image @IMAGE@ --args "sh -c 'busfactory depot probe --bus \"\$BUS_ID\"@CARDS@'" "$g"@SILENCE@
 )"#
     .replace("@GUARD@", guard)
