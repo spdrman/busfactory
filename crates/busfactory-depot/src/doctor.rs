@@ -2895,6 +2895,28 @@ mod tests {
     }
 
     #[test]
+    fn a_host_volume_under_the_floor_is_a_warning_with_the_numbers_943() {
+        let disk = serde_json::json!({
+            "reserved": 0,
+            "free": 400u64 << 30,
+            "total": 1000u64 << 30,
+            "host_free": 2u64 << 30,
+            "host_total": 926u64 << 30,
+        });
+        let held = BusInfo {
+            disk: Some(serde_json::from_value(disk).unwrap()),
+            ..bus(true, &[])
+        };
+        let checks = disk_floor_checks(&DepotConfig::default(), &[held]);
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.verdict == Verdict::Warn && c.detail.contains("host volume")),
+            "{checks:?}"
+        );
+    }
+
+    #[test]
     fn a_bus_with_room_or_with_no_disk_figures_is_not_a_warning_793() {
         let roomy = with_disk(400, 1000);
         let silent = bus(true, &[]);
