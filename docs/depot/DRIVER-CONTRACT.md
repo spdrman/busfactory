@@ -116,9 +116,9 @@ Capability admission and the forced settle are D1.4 (#924, #872).
 | C03 | after a lost launch answer, settle by `inspect`, never by a second launch |
 | C04 | list only this fleet's work, read a foreign one as absent, and answer `NotOwned` to anything that would touch it |
 | C05 | report 0, 1, 101, 124, 125 and 127 as the command's own codes, and a signal as a signal |
-| C06 | deliver 20000 lines in order per stream, resume after a number with no gap or repeat, and say what a cap cut |
-| C07 | answer `Ok` to stop only when the side effect has stopped |
-| C08 | answer `Ok` to stop after the end and for a name that is not there, with the outcome kept |
+| C06 | deliver 20000 lines as written with their line ends, in order per stream, resume exactly after a number (the same number is the same chunk), and say what a cap cut |
+| C07 | answer `Ok` to stop only when the side effect has stopped, and settle once asked again within `stop_grace_ms` |
+| C08 | answer `Ok` to stop after the end (asked again if it answered `Ambiguous`) and for a name that is not there, with the outcome kept |
 | C09 | end a job at its deadline as timed out, not cancelled |
 | C10 | for each capability it declares false, refuse a launch that needs it before creating anything |
 | C11 | after the driver is rebuilt on the same state, list the running job and resume its output |

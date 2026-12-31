@@ -216,7 +216,10 @@ impl SwarmFixture {
                 .await
                 .map_err(|_| "the engine would not inspect the exec")?;
             if seen.running != Some(true) {
-                return Ok(());
+                return match seen.exit_code {
+                    Some(0) | None => Ok(()),
+                    Some(_) => Err("the exec in the job failed"),
+                };
             }
             if began.elapsed() > ENDED {
                 return Err("the exec in the job did not end");
@@ -233,39 +236,6 @@ impl SwarmFixture {
             .inspect_container(&container, None::<InspectContainerOptions>)
             .await
             .is_ok_and(|seen| seen.state.and_then(|state| state.running) == Some(true))
-    }
-
-    async fn engine_log_shows(&self, name: &str, wanted: &[(LogStream, String)]) -> Staged<()> {
-        let (engine, container) = self.holder(name).await?;
-        let began = Instant::now();
-        loop {
-            let mut missing = 0;
-            for (stream, line) in wanted {
-                let mut log = engine.logs(
-                    &container,
-                    Some(
-                        LogsOptionsBuilder::new()
-                            .stdout(*stream == LogStream::Stdout)
-                            .stderr(*stream == LogStream::Stderr)
-                            .build(),
-                    ),
-                );
-                let mut shown = String::new();
-                while let Some(Ok(piece)) = log.next().await {
-                    shown += &String::from_utf8_lossy(&piece.into_bytes());
-                }
-                if !shown.contains(line.as_str()) {
-                    missing += 1;
-                }
-            }
-            if missing == 0 {
-                return Ok(());
-            }
-            if began.elapsed() > Duration::from_secs(60) {
-                return Err("the engine's log of the job never showed the last line");
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
     }
 
     async fn settled(&self, name: &str) -> Staged<()> {
@@ -428,7 +398,36 @@ impl Fixture for SwarmFixture {
                     .map(|(stream, data)| (*stream, format!("{data}\n")))
             })
             .collect();
-        self.engine_log_shows(name, &last).await
+        let (engine, container) = self.holder(name).await?;
+        let began = Instant::now();
+        loop {
+            let mut missing = 0;
+            for (stream, line) in &last {
+                let mut log = engine.logs(
+                    &container,
+                    Some(
+                        LogsOptionsBuilder::new()
+                            .stdout(*stream == LogStream::Stdout)
+                            .stderr(*stream == LogStream::Stderr)
+                            .build(),
+                    ),
+                );
+                let mut shown = String::new();
+                while let Some(Ok(piece)) = log.next().await {
+                    shown += &String::from_utf8_lossy(&piece.into_bytes());
+                }
+                if !shown.contains(line.as_str()) {
+                    missing += 1;
+                }
+            }
+            if missing == 0 {
+                return Ok(());
+            }
+            if began.elapsed() > Duration::from_secs(60) {
+                return Err("the engine's log of the job never showed the last line");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     async fn report(&self, name: &str) -> Staged<Option<FinalReport>> {
@@ -505,7 +504,16 @@ impl Fixture for SwarmFixture {
         let held = self.holder(name).await;
         if !wedged {
             if let Ok((engine, container)) = held {
-                let _ = engine.unpause_container(&container).await;
+                let paused = engine
+                    .inspect_container(&container, None::<InspectContainerOptions>)
+                    .await
+                    .is_ok_and(|seen| seen.state.and_then(|state| state.paused) == Some(true));
+                if paused {
+                    engine
+                        .unpause_container(&container)
+                        .await
+                        .map_err(|_| "the engine would not unpause the job")?;
+                }
             }
             return Ok(());
         }
