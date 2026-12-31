@@ -51,7 +51,9 @@ async fn fleet(ceiling: &str) -> Rig {
 fn stage(rig: &Rig, name: &str, size: usize) -> String {
     let source = rig.dir.path().join(format!("source-{name}"));
     std::fs::create_dir_all(&source).unwrap();
-    let mut noise = name.bytes().fold(7u64, |seed, b| seed * 31 + u64::from(b));
+    let mut noise = name.bytes().fold(7u64, |seed, b| {
+        seed.wrapping_mul(31).wrapping_add(u64::from(b))
+    });
     let content: Vec<u8> = (0..size)
         .map(|_| {
             noise = noise

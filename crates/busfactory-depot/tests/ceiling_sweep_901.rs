@@ -132,7 +132,7 @@ async fn a_sweep_over_the_ceiling_never_takes_what_finished_a_moment_ago_901() {
 }
 
 #[tokio::test]
-async fn the_oldest_results_go_first_and_only_as_many_as_needed_901() {
+async fn the_oldest_results_go_first_and_only_as_many_as_it_takes_to_reach_ninety_percent_901() {
     let rig = fleet("10000B").await;
     let oldest = finish(&rig, "oldest", None, 3000).await;
     rig.clock.advance(HOUR_MS);
@@ -141,8 +141,13 @@ async fn the_oldest_results_go_first_and_only_as_many_as_needed_901() {
     let old = finish(&rig, "old", None, 3000).await;
     rig.clock.advance(48 * HOUR_MS);
     let new = finish(&rig, "new", None, 3000).await;
-    assert!(!is_kept(&rig, oldest).await, "over the ceiling by one");
-    for passenger in [older, old, new] {
+    for passenger in [oldest, older] {
+        assert!(
+            !is_kept(&rig, passenger).await,
+            "down to 90% of the ceiling"
+        );
+    }
+    for passenger in [old, new] {
         assert!(is_kept(&rig, passenger).await, "more went than was needed");
     }
 }
@@ -344,7 +349,11 @@ async fn a_ceiling_that_cannot_be_met_is_a_warning_in_the_log_and_in_doctor_901(
     }
     assert!(is_kept(&rig, result).await, "younger than 24 hours");
     let warned = logged("cleanup.state_dir_ceiling");
-    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert_eq!(
+        warned.len(),
+        2,
+        "once when the result finished, once an hour later: {warned:?}"
+    );
     assert!(warned[0].contains("WARN"), "{warned:?}");
     let found = ceiling_warnings(&rig).await;
     assert_eq!(found.len(), 1, "{found:?}");

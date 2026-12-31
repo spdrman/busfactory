@@ -106,19 +106,36 @@ impl Coordinator {
 
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
             + luggage.iter().map(|l| l.bytes).sum::<u64>();
+        let over_now = held > ceiling;
+        let target = ceiling / 10 * 9;
+        let (mut luggage_kept, mut results_kept, mut freeable) = (0, 0, 0);
         for item in luggage {
-            if held > ceiling && !item.in_use && item.used_ms + MIN_LUGGAGE_IDLE_MS <= now {
+            if over_now
+                && held > target
+                && !item.in_use
+                && item.used_ms + MIN_LUGGAGE_IDLE_MS <= now
+            {
                 held -= item.bytes;
                 doomed_luggage.push(item);
+            } else {
+                luggage_kept += item.bytes;
+                if !item.in_use {
+                    freeable += item.bytes;
+                }
             }
         }
         for result in results {
             let is_old_enough = result
                 .over_ms
                 .is_some_and(|at| at + MIN_RESULT_AGE_MS <= now);
-            if held > ceiling && is_old_enough && result.bytes > 0 {
+            if over_now && held > target && is_old_enough && result.bytes > 0 {
                 held -= result.bytes;
                 doomed_results.push((result, PURGED_BY_CEILING));
+            } else {
+                results_kept += result.bytes;
+                if result.over_ms.is_some() {
+                    freeable += result.bytes;
+                }
             }
         }
 
@@ -183,18 +200,35 @@ impl Coordinator {
         }
         deleted?;
 
+        let size = |bytes: u64| {
+            if bytes >= 1 << 30 {
+                format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
+            } else {
+                format!("{bytes} bytes")
+            }
+        };
         let over = (held > ceiling).then(|| {
             format!(
-                "output, parcels and luggage take {:.1} GiB, over cleanup.state_dir_ceiling = {}, and the cleanup can take no more: what is left is unfinished, a result younger than 24 hours or luggage used within the last hour",
-                held as f64 / f64::from(1u32 << 30),
-                config.cleanup.state_dir_ceiling
+                "output, parcels and luggage take {}, over cleanup.state_dir_ceiling = {}, and the cleanup can take no more: luggage {}, parcels and logs {}, {} of that can be freed as it ages (results past 24 hours, luggage idle for an hour), the rest is unfinished",
+                size(held),
+                config.cleanup.state_dir_ceiling,
+                size(luggage_kept),
+                size(results_kept),
+                size(freeable)
             )
         });
-        let mut known = lock(&self.over_ceiling);
-        if let (Some(why), None) = (&over, &*known) {
-            tracing::warn!("{why}");
+        if let Some(why) = &over {
+            let mut told = lock(&self.warned);
+            let due = told
+                .get("state-ceiling-breakdown")
+                .and_then(|at| at.parse::<u64>().ok())
+                .is_none_or(|at| now >= at + HOUR_MS);
+            if due {
+                tracing::warn!("{why}");
+                told.insert("state-ceiling-breakdown".into(), now.to_string());
+            }
         }
-        *known = over;
+        *lock(&self.over_ceiling) = over;
         Ok(names)
     }
 
