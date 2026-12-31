@@ -28,6 +28,9 @@ fn launch() -> Launch {
         manifest: None,
         blobs: None,
         deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
     }
 }
 

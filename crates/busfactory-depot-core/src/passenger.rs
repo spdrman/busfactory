@@ -32,6 +32,9 @@ pub enum Blocker {
     NotReady {
         availability: Availability,
     },
+    Capability {
+        missing: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

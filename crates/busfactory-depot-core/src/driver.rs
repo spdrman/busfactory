@@ -75,6 +75,12 @@ pub struct Launch {
     pub blobs: Option<PathBuf>,
     #[serde(default)]
     pub deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub sidecars: bool,
+    #[serde(default)]
+    pub nested_engine: bool,
+    #[serde(default)]
+    pub quiet_host: bool,
 }
 
 impl Launch {
@@ -243,6 +249,44 @@ pub struct Capabilities {
     pub nested_engine: bool,
     pub quiet_host: bool,
     pub outlives_driver: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    pub gpus: bool,
+    pub volumes: bool,
+    pub secret_files: bool,
+    pub sidecars: bool,
+    pub nested_engine: bool,
+    pub quiet_host: bool,
+}
+
+impl Needs {
+    pub fn of(launch: &Launch) -> Self {
+        Self {
+            gpus: launch.gpus > 0,
+            volumes: !launch.caches.is_empty(),
+            secret_files: !launch.secrets.is_empty(),
+            sidecars: launch.sidecars,
+            nested_engine: launch.nested_engine,
+            quiet_host: launch.quiet_host,
+        }
+    }
+}
+
+impl Capabilities {
+    pub fn lacks(&self, needs: Needs) -> Option<&'static str> {
+        [
+            (needs.gpus, self.gpus, "gpus"),
+            (needs.volumes, self.volumes, "volumes"),
+            (needs.secret_files, self.secret_files, "secret_files"),
+            (needs.sidecars, self.sidecars, "sidecars"),
+            (needs.nested_engine, self.nested_engine, "nested_engine"),
+            (needs.quiet_host, self.quiet_host, "quiet_host"),
+        ]
+        .into_iter()
+        .find_map(|(needed, declared, name)| (needed && !declared).then_some(name))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
