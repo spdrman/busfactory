@@ -167,6 +167,8 @@ pub struct BusInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosts_coordinator: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_cache_bytes: Option<u64>,

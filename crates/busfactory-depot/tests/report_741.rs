@@ -185,6 +185,7 @@ fn what_binds_first_comes_from_the_fleet_status_741() {
             capacity: ResourceRequest::default(),
             reserved: None,
             binds_first: Some("memory".into()),
+            driver: None,
         }],
         ..FleetStatus::default()
     };

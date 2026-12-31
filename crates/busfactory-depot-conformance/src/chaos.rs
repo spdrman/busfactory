@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_depot_core::driver::{
-    Capabilities, Driver, DriverError, DriverErrorKind, FleetObservation, Launch, Leftover,
+    Capabilities, Driver, DriverError, DriverErrorKind, FleetObservation, Health, Launch, Leftover,
     LogPage, Observation,
 };
 use busfactory_depot_core::report::{FinalReport, LogChunk};
@@ -142,6 +142,14 @@ impl Chaos {
 impl Driver for Chaos {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
+    }
+
+    fn readings(&self) -> Health {
+        self.inner.readings()
+    }
+
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.inner.take_slowest_call()
     }
 
     async fn health(&self) -> Result<String, DriverError> {

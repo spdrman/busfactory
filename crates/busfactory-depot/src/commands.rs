@@ -989,7 +989,8 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             (None, Some(note), _) => format!("  {note}"),
             (None, None, _) => String::new(),
         };
-        let why = format!("{reason}{note}{space}{measured}{seats}{io}{gpus}{tags}");
+        let driver = format!("  driver {}", plain(w.driver.as_deref().unwrap_or("swarm")));
+        let why = format!("{reason}{driver}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),

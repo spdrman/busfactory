@@ -9,7 +9,7 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
 #[cfg(feature = "driver-swarm")]
 use busfactory_depot_core::driver::Driver;
-use busfactory_depot_core::driver::DriverError;
+use busfactory_depot_core::driver::{Capabilities, DriverError};
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
@@ -56,6 +56,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("stuck", "a passenger sits in submitted, starting or collecting", "busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger>"),
     ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
     ("fleet-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
+    ("driver", "a driver does not answer, or declares less than the passengers need", "busfactory doctor --depot names what it can and cannot do; fix the manager it talks to, see docs/depot/DRIVER-CONTRACT.md"),
     ("gpu", "a bus lists fewer cards than it should or a card probe fails", "busfactory depot buses, then check nvidia-smi on the bus and the probe's gpu_image"),
     ("gone-buses", "a bus left the fleet and nobody removed it", "busfactory depot bus check-out <name> if the bus left on purpose, else bring it back and relabel it"),
     ("expected-buses", "a bus in the expected list is not taking passengers", "busfactory depot buses for the reason per bus; busfactory depot bus check-out <name> to take one out on purpose"),
@@ -136,6 +137,41 @@ pub struct Report {
     ok: bool,
     checks: Vec<Check>,
     buses: Vec<Bus>,
+}
+
+pub fn driver_detail(capabilities: &Capabilities, health: &Result<String, String>) -> String {
+    let (can, cannot): (Vec<_>, Vec<_>) = [
+        ("own_queue", capabilities.own_queue),
+        ("bus_gate", capabilities.bus_gate),
+        ("reports_reservations", capabilities.reports_reservations),
+        ("gpus", capabilities.gpus),
+        ("sidecars", capabilities.sidecars),
+        ("volumes", capabilities.volumes),
+        ("secret_files", capabilities.secret_files),
+        ("hard_limits", capabilities.hard_limits),
+        ("nested_engine", capabilities.nested_engine),
+        ("quiet_host", capabilities.quiet_host),
+        ("outlives_driver", capabilities.outlives_driver),
+    ]
+    .into_iter()
+    .partition(|(_, declared)| *declared);
+    let names = |list: Vec<(&str, bool)>| {
+        list.into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let health = match health {
+        Ok(what) => format!("answers: {what}"),
+        Err(why) => format!("does not answer: {why}"),
+    };
+    format!(
+        "contract {}; delivery {:?}; can {}; cannot {}; {health}",
+        capabilities.contract,
+        capabilities.delivery,
+        names(can),
+        names(cannot)
+    )
 }
 
 fn gpu_checks(buses: &[BusInfo]) -> Vec<Check> {
@@ -1123,6 +1159,16 @@ pub async fn examine(config: &DepotConfig) -> Report {
         ),
         (None, Err(e)) => check("manager", Verdict::Fail, e.clone()),
     });
+    #[cfg(feature = "driver-swarm")]
+    checks.push(check(
+        format!("driver {}", swarm.capabilities().name),
+        if local.is_ok() {
+            Verdict::Ok
+        } else {
+            Verdict::Warn
+        },
+        driver_detail(&swarm.capabilities(), &local),
+    ));
 
     if local.is_ok() {
         if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.sweep()).await {
@@ -1632,6 +1678,7 @@ mod tests {
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            driver: None,
             disk_note: None,
             disk_cache_bytes: None,
             host: None,

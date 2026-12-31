@@ -46,6 +46,7 @@ fn bus(id: &str, host: &str, arch: Arch, eligible: bool, availability: Availabil
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }

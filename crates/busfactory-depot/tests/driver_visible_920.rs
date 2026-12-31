@@ -11,7 +11,7 @@ use busfactory_depot_conformance::IDS;
 use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::driver::{service_name, Driver, TaskState};
+use busfactory_depot_core::driver::{service_name, Driver, TaskState, CONTRACT};
 use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Availability, PassengerRequest, PassengerState, ResourceRequest, TicketId,
@@ -95,12 +95,12 @@ impl Fleet {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn rows(&self, kind: &str, passenger: TicketId) -> Vec<Value> {
+    fn rows(&self, kind: &str, subject: &str) -> Vec<Value> {
         self.coordinator
             .audit_since(0)
             .unwrap()
             .into_iter()
-            .filter(|e| e.kind == kind && e.subject == passenger.to_string())
+            .filter(|e| e.kind == kind && e.subject == subject)
             .map(|e| e.detail)
             .collect()
     }
@@ -141,7 +141,7 @@ async fn the_launch_audit_row_names_the_driver_920() {
     let fleet = fleet(false);
     let passenger = fleet.submit("a");
     fleet.tick().await;
-    let rows = fleet.rows("job_launch", passenger);
+    let rows = fleet.rows("job_launch", &passenger.to_string());
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["driver"], "fake");
     assert_eq!(rows[0]["bus"], "w1");
@@ -154,7 +154,7 @@ async fn the_stop_audit_row_names_the_driver_and_the_answer_920() {
     fleet.tick().await;
     fleet.coordinator.cancel(&alice(), passenger).unwrap();
     fleet.tick().await;
-    let rows = fleet.rows("job_stop", passenger);
+    let rows = fleet.rows("job_stop", &service_name("local", passenger, 1));
     assert!(!rows.is_empty(), "no stop row");
     assert_eq!(rows[0]["driver"], "fake");
     assert_eq!(rows[0]["answer"], "ok");
@@ -175,7 +175,7 @@ async fn the_forced_settle_audit_row_names_the_driver_920() {
         .cancel_force(&alice(), passenger)
         .await
         .unwrap();
-    let rows = fleet.rows("cancel_force", passenger);
+    let rows = fleet.rows("cancel_force", &passenger.to_string());
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["driver"], "fake");
 }
@@ -304,10 +304,20 @@ fn the_contract_page_and_the_way_back_exist_920() {
 fn doctor_prints_the_capabilities_the_contract_version_and_the_health_of_a_driver_920() {
     let caps = FakeDriver::new(Arc::new(FakeClock::at(0))).capabilities();
     let healthy = busfactory_depot::doctor::driver_detail(&caps, &Ok("manager answers".into()));
-    assert!(healthy.contains("contract 1"), "{healthy}");
+    assert!(
+        healthy.contains(&format!("contract {CONTRACT}")),
+        "{healthy}"
+    );
     assert!(healthy.contains("manager answers"), "{healthy}");
-    assert!(healthy.contains("can gpus"), "{healthy}");
-    assert!(healthy.contains("cannot sidecars"), "{healthy}");
+    let part = |prefix: &str| {
+        healthy
+            .split("; ")
+            .find(|p| p.starts_with(prefix))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(part("can ").contains("gpus"), "{healthy}");
+    assert!(part("cannot ").contains("sidecars"), "{healthy}");
     let down = busfactory_depot::doctor::driver_detail(&caps, &Err("no route".into()));
     assert!(down.contains("no route"), "{down}");
 }

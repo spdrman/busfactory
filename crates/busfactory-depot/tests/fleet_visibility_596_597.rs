@@ -147,6 +147,7 @@ fn busy_fleet() -> FleetStatus {
                 memory_bytes: 1 << 30,
             }),
             binds_first: Some("cpu".into()),
+            driver: None,
         }],
         report_fields: Vec::new(),
     }

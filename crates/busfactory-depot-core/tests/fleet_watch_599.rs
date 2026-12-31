@@ -29,6 +29,7 @@ fn bus(host: &str, availability: Availability, reasons: &[&str]) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }
