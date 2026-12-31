@@ -19,7 +19,9 @@ use crate::request::{
     is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
     DRIVER_LABEL,
 };
-use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
+use crate::resources::{
+    format_bytes, format_cpu, format_memory, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
 
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -1720,6 +1722,54 @@ impl DepotConfig {
         request.alternatives = found;
         request.check()?;
         Ok(request)
+    }
+
+    pub fn admit_to_queue(
+        &self,
+        queue: &str,
+        principal: &str,
+        request: &PassengerRequest,
+    ) -> Result<(), DepotError> {
+        let Some(rules) = self.queues().remove(queue) else {
+            return Ok(());
+        };
+        if !rules.submitters.is_empty() && !rules.submitters.iter().any(|s| s == principal) {
+            return Err(DepotError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "{principal} may not submit to queue {queue:?}; only the principals in queues.{queue}.submitters may"
+                ),
+            ));
+        }
+        if let Some(max) = &rules.max_cpu {
+            let max =
+                parse_cpu(max).map_err(|e| invalid(format!("queues.{queue}.max_cpu: {e}")))?;
+            if request.resources.nano_cpus > max {
+                return Err(DepotError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "cpu {} is over queues.{queue}.max_cpu of {}",
+                        format_cpu(request.resources.nano_cpus),
+                        format_cpu(max)
+                    ),
+                ));
+            }
+        }
+        if let Some(max) = &rules.max_memory {
+            let max =
+                parse_bytes(max).map_err(|e| invalid(format!("queues.{queue}.max_memory: {e}")))?;
+            if request.resources.memory_bytes > max {
+                return Err(DepotError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "memory {} is over queues.{queue}.max_memory of {}",
+                        format_memory(request.resources.memory_bytes),
+                        format_memory(max)
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.
