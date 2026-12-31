@@ -119,6 +119,24 @@ async fn a_holder_of_another_trip_is_left_alone_and_named_in_the_error_823() {
     assert!(engine.removed_volumes.is_empty());
 }
 
+#[tokio::test]
+async fn a_holder_with_no_trip_label_is_left_alone_and_named_in_the_error_823() {
+    let mut fleet_only = holder("c7", "PLACEHOLDER", "local", "PLACEHOLDER");
+    fleet_only["Config"]["Labels"]
+        .as_object_mut()
+        .unwrap()
+        .remove("depot.trip");
+    let (swarm, manager, engine, volume) = finished_trip_with(vec![fleet_only]).await;
+    engine.lock().unwrap().containers[0]["Mounts"] = json!([{"Type": "volume", "Name": volume}]);
+    assert!(swarm.stop(NAME).await.is_err());
+    manager.lock().unwrap().tasks.clear();
+    let held = swarm.stop(NAME).await.unwrap_err();
+    assert!(held.message.contains("c7"), "{}", held.message);
+    let engine = engine.lock().unwrap();
+    assert!(engine.removed_containers.is_empty());
+    assert!(engine.removed_volumes.is_empty());
+}
+
 async fn a_stalled_engine_call_ends_the_second_pass_823(stalled: &'static str) {
     let (swarm, manager, engine, volume) =
         finished_trip_with(vec![holder("c1", "PLACEHOLDER", "local", "PLACEHOLDER")]).await;

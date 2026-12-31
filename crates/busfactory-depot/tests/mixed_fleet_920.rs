@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
+use busfactory_depot::roster::{BusChange, Standing};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::driver::{service_name, Capabilities, Driver};
@@ -357,4 +358,155 @@ async fn buses_are_merged_per_pass_with_the_driver_of_each_920() {
             ("b1".to_string(), "b".to_string())
         ]
     );
+}
+
+fn op() -> Principal {
+    Principal {
+        name: "op".into(),
+        operator: true,
+    }
+}
+
+fn reconcile_within(coordinator: &Arc<Coordinator>) {
+    let coordinator = coordinator.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = tx.send(
+            runtime
+                .block_on(coordinator.reconcile())
+                .map_err(|e| e.message),
+        );
+    });
+    let done = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the pass did not finish within 10 s");
+    done.unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_with_driver_a_down_and_a_job_running_on_it_does_not_block_the_pass_920() {
+    let rig = rig();
+    let on_a = rig.submit("x", &["driver:a"]);
+    rig.tick().await;
+    rig.a.set_unavailable(true);
+    let rig = rig.restarted();
+    reconcile_within(&rig.coordinator);
+    assert_eq!(rig.status(on_a).state, PassengerState::Running);
+    assert_eq!(rig.a.creates(), 1);
+}
+
+#[tokio::test]
+async fn a_job_on_b_that_loses_its_service_while_a_is_down_does_not_block_the_pass_920() {
+    let rig = rig();
+    let on_b = rig.submit("y", &["driver:b"]);
+    rig.tick().await;
+    rig.a.set_unavailable(true);
+    rig.b.lose_service(&name(on_b));
+    reconcile_within(&rig.coordinator);
+}
+
+#[tokio::test]
+async fn a_bus_of_a_healthy_driver_can_be_changed_while_another_driver_is_down_920() {
+    let rig = rig();
+    rig.tick().await;
+    rig.a.set_unavailable(true);
+    rig.tick().await;
+    let change = BusChange {
+        standing: Standing::Maintenance,
+        why: "test".into(),
+        now: false,
+    };
+    rig.coordinator.set_bus(&op(), "b1", &change).await.unwrap();
+    assert_eq!(rig.b.labels_dropped(), ["b1"]);
+    assert!(rig.a.labels_dropped().is_empty());
+}
+
+#[tokio::test]
+async fn a_runner_launch_on_a_healthy_bus_keeps_its_work_volume_while_another_driver_is_down_920() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let (a, b) = (named(&clock, "a"), named(&clock, "b"));
+    let size = ResourceRequest {
+        nano_cpus: 4_000_000_000,
+        memory_bytes: 8 * GIB,
+    };
+    a.add_bus("a1", size);
+    b.add_bus("b1", size);
+    let text = format!(
+        "[server]\nstate_dir = {:?}\nbus_url = \"https://coordinator.local:8787\"\n[fleet]\ndriver = \"a\"\nbus_engines = {{ b1 = \"tcp://127.0.0.1:1\" }}\n[buses.b1]\ndriver = \"b\"\n[images.rust]\nreference = \"registry.local/depot-rust@sha256:{}\"\n",
+        dir.path().join("state"),
+        "a".repeat(64)
+    );
+    let drivers: Vec<Arc<dyn Driver>> = vec![a.clone(), b.clone()];
+    let coordinator =
+        Coordinator::open_drivers(DepotConfig::parse(&text).unwrap(), None, drivers, clock)
+            .unwrap();
+    coordinator.reconcile().await.unwrap();
+    a.set_unavailable(true);
+    let request: PassengerRequest = serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "k",
+        "requires": ["driver:b"],
+    }))
+    .unwrap();
+    let passenger = coordinator.submit(&alice(), &request).unwrap().ticket_id;
+    coordinator.reconcile().await.unwrap();
+    coordinator.reconcile().await.unwrap();
+    let spec = b.spec(&name(passenger)).expect("launched on b");
+    assert!(
+        spec.caches.iter().any(|m| m.target == "/work"),
+        "{:?}",
+        spec.caches
+    );
+}
+
+#[test]
+fn a_profile_requiring_a_driver_no_bus_has_is_a_config_error_920() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!(
+        "{}\n[profiles.p]\ncpu = \"1\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\nrequires = [\"driver:offrig\"]\n",
+        config_text(&dir.path().join("state"), SPLIT)
+    );
+    let refused = DepotConfig::parse(&text)
+        .and_then(|config| config.validate())
+        .unwrap_err();
+    assert!(
+        refused.message.contains("driver:offrig"),
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
+async fn a_bus_that_moved_is_gated_through_its_new_driver_before_the_next_pass_920() {
+    let rig = rig();
+    rig.a.add_bus(
+        "b1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
+    );
+    rig.tick().await;
+    let moved = config_text(
+        &rig.dir.path().join("state"),
+        "[buses.b1]\ndriver = \"a\"\n",
+    );
+    std::fs::write(&rig.path, moved).unwrap();
+    rig.coordinator.reload("op").unwrap();
+    let change = BusChange {
+        standing: Standing::Maintenance,
+        why: "test".into(),
+        now: false,
+    };
+    rig.coordinator.set_bus(&op(), "b1", &change).await.unwrap();
+    assert_eq!(rig.a.labels_dropped(), ["b1"]);
+    assert!(rig.b.labels_dropped().is_empty());
 }

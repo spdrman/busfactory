@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::driver::{Driver, DriverError};
-use busfactory_depot_core::request::DRIVER_LABEL;
 use busfactory_depot_core::{Availability, BusInfo, DepotError, ErrorCode, PassengerState, TripId};
 
 use super::{lock, Coordinator};
@@ -11,8 +10,8 @@ use crate::store;
 
 #[derive(Default)]
 pub(super) struct Routes {
-    bus: HashMap<String, String>,
-    service: HashMap<String, String>,
+    pub(super) bus: HashMap<String, String>,
+    pub(super) service: HashMap<String, String>,
     down: BTreeMap<String, String>,
     last: HashMap<String, Vec<BusInfo>>,
 }
@@ -34,10 +33,15 @@ impl Coordinator {
     }
 
     pub(super) fn bus_driver_name(&self, bus: &str) -> String {
-        lock(&self.routes)
-            .bus
-            .get(bus)
-            .cloned()
+        let routed = {
+            let routes = lock(&self.routes);
+            routes
+                .bus
+                .get(bus)
+                .or_else(|| routes.bus.get(&bus.to_ascii_lowercase()))
+                .cloned()
+        };
+        routed
             .unwrap_or_else(|| assigned_driver(&self.config(), bus, &self.fleet_driver).to_string())
     }
 
@@ -46,11 +50,8 @@ impl Coordinator {
     }
 
     pub(super) fn held_by(&self, service: &str, bus: Option<&str>) -> Option<String> {
-        lock(&self.routes)
-            .service
-            .get(service)
-            .cloned()
-            .or_else(|| bus.map(|bus| self.bus_driver_name(bus)))
+        let held = lock(&self.routes).service.get(service).cloned();
+        held.or_else(|| bus.map(|bus| self.bus_driver_name(bus)))
     }
 
     pub(super) fn service_driver_name(&self, service: &str) -> String {
@@ -65,22 +66,6 @@ impl Coordinator {
 
     pub(super) fn service_driver(&self, service: &str) -> &Arc<dyn Driver> {
         self.driver_named(&self.service_driver_name(service))
-    }
-
-    pub(super) fn set_services(&self, driver: &str, listed: Vec<String>) {
-        let mut routes = lock(&self.routes);
-        routes.service.retain(|_, held| held != driver);
-        routes.service.extend(
-            listed
-                .into_iter()
-                .map(|service| (service, driver.to_string())),
-        );
-    }
-
-    pub(super) fn remember_service(&self, driver: &str, service: String) {
-        lock(&self.routes)
-            .service
-            .insert(service, driver.to_string());
     }
 
     pub(super) fn note_unreachable(&self, unreachable: &[(String, DriverError, bool)]) {
@@ -103,14 +88,6 @@ impl Coordinator {
 
     pub(super) fn unreachable_drivers(&self) -> BTreeMap<String, String> {
         lock(&self.routes).down.clone()
-    }
-
-    pub(super) fn requires_unreachable(&self, requires: &[String]) -> Option<(String, String)> {
-        let routes = lock(&self.routes);
-        requires.iter().find_map(|label| {
-            let driver = label.strip_prefix(DRIVER_LABEL)?;
-            Some((driver.to_string(), routes.down.get(driver)?.clone()))
-        })
     }
 
     pub(super) fn refuse_busy_moves(&self, next: &DepotConfig) -> Result<(), DepotError> {
@@ -193,6 +170,9 @@ impl Coordinator {
         for bus in &mut buses {
             bus.driver = Some(driver.to_string());
             routes.bus.insert(bus.id.clone(), driver.to_string());
+            routes
+                .bus
+                .insert(bus.hostname.to_ascii_lowercase(), driver.to_string());
         }
         routes.last.insert(driver.to_string(), buses.clone());
         buses
@@ -211,32 +191,27 @@ impl Coordinator {
         buses
     }
 
-    pub(super) async fn merged_buses(&self) -> Result<Vec<BusInfo>, DriverError> {
-        let mut merged = Vec::new();
-        for (name, driver) in &self.drivers {
-            let buses = driver
-                .buses()
-                .await
-                .map_err(|e| self.named_error(name, e))?;
-            merged.extend(self.own_buses(name, buses));
-        }
-        Ok(merged)
-    }
-
-    pub(super) async fn visible_buses(&self) -> Result<Vec<BusInfo>, DriverError> {
+    pub(super) async fn live_buses(&self, bus: Option<&str>) -> Result<Vec<BusInfo>, DriverError> {
+        let asked: Vec<(&String, &Arc<dyn Driver>)> = match bus {
+            Some(bus) => {
+                let name = self.bus_driver_name(bus);
+                self.drivers
+                    .iter()
+                    .filter(|(own, _)| **own == name)
+                    .collect()
+            }
+            None => self.drivers.iter().collect(),
+        };
         let mut merged = Vec::new();
         let mut failed = Vec::new();
-        for (name, driver) in &self.drivers {
+        for (name, driver) in &asked {
             match driver.buses().await {
                 Ok(buses) => merged.extend(self.own_buses(name, buses)),
                 Err(e) => failed.push((name, e)),
             }
         }
-        if let (true, Some((name, e))) = (failed.len() == self.drivers.len(), failed.first()) {
+        if let (true, Some((name, e))) = (failed.len() == asked.len(), failed.first()) {
             return Err(self.named_error(name, e.clone()));
-        }
-        for (name, e) in failed {
-            merged.extend(self.parked_buses(name, &e.message));
         }
         Ok(merged)
     }

@@ -83,8 +83,13 @@ pub fn registry(config: &DepotConfig) -> Result<Vec<Arc<dyn Driver>>, DepotError
         #[cfg(feature = "driver-swarm")]
         ("swarm", build),
     ];
-    config
-        .driver_names()
+    let wanted: std::collections::BTreeSet<&str> = config
+        .buses
+        .values()
+        .filter_map(|bus| bus.driver.as_deref())
+        .chain([config.fleet_driver()])
+        .collect();
+    wanted
         .into_iter()
         .map(
             |wanted| match compiled.iter().find(|(name, _)| *name == wanted) {

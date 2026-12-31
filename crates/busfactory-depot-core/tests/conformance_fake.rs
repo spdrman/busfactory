@@ -37,6 +37,10 @@ impl Fixture for FakeFixture {
         self.chaos.lock().unwrap().clone()
     }
 
+    async fn started(&self, _name: &str) -> Staged<()> {
+        Ok(())
+    }
+
     async fn restricted(&self) -> Staged<Arc<dyn Driver>> {
         let whole = self.fake.capabilities();
         let fewer = Capabilities {
@@ -82,7 +86,7 @@ impl Fixture for FakeFixture {
 
     async fn emit(&self, name: &str, lines: &[(LogStream, String)]) -> Staged<()> {
         for (stream, data) in lines {
-            self.fake.push_stream(name, *stream, data);
+            self.fake.push_stream(name, *stream, &format!("{data}\n"));
         }
         Ok(())
     }
