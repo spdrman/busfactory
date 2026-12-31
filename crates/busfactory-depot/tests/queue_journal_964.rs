@@ -212,7 +212,7 @@ fn a_repeat_with_the_same_key_and_queue_is_deduplicated_and_another_queue_confli
 #[test]
 fn a_body_with_no_queue_resolves_from_requires_then_profile_then_default_964() {
     let rig = rig(
-        "[queues.e2e]\nbuses = [\"colima\"]\n[profiles.pw]\ncpu = \"1\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\nqueue = \"e2e\"\n",
+        "[buses.mars]\n[queues.e2e]\nbuses = [\"colima\"]\n[profiles.pw]\ncpu = \"1\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\nqueue = \"e2e\"\n",
     );
     let by_profile = rig.submit("p", json!({"profile": "pw"}));
     let plain = rig.submit("d", json!({}));

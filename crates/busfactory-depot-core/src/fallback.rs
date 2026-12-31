@@ -19,7 +19,6 @@ pub async fn submit_portable(
         {
             let own = PassengerRequest {
                 alternatives: Vec::new(),
-                queue: None,
                 ..request.clone()
             };
             let reply = client.submit(&own).await?;
