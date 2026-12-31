@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode, TicketId};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{lock, Coordinator};
 use crate::store::{self, int, internal};
@@ -110,10 +110,11 @@ impl Coordinator {
         let target = ceiling / 10 * 9;
         let started_ms = db
             .query_row(
-                "SELECT MAX(at_ms) FROM audit WHERE kind = 'start'",
+                "SELECT at_ms FROM audit WHERE kind = 'start' ORDER BY id DESC LIMIT 1",
                 [],
-                |r| r.get::<_, Option<i64>>(0),
+                |r| r.get::<_, i64>(0),
             )
+            .optional()
             .map_err(internal)?
             .map_or(0, unsigned);
         let in_grace = now < started_ms + HOUR_MS / 2;
