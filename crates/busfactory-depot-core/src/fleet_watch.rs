@@ -32,6 +32,7 @@ pub enum BusEvent {
 
 #[derive(Debug, Default)]
 pub struct BusWatch {
+    pub quiet_coordinator_bus: bool,
     seen: BTreeMap<String, (bool, u64)>,
 }
 
