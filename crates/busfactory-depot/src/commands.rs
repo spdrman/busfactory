@@ -96,8 +96,36 @@ pub fn audit_line(entry: &crate::audit::Entry) -> String {
     )
 }
 
+pub fn audit_view(
+    entries: Vec<crate::audit::Entry>,
+    kinds: &[String],
+    all: bool,
+) -> (Vec<crate::audit::Entry>, usize) {
+    let total = entries.len();
+    let shown: Vec<crate::audit::Entry> = entries
+        .into_iter()
+        .filter(|e| {
+            if all {
+                true
+            } else if kinds.is_empty() {
+                !["job_launch", "job_stop"].contains(&e.kind.as_str())
+            } else {
+                kinds.contains(&e.kind)
+            }
+        })
+        .collect();
+    let hidden = if kinds.is_empty() && !all {
+        total - shown.len()
+    } else {
+        0
+    };
+    (shown, hidden)
+}
+
 fn show_audit(
     since: &str,
+    kinds: &[String],
+    all: bool,
     config_path: Option<&Path>,
     coordinator: Option<&str>,
     json: bool,
@@ -124,11 +152,21 @@ fn show_audit(
         });
     match done {
         Ok(entries) => {
+            let (entries, hidden) = audit_view(entries, kinds, all);
+            let footer = format!(
+                "{hidden} job_launch and job_stop rows hidden (--all or --kind <name> shows them)"
+            );
             if json {
                 say_json(&entries);
+                if hidden > 0 {
+                    eprintln!("{footer}");
+                }
             } else {
                 for entry in &entries {
                     say(&audit_line(entry));
+                }
+                if hidden > 0 {
+                    say(&footer);
                 }
             }
             0
@@ -375,8 +413,8 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         };
         return change_bus(name, standing, why, *now, config, json);
     }
-    if let Action::Audit { since } = &action {
-        return show_audit(since, config, coordinator, json);
+    if let Action::Audit { since, kind, all } = &action {
+        return show_audit(since, kind, *all, config, coordinator, json);
     }
     let outcome = DepotConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {

@@ -151,6 +151,15 @@ pub enum Action {
             help = "How far back: 90s, 30m, 24h"
         )]
         since: String,
+        #[arg(
+            long,
+            value_name = "NAME",
+            conflicts_with = "all",
+            help = "Show only rows of this kind (repeat for several), job_launch and job_stop included"
+        )]
+        kind: Vec<String>,
+        #[arg(long, help = "Show every row, job_launch and job_stop included")]
+        all: bool,
     },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
