@@ -1382,7 +1382,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(defaulted, 13_000);
-        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

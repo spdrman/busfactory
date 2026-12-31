@@ -75,6 +75,31 @@ fn a_queue_with_no_bus_is_refused() {
 }
 
 #[test]
+fn tables_that_name_every_bus_leave_no_default_and_are_refused() {
+    refused(
+        "[queues.a]\nbuses = [\"MARS\", \"NAS\", \"colima\"]\n",
+        "queues.default.buses",
+    );
+}
+
+#[test]
+fn an_explicit_default_with_every_bus_taken_by_another_queue_is_refused() {
+    refused(
+        "[queues.default]\npriority = 10\n[queues.a]\nbuses = [\"MARS\", \"NAS\", \"colima\"]\n",
+        "queues.default.buses",
+    );
+}
+
+#[test]
+fn an_explicit_default_that_keeps_a_bus_is_accepted() {
+    let queues =
+        with("[queues.default]\nbuses = [\"MARS\"]\n[queues.a]\nbuses = [\"NAS\", \"colima\"]\n")
+            .unwrap()
+            .queues();
+    assert_eq!(queues["default"].buses, ["MARS"]);
+}
+
+#[test]
 fn lend_to_a_missing_queue_is_refused() {
     refused(
         "[queues.a]\nbuses = [\"MARS\"]\nlend_to = [\"nowhere\"]\n",
