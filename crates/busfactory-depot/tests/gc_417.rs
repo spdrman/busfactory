@@ -178,6 +178,9 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         manifest: None,
         blobs: None,
         deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: vec![SecretMount {
             secret: "depot-token-x".into(),
             target: "depot-token".into(),

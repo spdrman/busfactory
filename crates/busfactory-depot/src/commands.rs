@@ -1368,6 +1368,7 @@ fn blocker(b: &Blocker) -> String {
         Blocker::NotReady { availability } => {
             format!("not ready ({})", format!("{availability:?}").to_lowercase())
         }
+        Blocker::Capability { missing } => format!("lacks the {missing} capability"),
     }
 }
 

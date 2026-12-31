@@ -8,7 +8,7 @@ use crate::bus::{Availability, BusInfo, Platform};
 use crate::clock::{Clock, FakeClock};
 use crate::driver::{
     looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
-    FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
+    FleetObservation, Health, Launch, Leftover, LogPage, Needs, Observation, PendingReason, Pull,
     TaskState, CONTRACT,
 };
 use crate::report::{FinalReport, LogChunk, LogStream, Termination};
@@ -27,6 +27,7 @@ struct State {
     services: BTreeMap<String, Service>,
     unavailable: bool,
     next_create: Option<DriverErrorKind>,
+    lose_request: bool,
     creates: usize,
     stuck: Vec<String>,
     removals: usize,
@@ -116,7 +117,14 @@ impl State {
         self.services
             .values()
             .filter(|s| s.bus.as_deref() == Some(bus))
-            .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+            .filter(|s| {
+                let down = self.buses.iter().any(|w| {
+                    w.id == bus
+                        && matches!(w.availability, Availability::Down | Availability::Unknown)
+                });
+                matches!(s.task, TaskState::Starting | TaskState::Running)
+                    || (down && matches!(s.task, TaskState::Orphaned | TaskState::Unknown))
+            })
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
                 nano_cpus: sum.nano_cpus + s.spec.seat_reservation().nano_cpus,
                 memory_bytes: sum.memory_bytes + s.spec.seat_reservation().memory_bytes,
@@ -588,6 +596,10 @@ impl FakeDriver {
         }
     }
 
+    pub fn lose_next_launch_request(&self) {
+        self.lock().lose_request = true;
+    }
+
     pub fn fail_next_create(&self, kind: DriverErrorKind) {
         self.lock().next_create = Some(kind);
     }
@@ -760,21 +772,19 @@ impl Driver for FakeDriver {
     async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
         let mut state = self.up()?;
         let caps = self.caps;
-        let lacks = if spec.gpus > 0 && !caps.gpus {
-            Some("gpus")
-        } else if !spec.caches.is_empty() && !caps.volumes {
-            Some("volumes")
-        } else if !spec.secrets.is_empty() && !caps.secret_files {
-            Some("secret_files")
-        } else if spec.bus.is_none() && !caps.own_queue {
-            Some("a named bus")
-        } else {
-            None
-        };
+        let lacks = caps
+            .lacks(Needs::of(spec))
+            .or_else(|| (spec.bus.is_none() && !caps.own_queue).then_some("a named bus"));
         if let Some(what) = lacks {
             return Err(DriverError::new(
                 DriverErrorKind::Rejected,
                 format!("this driver cannot run a job that needs {what}"),
+            ));
+        }
+        if std::mem::take(&mut state.lose_request) {
+            return Err(DriverError::new(
+                DriverErrorKind::Ambiguous,
+                "injected: the request was lost before it was placed",
             ));
         }
         let fail = state.next_create.take();

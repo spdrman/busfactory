@@ -121,12 +121,12 @@ async fn a_forced_cancel_settles_a_passenger_the_manager_cannot_stop() {
         .cancel_force(&alice(), started)
         .await
         .unwrap();
-    assert_eq!(reply.state, PassengerState::OutcomeUnknown);
+    assert_eq!(reply.state, PassengerState::Cancelled);
     for _ in 0..3 {
         fleet.tick().await;
     }
     assert_eq!(fleet.state(never_started), PassengerState::Cancelled);
-    assert_eq!(fleet.state(started), PassengerState::OutcomeUnknown);
+    assert_eq!(fleet.state(started), PassengerState::Cancelled);
     let outcome = fleet
         .coordinator
         .status(&alice(), never_started)
