@@ -473,6 +473,8 @@ pub struct BusUse {
     pub capacity: ResourceRequest,
     pub reserved: Option<ResourceRequest>,
     pub binds_first: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -569,7 +571,7 @@ impl FleetStatus {
         }
         for w in &self.buses {
             lines.push(format!(
-                "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}",
+                "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}  driver {}",
                 w.hostname,
                 w.capacity.nano_cpus as f64 / 1e9,
                 w.capacity.memory_bytes as f64 / f64::from(1u32 << 30),
@@ -581,7 +583,8 @@ impl FleetStatus {
                         r.memory_bytes as f64 / f64::from(1u32 << 30)
                     )
                 ),
-                w.binds_first.as_deref().unwrap_or("nothing")
+                w.binds_first.as_deref().unwrap_or("nothing"),
+                w.driver.as_deref().unwrap_or("swarm")
             ));
         }
         lines.join("\n")

@@ -314,5 +314,6 @@ pub(super) fn bus_use(w: &BusInfo) -> BusUse {
         capacity: w.total,
         reserved: w.reserved,
         binds_first,
+        driver: w.driver.clone(),
     }
 }

@@ -217,6 +217,7 @@ impl FakeDriver {
             clock,
             state: Arc::new(Mutex::new(State::default())),
             caps: Capabilities {
+                name: "fake",
                 stop_grace_ms: 120_000,
                 contract: CONTRACT,
                 delivery: Delivery::Runner,
@@ -414,6 +415,7 @@ impl FakeDriver {
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            driver: None,
             disk_note: None,
             disk_cache_bytes: None,
             load: None,
