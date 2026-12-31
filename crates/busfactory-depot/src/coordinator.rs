@@ -17,7 +17,8 @@ use busfactory_depot_core::bus::{BusLoad, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
-    parse_duration_seconds, DepotConfig, DiskUse, Fleet, Reloaded, RETRY_BRAKE_REASON,
+    asked_labels, parse_duration_seconds, DepotConfig, DiskUse, Fleet, Queue, Reloaded,
+    RETRY_BRAKE_REASON,
 };
 use busfactory_depot_core::driver::{
     service_name, Capabilities, Delivery, Driver, DriverError, DriverErrorKind, ErrorClass,
@@ -1767,7 +1768,7 @@ impl Coordinator {
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let head = queued
             .first()
-            .map(|j| self.placement_of(&j.request, Some(1)));
+            .map(|j| self.placement_of(&j.request, j.queue_name(), Some(1)));
         let mut response = QueueResponse::build(
             &self.config(),
             &buses,
@@ -1784,14 +1785,27 @@ impl Coordinator {
         Ok(response)
     }
 
-    fn placement_of(&self, request: &PassengerRequest, queue_position: Option<u32>) -> Placement {
+    fn placement_of(
+        &self,
+        request: &PassengerRequest,
+        queue: &str,
+        queue_position: Option<u32>,
+    ) -> Placement {
         let arms = request.arms();
+        let queues = self.config().queues();
         let buses = lock(&self.seen_buses)
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
                 let arm = arm.unwrap_or(&arms[0]);
-                bus_fit(&self.config(), w, arm, self.bus_lacks(&w.id, arm))
+                bus_fit(
+                    &self.config(),
+                    w,
+                    arm,
+                    &queues,
+                    queue,
+                    self.bus_lacks(&w.id, arm),
+                )
             })
             .collect();
         Placement {
@@ -1826,7 +1840,8 @@ impl Coordinator {
             } else {
                 None
             };
-            status.placement = Some(self.placement_of(&status.request, queue_position));
+            status.placement =
+                Some(self.placement_of(&status.request, status.queue_name(), queue_position));
             if let (Some(position), Some(reason)) = (queue_position, status.reason.as_mut()) {
                 *reason = with_position(reason, position);
             }
@@ -4224,9 +4239,14 @@ impl Coordinator {
                     Some(deadline())
                 }
                 Some("stop:unschedulable") => Some(unschedulable(
-                    &never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
-                        self.bus_lacks(&w.id, r)
-                    })
+                    &never_fits(
+                        buses,
+                        &self.holding_later(),
+                        &passenger.request,
+                        &self.config().queues(),
+                        passenger.queue_name(),
+                        &|w, r| self.bus_lacks(&w.id, r),
+                    )
                     .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
                 )),
                 Some("stop:infrastructure_failed") => Some(refused(
@@ -4364,11 +4384,14 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) =
-                    never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
-                        self.bus_lacks(&w.id, r)
-                    })
-                {
+                if let Some(message) = never_fits(
+                    buses,
+                    &self.holding_later(),
+                    &passenger.request,
+                    &self.config().queues(),
+                    passenger.queue_name(),
+                    &|w, r| self.bus_lacks(&w.id, r),
+                ) {
                     stops.push(unschedulable(&message));
                     return Ok(());
                 }
@@ -4712,7 +4735,29 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        queued.sort_by_key(|r| std::cmp::Reverse(r.passenger.request.priority));
+        let queues = self.config().queues();
+        queued.sort_by_key(|r| {
+            (
+                Reverse(
+                    queues
+                        .get(r.passenger.queue_name())
+                        .map_or(Queue::default().priority, |q| q.priority),
+                ),
+                Reverse(r.passenger.request.priority),
+            )
+        });
+        let mut running: HashMap<String, u32> = HashMap::new();
+        let mut running_on: HashMap<(String, String), u32> = HashMap::new();
+        for Record { passenger, .. } in &placed {
+            *running
+                .entry(passenger.queue_name().to_string())
+                .or_insert(0) += 1;
+            if let Some(bus) = &passenger.trip.bus_id {
+                *running_on
+                    .entry((passenger.queue_name().to_string(), bus.clone()))
+                    .or_insert(0) += 1;
+            }
+        }
         let now = self.clock.now_ms();
         let grace = self.runner_grace_seconds();
         let ends = |passenger: &PassengerStatus| {
@@ -4922,11 +4967,16 @@ impl Coordinator {
                 }
                 continue;
             }
-            if let Some(message) =
-                never_fits(buses, &self.holding_later(), &passenger.request, &|w, r| {
-                    self.bus_lacks(&w.id, r)
-                })
-            {
+            let queue_name = passenger.queue_name().to_string();
+            let queue = queues.get(&queue_name).cloned().unwrap_or_default();
+            if let Some(message) = never_fits(
+                buses,
+                &self.holding_later(),
+                &passenger.request,
+                &queues,
+                &queue_name,
+                &|w, r| self.bus_lacks(&w.id, r),
+            ) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -4938,6 +4988,23 @@ impl Coordinator {
                     &message,
                     outcome,
                 )?;
+                continue;
+            }
+            if queue.max_running > 0
+                && running.get(&queue_name).copied().unwrap_or(0) >= queue.max_running
+            {
+                for key in keys_of(&passenger) {
+                    key_holder.entry(key).or_insert(passenger.id);
+                }
+                let reason = format!(
+                    "queue {queue_name} is at its limit of {} running",
+                    queue.max_running
+                );
+                if steady_reason(passenger.reason.as_deref().unwrap_or_default())
+                    != steady_reason(&reason)
+                {
+                    waits.push((passenger.trip.id, reason));
+                }
                 continue;
             }
             if let Some((holder, key)) = keys_of(&passenger)
@@ -4956,13 +5023,28 @@ impl Coordinator {
             }
             let want = passenger.request.seat_reservation();
             let arches = passenger.request.arches();
-            let requires = &passenger.request.requires;
+            let asked = asked_labels(&queues, &queue_name, &passenger.request.requires);
+            let requires = &asked;
+            let serving: Vec<&str> = buses
+                .iter()
+                .filter(|w| w.serves(&queues, &queue_name))
+                .map(|w| w.id.as_str())
+                .collect();
             let gpus = passenger.request.gpus;
             let carries = |n: &Bus| {
-                requires.iter().all(|r| n.labels.contains(r))
+                serving.contains(&n.id.as_str())
+                    && requires.iter().all(|r| n.labels.contains(r))
                     && n.exclusive.iter().all(|e| requires.contains(e))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
+            let on_bus = |n: &Bus| {
+                running_on
+                    .get(&(queue_name.clone(), n.id.clone()))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let bus_full =
+                |n: &Bus| queue.max_running_per_bus > 0 && on_bus(n) >= queue.max_running_per_bus;
             let ends_at = ends(&passenger);
             let disk = passenger.request.disk_bytes;
             let disk_short = |n: &Bus| disk.zip(n.disk_free).filter(|(d, free)| d > free);
@@ -5030,6 +5112,7 @@ impl Coordinator {
                     .enumerate()
                     .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
                     .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
+                    .filter(|(_, n)| !bus_full(n))
                     .filter(|(_, n)| want.fits(&n.free))
                     .filter(|(_, n)| disk_short(n).is_none())
                     .filter(|(_, n)| disk_wait(n).is_none())
@@ -5127,6 +5210,10 @@ impl Coordinator {
                         .map(String::as_str)
                         .collect();
                     let incapable = self.bus_lacks(&n.id, &passenger.request);
+                    let outside = kept_for.is_empty() && !serving.contains(&n.id.as_str());
+                    if outside {
+                        reason.push_str(&format!("; {} is not in queue {queue_name}", n.name));
+                    }
                     if let Some(capability) = incapable {
                         reason.push_str(&format!("; {} lacks the {capability} capability", n.name));
                     }
@@ -5140,7 +5227,22 @@ impl Coordinator {
                             kept_for.join(", ")
                         ));
                     }
-                    if incapable.is_some() || !missing.is_empty() || !kept_for.is_empty() {
+                    if incapable.is_some() || !missing.is_empty() || !kept_for.is_empty() || outside
+                    {
+                        continue;
+                    }
+                    if bus_full(n) {
+                        let cap = queue.max_running_per_bus;
+                        let at_a_time = if cap == 1 {
+                            format!("one {queue_name} passenger")
+                        } else {
+                            format!("{cap} {queue_name} passengers")
+                        };
+                        reason.push_str(&format!(
+                            "; {at_a_time} at a time on {} ({}/{cap})",
+                            n.name,
+                            on_bus(n)
+                        ));
                         continue;
                     }
                     let mut short = Vec::new();
@@ -5198,6 +5300,7 @@ impl Coordinator {
                     n.eligible
                         && n.availability == Availability::Draining
                         && arches.contains(&n.platform.arch)
+                        && n.serves(&queues, &queue_name)
                         && requires.iter().all(|r| n.carries(r))
                 }) {
                     if let Some(why) = self.floor_hold(n) {
@@ -5214,9 +5317,13 @@ impl Coordinator {
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
-                for (name, why) in
-                    out_buses_holding(buses, &self.holding_later(), &passenger.request)
-                {
+                for (name, why) in out_buses_holding(
+                    buses,
+                    &self.holding_later(),
+                    &passenger.request,
+                    &queues,
+                    &queue_name,
+                ) {
                     reason.push_str(&format!("; waits for {name} ({why})"));
                 }
                 if steady_reason(passenger.reason.as_deref().unwrap_or_default())
@@ -5241,6 +5348,10 @@ impl Coordinator {
             bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             bus.gpus_free = bus.gpus_free.saturating_sub(gpus);
             bus.passengers += 1;
+            *running.entry(queue_name.clone()).or_insert(0) += 1;
+            *running_on
+                .entry((queue_name.clone(), bus.id.clone()))
+                .or_insert(0) += 1;
             bus.gaps = bus.gaps.saturating_add(gap);
             if heavy {
                 *heavy_used.entry(bus.disk_key.clone()).or_insert(0) += 1;
@@ -5843,8 +5954,11 @@ fn bus_fit(
     config: &DepotConfig,
     bus: &BusInfo,
     request: &PassengerRequest,
+    queues: &BTreeMap<String, Queue>,
+    queue: &str,
     lacks: Option<&'static str>,
 ) -> BusFit {
+    let asked = asked_labels(queues, queue, &request.requires);
     let mut blockers = Vec::new();
     if let Some(missing) = lacks {
         blockers.push(Blocker::Capability {
@@ -5893,14 +6007,14 @@ fn bus_fit(
         }
     }
     let mut remarks = Vec::new();
-    let missing: Vec<&str> = bus.missing(&request.requires).map(String::as_str).collect();
+    let missing: Vec<&str> = bus.missing(&asked).map(String::as_str).collect();
     if !missing.is_empty() {
         remarks.push(format!("{} lacks {}", bus.hostname, missing.join(", ")));
     }
     let kept_for: Vec<&str> = bus
         .exclusive
         .iter()
-        .filter(|e| !request.requires.contains(e))
+        .filter(|e| !asked.contains(e))
         .map(String::as_str)
         .collect();
     if !kept_for.is_empty() {
@@ -5909,6 +6023,8 @@ fn bus_fit(
             bus.hostname,
             kept_for.join(", ")
         ));
+    } else if !bus.serves(queues, queue) {
+        remarks.push(format!("{} is not in queue {queue}", bus.hostname));
     }
     if config.is_control(bus) {
         remarks.push(format!(
@@ -5947,19 +6063,22 @@ fn out_buses_holding(
     buses: &[BusInfo],
     holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
+    queues: &BTreeMap<String, Queue>,
+    queue: &str,
 ) -> Vec<(String, String)> {
     if !request.alternatives.is_empty() {
         return request
             .arms()
             .iter()
-            .flat_map(|arm| out_buses_holding(buses, holding_later, arm))
+            .flat_map(|arm| out_buses_holding(buses, holding_later, arm, queues, queue))
             .collect();
     }
-    if buses.iter().any(|w| {
+    let asked = asked_labels(queues, queue, &request.requires);
+    if buses.iter().filter(|w| w.serves(queues, queue)).any(|w| {
         w.could_fit(
             &request.seat_reservation(),
             request.platform,
-            &request.requires,
+            &asked,
             request.gpus,
         )
     }) {
@@ -5967,11 +6086,12 @@ fn out_buses_holding(
     }
     on_roster(buses, holding_later)
         .filter(|w| !w.eligible)
+        .filter(|w| w.serves(queues, queue))
         .filter(|w| {
             w.could_hold(
                 &request.seat_reservation(),
                 request.platform,
-                &request.requires,
+                &asked,
                 request.gpus,
             )
         })
@@ -5999,19 +6119,22 @@ fn never_fits(
     buses: &[BusInfo],
     holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
+    queues: &BTreeMap<String, Queue>,
+    queue: &str,
     lacks: &dyn Fn(&BusInfo, &PassengerRequest) -> Option<&'static str>,
 ) -> Option<String> {
     if !request.alternatives.is_empty() {
         let reasons: Vec<Option<String>> = request
             .arms()
             .iter()
-            .map(|arm| never_fits(buses, holding_later, arm, lacks))
+            .map(|arm| never_fits(buses, holding_later, arm, queues, queue, lacks))
             .collect();
         return reasons
             .iter()
             .all(Option::is_some)
             .then(|| reasons.into_iter().flatten().collect::<Vec<_>>().join("; "));
     }
+    let asked = asked_labels(queues, queue, &request.requires);
     let mut eligible = on_roster(buses, holding_later).peekable();
     eligible.peek()?;
     let (eligible, incapable): (Vec<&BusInfo>, Vec<&BusInfo>) =
@@ -6029,80 +6152,90 @@ fn never_fits(
             .collect();
         return Some(format!("no eligible bus can run it: {}", words.join("; ")));
     }
-    let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {
-        w.could_hold(
-            &request.seat_reservation(),
-            request.platform,
-            requires,
-            gpus,
-        )
-    };
-    let holds_disk = |w: &BusInfo| {
-        request
-            .disk_bytes
-            .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
-    };
-    if eligible
-        .iter()
-        .any(|w| holds(w, &request.requires, request.gpus) && holds_disk(w))
-    {
-        return None;
-    }
-    if eligible
-        .iter()
-        .any(|w| holds(w, &request.requires, request.gpus))
-    {
-        return Some(format!(
-            "no eligible bus has a disk budget of {}",
-            format_bytes(request.disk_bytes.unwrap_or(0))
-        ));
-    }
-    if eligible.iter().any(|w| holds(w, &request.requires, 0)) {
-        let most = eligible.iter().map(|w| w.gpus.total).max().unwrap_or(0);
-        let problems: String = eligible
-            .iter()
-            .filter_map(|w| Some(format!("; {}: {}", w.hostname, w.gpus.problem.as_ref()?)))
-            .collect();
-        return Some(format!(
-            "no eligible bus has {} GPUs (the most one has is {most}){problems}",
-            request.gpus
-        ));
-    }
-    if eligible.iter().any(|w| holds(w, &[], request.gpus)) {
-        return Some(format!(
-            "no eligible bus carries every label the passenger requires: {}",
-            request.requires.join(", ")
-        ));
-    }
-    let kept_for: Vec<String> = eligible
-        .iter()
-        .filter(|w| !w.exclusive.is_empty())
-        .filter(|w| {
-            let wanted: Vec<String> = request
-                .requires
-                .iter()
-                .chain(&w.exclusive)
-                .cloned()
-                .collect();
-            holds(w, &wanted, request.gpus)
-        })
-        .map(|w| {
-            format!(
-                "{} takes only passengers that require {}",
-                w.hostname,
-                w.exclusive.join(", ")
+    let verdict = |eligible: &[&BusInfo]| -> Option<String> {
+        let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {
+            w.could_hold(
+                &request.seat_reservation(),
+                request.platform,
+                requires,
+                gpus,
             )
-        })
+        };
+        let holds_disk = |w: &BusInfo| {
+            request
+                .disk_bytes
+                .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
+        };
+        if eligible
+            .iter()
+            .any(|w| holds(w, &asked, request.gpus) && holds_disk(w))
+        {
+            return None;
+        }
+        if eligible.iter().any(|w| holds(w, &asked, request.gpus)) {
+            return Some(format!(
+                "no eligible bus has a disk budget of {}",
+                format_bytes(request.disk_bytes.unwrap_or(0))
+            ));
+        }
+        if eligible.iter().any(|w| holds(w, &asked, 0)) {
+            let most = eligible.iter().map(|w| w.gpus.total).max().unwrap_or(0);
+            let problems: String = eligible
+                .iter()
+                .filter_map(|w| Some(format!("; {}: {}", w.hostname, w.gpus.problem.as_ref()?)))
+                .collect();
+            return Some(format!(
+                "no eligible bus has {} GPUs (the most one has is {most}){problems}",
+                request.gpus
+            ));
+        }
+        if eligible.iter().any(|w| holds(w, &[], request.gpus)) {
+            return Some(format!(
+                "no eligible bus carries every label the passenger requires: {}",
+                asked.join(", ")
+            ));
+        }
+        let kept_for: Vec<String> = eligible
+            .iter()
+            .filter(|w| !w.exclusive.is_empty())
+            .filter(|w| {
+                let wanted: Vec<String> = asked.iter().chain(&w.exclusive).cloned().collect();
+                holds(w, &wanted, request.gpus)
+            })
+            .map(|w| {
+                format!(
+                    "{} takes only passengers that require {}",
+                    w.hostname,
+                    w.exclusive.join(", ")
+                )
+            })
+            .collect();
+        if !kept_for.is_empty() {
+            return Some(format!("no eligible bus takes it: {}", kept_for.join("; ")));
+        }
+        Some(format!(
+            "no eligible bus can ever hold {} CPUs and {} on {:?}",
+            format_cpu(request.resources.nano_cpus),
+            format_memory(request.resources.memory_bytes),
+            request.platform.arch
+        ))
+    };
+    let members: Vec<&BusInfo> = eligible
+        .iter()
+        .copied()
+        .filter(|w| w.serves(queues, queue))
         .collect();
-    if !kept_for.is_empty() {
-        return Some(format!("no eligible bus takes it: {}", kept_for.join("; ")));
+    if members.is_empty() {
+        return verdict(&eligible)
+            .or_else(|| Some(format!("no bus in queue {queue} can ever hold it")));
     }
-    Some(format!(
-        "no eligible bus can ever hold {} CPUs and {} on {:?}",
-        format_cpu(request.resources.nano_cpus),
-        format_memory(request.resources.memory_bytes),
-        request.platform.arch
-    ))
+    verdict(&members).map(|why| {
+        if members.len() < eligible.len() {
+            format!("{why} (queue {queue})")
+        } else {
+            why
+        }
+    })
 }
 
 #[cfg(test)]

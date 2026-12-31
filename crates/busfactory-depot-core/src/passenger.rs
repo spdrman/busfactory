@@ -113,6 +113,10 @@ pub struct PassengerStatus {
 }
 
 impl PassengerStatus {
+    pub fn queue_name(&self) -> &str {
+        self.queue.as_deref().unwrap_or("default")
+    }
+
     pub fn waits_on_cache_key(&self) -> bool {
         self.request.cache_key.is_some()
             && self

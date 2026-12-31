@@ -68,6 +68,20 @@ pub struct Queue {
     pub settle_seconds: u64,
 }
 
+pub fn asked_labels(
+    queues: &BTreeMap<String, Queue>,
+    name: &str,
+    requires: &[String],
+) -> Vec<String> {
+    let mut asked = requires.to_vec();
+    for label in queues.get(name).map_or(&[][..], |q| q.requires.as_slice()) {
+        if !asked.contains(label) {
+            asked.push(label.clone());
+        }
+    }
+    asked
+}
+
 impl Default for Queue {
     fn default() -> Self {
         Self {
