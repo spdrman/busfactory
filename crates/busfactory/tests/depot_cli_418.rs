@@ -260,6 +260,7 @@ impl Fleet {
                     last_log_seq,
                     logs_truncated: false,
                     parcels,
+                    parcel_counts: Vec::new(),
                     missing_parcels: Vec::new(),
                     oom_killed: false,
                     peak_memory_bytes: None,

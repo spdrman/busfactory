@@ -166,8 +166,17 @@ pub struct ParcelInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParcelCount {
+    pub glob: String,
+    pub matched: u64,
+    pub kept: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ParcelList {
     pub parcels: Vec<ParcelInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts: Vec<ParcelCount>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

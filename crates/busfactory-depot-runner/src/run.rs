@@ -8,7 +8,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use busfactory_depot_core::api::ParcelInfo;
+use busfactory_depot_core::api::{ParcelCount, ParcelInfo};
 use busfactory_depot_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::outcome::exit;
@@ -94,6 +94,7 @@ pub async fn trip() -> Result<u8, String> {
         last_log_seq: 0,
         logs_truncated: false,
         parcels: Vec::new(),
+        parcel_counts: Vec::new(),
         missing_parcels: manifest
             .parcels
             .iter()
@@ -587,11 +588,11 @@ async fn parcels(
     let mut patterns = Vec::new();
     for pattern in &manifest.parcels {
         match parcel_matcher(&pattern.glob) {
-            Ok(matches) => patterns.push(matches),
+            Ok(matches) => patterns.push((pattern, matches)),
             Err(e) => problems.push(e.message),
         }
     }
-    let wanted = |name: &str| patterns.iter().any(|matches| matches(name));
+    let wanted = |name: &str| patterns.iter().any(|(_, matches)| matches(name));
     let inside = source.canonicalize().and_then(|root| {
         let cwd = root.join(&manifest.cwd).canonicalize()?;
         Ok(cwd.starts_with(&root).then_some(cwd))
@@ -626,6 +627,14 @@ async fn parcels(
         }
     }
     found.sort();
+    let mut counts: Vec<ParcelCount> = patterns
+        .iter()
+        .map(|(pattern, matches)| ParcelCount {
+            glob: pattern.glob.clone(),
+            matched: found.iter().filter(|(name, _)| matches(name)).count() as u64,
+            kept: 0,
+        })
+        .collect();
     if found.len() > MAX_PARCEL_FILES {
         problems.push(format!(
             "{} files matched and only {MAX_PARCEL_FILES} are kept",
@@ -672,6 +681,13 @@ async fn parcels(
             sha256,
         });
     }
+    for (count, (pattern, matches)) in counts.iter_mut().zip(&patterns) {
+        count.kept = report.parcels.iter().filter(|a| matches(&a.name)).count() as u64;
+        if count.matched == 0 && !pattern.required {
+            problems.push(format!("{} matched no files", pattern.glob));
+        }
+    }
+    report.parcel_counts = counts;
     report.missing_parcels = manifest
         .parcels
         .iter()

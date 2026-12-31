@@ -616,6 +616,7 @@ impl DepotClient for FakeClient {
             .ok_or_else(|| not_found(passenger))?;
         Ok(ParcelList {
             parcels: j.parcels.iter().map(|a| a.0.clone()).collect(),
+            counts: Vec::new(),
         })
     }
 
