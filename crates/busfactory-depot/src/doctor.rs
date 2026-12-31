@@ -7,7 +7,9 @@ use std::time::Duration;
 use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
-use busfactory_depot_core::driver::{Driver, DriverError};
+#[cfg(feature = "driver-swarm")]
+use busfactory_depot_core::driver::Driver;
+use busfactory_depot_core::driver::DriverError;
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
@@ -16,7 +18,7 @@ use busfactory_depot_core::{
 use serde::Serialize;
 
 use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
-use crate::swarm::{FleetService, SwarmDriver};
+use crate::drivers::FleetService;
 
 const PROBE: Duration = Duration::from_secs(15);
 
@@ -1101,10 +1103,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
         }
     }
 
-    let swarm = SwarmDriver::new(None, &config.fleet.name, &config.fleet.node_label)
-        .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
-        .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
-        .with_bus_roles(config.bus_roles());
+    let swarm = crate::drivers::local(config);
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {

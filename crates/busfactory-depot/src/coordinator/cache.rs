@@ -79,10 +79,7 @@ impl Coordinator {
         }
         let config = self.config();
         let url = config.fleet.bus_engines.get(hostname)?;
-        let urls = BTreeMap::from([(hostname.to_string(), url.clone())]);
-        crate::cleanup_docker::connect(&urls, &config.fleet.name)
-            .ok()?
-            .remove(hostname)
+        crate::drivers::engine(hostname, url, &config.fleet.name)
     }
 
     pub(super) fn engine_hostnames(&self) -> Vec<String> {
