@@ -101,6 +101,14 @@ When `launch` answers `Ambiguous` and `inspect` does not find the name (or fails
 
 Capability admission and the forced settle are D1.4 (#924, #872).
 
+## One driver per bus (D2.1)
+
+The coordinator holds one driver per name in the config and sends each launch to the driver of the bus it picked. The name of a driver is its `capabilities().name`. A bus belongs to the driver the config gives it (`buses.<name>.driver`, else `fleet.driver`, else `swarm`), and a driver's `buses()` only counts for the buses it owns. Anything that has a service name but no bus (output, tail, stop, inspect) goes to the driver that listed the service in the last pass, else to the driver of the bus the trip ran on.
+
+A pass asks every driver for `health` and `fleet`, and merges the answers. A driver that fails holds back its own buses, which show as unknown with the reason, and the queue reason of a job that requires `driver:<name>` names it. The pass report adds up the driver calls and stamps the driver with the slowest call. Services of a driver that did not answer are not followed in that pass, so nothing is concluded about them.
+
+After a restart each driver lists what it owns in its `fleet` observation and the coordinator joins it by name with the journal, as before. The driver generation (`meta.driver_generation`) goes up on every start for a driver that fences its start tickets with it.
+
 ## Cleanup and C15
 
 `stop`, `sweep` and `reap` never run before collection, since Swarm drops the logs with the service. C15 pins what a driver leaves behind: after stop and sweep there is no volume, secret, container, stage or process of the job. The per-job work volume is the leftover, and named caches must survive: a cache volume is the next job's start, so `sweep` must not list one as a leftover and `reap` must not drop it (#823 was the leak, #697 the cache).
