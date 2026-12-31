@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use bollard::exec::{CreateExecOptions, StartExecOptions};
 use bollard::query_parameters::{
-    KillContainerOptionsBuilder, ListContainersOptionsBuilder, ListSecretsOptionsBuilder,
-    ListTasksOptions, ListVolumesOptionsBuilder,
+    InspectContainerOptions, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
+    ListSecretsOptionsBuilder, ListTasksOptions, ListVolumesOptionsBuilder, LogsOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_depot::swarm::SwarmDriver;
@@ -20,6 +20,7 @@ use busfactory_depot_core::driver::{
 };
 use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream};
 use busfactory_depot_core::{Arch, BusInfo, Platform};
+use futures_util::StreamExt;
 use serde_json::json;
 
 const FINISH_AFTER_FILE: &str =
@@ -208,23 +209,73 @@ impl SwarmFixture {
             )
             .await
             .map_err(|_| "the engine would not start the exec")?;
-        Ok(())
-    }
-
-    async fn settled(
-        &self,
-        name: &str,
-        done: impl Fn(&Observation) -> bool,
-    ) -> Staged<Observation> {
         let began = Instant::now();
         loop {
-            if let Ok(Some(seen)) = self.raw().inspect(name).await {
-                if done(&seen) {
-                    return Ok(seen);
-                }
+            let seen = engine
+                .inspect_exec(&made.id)
+                .await
+                .map_err(|_| "the engine would not inspect the exec")?;
+            if seen.running != Some(true) {
+                return Ok(());
             }
             if began.elapsed() > ENDED {
-                return Err("the job did not reach the state the case waits for");
+                return Err("the exec in the job did not end");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn runs(&self, name: &str) -> bool {
+        let Ok((engine, container)) = self.holder(name).await else {
+            return false;
+        };
+        engine
+            .inspect_container(&container, None::<InspectContainerOptions>)
+            .await
+            .is_ok_and(|seen| seen.state.and_then(|state| state.running) == Some(true))
+    }
+
+    async fn engine_log_shows(&self, name: &str, wanted: &[String]) -> Staged<()> {
+        let (engine, container) = self.holder(name).await?;
+        let began = Instant::now();
+        loop {
+            let mut shown = String::new();
+            let mut log = engine.logs(
+                &container,
+                Some(
+                    LogsOptionsBuilder::new()
+                        .stdout(true)
+                        .stderr(true)
+                        .tail("8")
+                        .build(),
+                ),
+            );
+            while let Some(Ok(piece)) = log.next().await {
+                shown += &String::from_utf8_lossy(&piece.into_bytes());
+            }
+            if wanted.iter().all(|line| shown.contains(line.as_str())) {
+                return Ok(());
+            }
+            if began.elapsed() > Duration::from_secs(30) {
+                return Err("the engine's log of the job never showed the last line");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn settled(&self, name: &str) -> Staged<()> {
+        let began = Instant::now();
+        loop {
+            match self.raw().inspect(name).await {
+                Ok(None) => return Ok(()),
+                Ok(Some(seen)) if matches!(seen.task, TaskState::Complete | TaskState::Failed) => {
+                    self.report(name).await?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+            if began.elapsed() > ENDED {
+                return Err("the job did not end");
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -275,6 +326,23 @@ impl Fixture for SwarmFixture {
         self.raw()
     }
 
+    async fn started(&self, name: &str) -> Staged<()> {
+        let began = Instant::now();
+        loop {
+            let running = matches!(
+                swarm(FLEET).inspect(name).await,
+                Ok(Some(seen)) if seen.task == TaskState::Running && seen.bus_id.is_some()
+            );
+            if running && self.runs(name).await {
+                return Ok(());
+            }
+            if began.elapsed() > ENDED {
+                return Err("the task never got a container on a bus");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     async fn restricted(&self) -> Staged<Arc<dyn Driver>> {
         let whole = self.raw().capabilities();
         let fewer = Capabilities {
@@ -300,14 +368,10 @@ impl Fixture for SwarmFixture {
     }
 
     async fn finish(&self, name: &str, ending: Ending) -> Staged<()> {
-        match ending {
-            Ending::Exit(code) => {
-                self.inside(name, &format!("echo {code} > /tmp/exit"))
-                    .await?
-            }
-            Ending::Signal(signal) => {
-                let (engine, container) = self.holder(name).await?;
-                engine
+        let acted = match ending {
+            Ending::Exit(code) => self.inside(name, &format!("echo {code} > /tmp/exit")).await,
+            Ending::Signal(signal) => match self.holder(name).await {
+                Ok((engine, container)) => engine
                     .kill_container(
                         &container,
                         Some(
@@ -317,14 +381,17 @@ impl Fixture for SwarmFixture {
                         ),
                     )
                     .await
-                    .map_err(|_| "the engine would not signal the job")?;
-            }
+                    .map_err(|_| "the engine would not signal the job"),
+                Err(why) => Err(why),
+            },
+        };
+        if let Err(why) = acted {
+            return match self.raw().inspect(name).await {
+                Ok(None) => Ok(()),
+                _ => Err(why),
+            };
         }
-        self.settled(name, |seen| {
-            matches!(seen.task, TaskState::Complete | TaskState::Failed)
-        })
-        .await?;
-        Ok(())
+        self.settled(name).await
     }
 
     async fn produce(
@@ -347,19 +414,29 @@ impl Fixture for SwarmFixture {
                 .collect();
             self.inside(name, &script).await?;
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        Ok(())
+        let last_of = |wanted: LogStream| {
+            lines
+                .iter()
+                .rfind(|(stream, _)| *stream == wanted)
+                .map(|(_, data)| format!("{data}\n"))
+        };
+        let last: Vec<String> = [LogStream::Stdout, LogStream::Stderr]
+            .into_iter()
+            .filter_map(last_of)
+            .collect();
+        self.engine_log_shows(name, &last).await
     }
 
     async fn report(&self, name: &str) -> Staged<Option<FinalReport>> {
+        let kept = self.reports.lock().unwrap().get(name).cloned();
         let Ok(Some(seen)) = self.raw().inspect(name).await else {
-            return Ok(self.reports.lock().unwrap().get(name).cloned());
+            return Ok(kept);
         };
         let (Some(code), true) = (
             seen.exit_code,
             matches!(seen.task, TaskState::Complete | TaskState::Failed),
         ) else {
-            return Ok(None);
+            return Ok(kept);
         };
         let signalled = code > 128;
         let report = json!({
@@ -417,25 +494,22 @@ impl Fixture for SwarmFixture {
     }
 
     async fn is_running(&self, name: &str) -> Staged<bool> {
-        Ok(matches!(
-            self.raw().inspect(name).await,
-            Ok(Some(seen)) if seen.task == TaskState::Running
-        ))
+        Ok(self.runs(name).await)
     }
 
     async fn wedge_stop(&self, name: &str, wedged: bool) -> Staged<()> {
-        let (engine, container) = self.holder(name).await?;
-        if wedged {
-            engine
-                .pause_container(&container)
-                .await
-                .map_err(|_| "the engine would not pause the job")?;
-        } else {
-            engine
-                .unpause_container(&container)
-                .await
-                .map_err(|_| "the engine would not unpause the job")?;
+        let held = self.holder(name).await;
+        if !wedged {
+            if let Ok((engine, container)) = held {
+                let _ = engine.unpause_container(&container).await;
+            }
+            return Ok(());
         }
+        let (engine, container) = held?;
+        engine
+            .pause_container(&container)
+            .await
+            .map_err(|_| "the engine would not pause the job")?;
         Ok(())
     }
 
@@ -444,7 +518,7 @@ impl Fixture for SwarmFixture {
     }
 
     async fn lose_bus(&self, _bus: &str, _lost: bool) -> Staged<()> {
-        Err("the lab can only pause bus b from outside through the DEPOT-PAUSE-B line, and a case cannot pin its job there")
+        Err("the fixture does not pin its jobs on the second bus, and swarm_lab_413::a_lost_bus_makes_the_stop_unconfirmed shows what Swarm does when a bus is lost")
     }
 
     async fn residue(&self) -> Staged<Vec<String>> {
@@ -512,16 +586,34 @@ impl Fixture for SwarmFixture {
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
 async fn every_case_of_the_suite_passes_or_is_skipped_by_name_923() {
+    let expected_skips = [
+        ("C09", "Delivery::Runner"),
+        ("C12", "Delivery::Runner"),
+        ("K8", "Delivery::Runner"),
+        ("C14", "a_lost_bus_makes_the_stop_unconfirmed"),
+        ("K4", "a_lost_bus_makes_the_stop_unconfirmed"),
+    ];
     let mut broke = Vec::new();
     for id in IDS {
         let fixture = SwarmFixture::new();
         fixture.clear().await;
         let verdict = run_case(id, &fixture).await;
         fixture.clear().await;
-        match verdict {
-            Ok(()) => println!("{id} passed"),
-            Err(Failure::Skipped(why)) => println!("{id} skipped: {why}"),
-            Err(Failure::Broke(what)) => {
+        let expected = expected_skips.iter().find(|(case, _)| case == id);
+        match (verdict, expected) {
+            (Ok(()), None) => println!("{id} passed"),
+            (Ok(()), Some(_)) => {
+                println!("{id} BROKE: it passed but is expected to be skipped");
+                broke.push(format!("{id}: expected to be skipped, it passed"));
+            }
+            (Err(Failure::Skipped(why)), Some((_, reason))) if why.contains(reason) => {
+                println!("{id} skipped: {why}");
+            }
+            (Err(Failure::Skipped(why)), _) => {
+                println!("{id} BROKE: unexpected skip: {why}");
+                broke.push(format!("{id}: skipped for a reason nobody listed: {why}"));
+            }
+            (Err(Failure::Broke(what)), _) => {
                 println!("{id} BROKE: {what}");
                 broke.push(format!("{id}: {what}"));
             }
