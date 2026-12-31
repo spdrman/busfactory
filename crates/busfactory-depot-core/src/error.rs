@@ -66,16 +66,16 @@ impl ErrorCode {
     }
 }
 
-/// The one error type of the contracts, and the JSON body of a failed API call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, thiserror::Error)]
 #[error("{message}")]
 pub struct DepotError {
     pub code: ErrorCode,
     pub message: String,
     pub retryable: bool,
-    /// Set by the coordinator so a client report can be matched to a server log line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl DepotError {
@@ -85,6 +85,7 @@ impl DepotError {
             message: message.into(),
             retryable: code.retryable(),
             correlation_id: None,
+            retry_after_seconds: None,
         }
     }
 }

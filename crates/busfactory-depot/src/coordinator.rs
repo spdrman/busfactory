@@ -3841,6 +3841,9 @@ impl Coordinator {
             .filter(|h| now < h.next_ms)
             .map(|h| h.error.clone());
         if let Some(error) = held {
+            if self.removal_stuck(name) {
+                self.audit_stop(name, "unproven");
+            }
             return Err(error);
         }
         match self.service_driver(name).stop(name).await {
@@ -3851,10 +3854,10 @@ impl Coordinator {
                 Ok(())
             }
             Err(e) if e.kind.class() == ErrorClass::UnknownOutcome => {
-                if !lock(&self.unremoved).contains_key(name) {
+                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
+                if self.removal_stuck(name) {
                     self.audit_stop(name, "unproven");
                 }
-                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
                     .get(name)
@@ -3881,7 +3884,7 @@ impl Coordinator {
     }
 
     fn audit_stop(&self, name: &str, answer: &str) {
-        if answer == "ok" && !lock(&self.stops_audited).insert(name.to_string()) {
+        if !lock(&self.stops_audited).insert(format!("{name} {answer}")) {
             return;
         }
         let (subject, trip) = match self.trip_behind(name) {
@@ -3969,6 +3972,7 @@ impl Coordinator {
         lock(&self.unremoved)
             .entry(name.to_string())
             .or_insert(self.clock.now_ms());
+        self.audit_stop(name, "unproven");
         Ok(())
     }
 
