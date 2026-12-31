@@ -1,7 +1,7 @@
 use busfactory_depot_core::seat_reservations::{summarize, SeatReservationSample};
 use busfactory_depot_core::stats::{
     downsample, fold, percentile, rate, service_rate, spread, Bucket, Gate, Level, Load, Rate,
-    Source, Spread, State, TripEnd, TripRow, HOLD_MS,
+    Source, Spread, State, TripEnd, TripRow,
 };
 use busfactory_depot_core::{journal_disk, tuning};
 use serde_json::Value;
@@ -392,7 +392,7 @@ fn a_rate_needs_twenty_events_and_widens_its_window_to_get_them_991() {
     assert_eq!((sixty.events, sixty.window_ms), (20, 60 * MINUTE));
     assert_eq!(sixty.per_hour, Some(20.0));
 
-    let quick = rate(&at_minutes(&vec![2u64; 20], now), now);
+    let quick = rate(&at_minutes(&[2u64; 20], now), now);
     assert_eq!((quick.events, quick.window_ms), (20, 15 * MINUTE));
     assert_eq!(quick.per_hour, Some(80.0));
 }
@@ -498,7 +498,6 @@ fn a_backlog_over_the_threshold_turns_overloaded_after_fifteen_minutes_not_fourt
     let states = run_gate(&mut fifteen, 0, 16, THRESHOLD * 2);
     assert_eq!(states[14], State::Busy);
     assert_eq!(states[15], State::Overloaded);
-    assert_eq!(HOLD_MS, 15 * MINUTE);
 }
 
 #[test]
@@ -659,4 +658,82 @@ fn the_load_text_names_the_state_and_never_prints_a_number_it_does_not_have_991(
         "{text}"
     );
     assert_eq!(text, load.render());
+}
+
+#[test]
+fn held_minutes_do_not_count_toward_the_fifteen_minutes_above_991() {
+    let mut gate = Gate::default();
+    assert_eq!(
+        gate.step(0, Some(2 * THRESHOLD), 5, 0, 0, THRESHOLD),
+        State::Busy
+    );
+    for m in 1..14 {
+        assert_eq!(gate.step(m * MINUTE, None, 0, 4, 0, THRESHOLD), State::Held);
+    }
+    assert_eq!(
+        gate.step(14 * MINUTE, Some(2 * THRESHOLD), 5, 0, 0, THRESHOLD),
+        State::Busy
+    );
+    assert_eq!(
+        gate.step(15 * MINUTE, Some(2 * THRESHOLD), 5, 0, 0, THRESHOLD),
+        State::Busy
+    );
+}
+
+#[test]
+fn a_failed_trip_followed_by_a_manual_retry_is_not_a_second_finish_991() {
+    let rows = vec![
+        trip("a", 0, Some(1_000), Some(5_000), Some(TripEnd::Failed)),
+        trip(
+            "a",
+            6_000,
+            Some(7_000),
+            Some(9_000),
+            Some(TripEnd::Succeeded),
+        ),
+    ];
+    let bucket = &fold(&rows, 0, MINUTE, 1)[0];
+    assert_eq!(
+        (
+            bucket.accepted,
+            bucket.finished,
+            bucket.succeeded,
+            bucket.requeued
+        ),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(bucket.in_system.last, 0);
+}
+
+#[test]
+fn any_trip_with_a_later_trip_is_requeued_whatever_its_end_991() {
+    for end in [
+        TripEnd::Cancelled,
+        TripEnd::TimedOut,
+        TripEnd::Lost,
+        TripEnd::Expired,
+    ] {
+        let rows = vec![
+            trip("a", 0, Some(1_000), Some(5_000), Some(end)),
+            trip(
+                "a",
+                6_000,
+                Some(7_000),
+                Some(9_000),
+                Some(TripEnd::Succeeded),
+            ),
+        ];
+        let bucket = &fold(&rows, 0, MINUTE, 1)[0];
+        assert_eq!(
+            (
+                bucket.accepted,
+                bucket.finished,
+                bucket.ended_early,
+                bucket.left_unserved,
+                bucket.requeued
+            ),
+            (1, 1, 0, 0, 1),
+            "{end:?}"
+        );
+    }
 }
