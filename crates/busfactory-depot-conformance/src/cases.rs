@@ -85,6 +85,9 @@ pub fn job() -> Launch {
         manifest: None,
         blobs: None,
         deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
     }
 }
 
@@ -423,11 +426,22 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
         .map(|b| b.id.clone())
         .ok_or_else(|| Failure::Broke("the restricted driver has no bus".into()))?;
     let mut tried = 0;
-    for what in ["gpus", "volumes", "secret_files", "own_queue"] {
+    for what in [
+        "gpus",
+        "volumes",
+        "secret_files",
+        "own_queue",
+        "sidecars",
+        "nested_engine",
+        "quiet_host",
+    ] {
         let declared = match what {
             "gpus" => caps.gpus,
             "volumes" => caps.volumes,
             "secret_files" => caps.secret_files,
+            "sidecars" => caps.sidecars,
+            "nested_engine" => caps.nested_engine,
+            "quiet_host" => caps.quiet_host,
             _ => caps.own_queue,
         };
         if declared {
@@ -449,6 +463,9 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
                 target: "/run/secrets/token".into(),
                 data: Some("value".into()),
             }),
+            "sidecars" => launch.sidecars = true,
+            "nested_engine" => launch.nested_engine = true,
+            "quiet_host" => launch.quiet_host = true,
             _ => {}
         }
         refused(
