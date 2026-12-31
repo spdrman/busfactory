@@ -1,6 +1,5 @@
 mod common;
 
-use busfactory_core::*;
 use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::{
@@ -245,13 +244,18 @@ fn the_selection_walks_the_groups_in_the_order_they_are_drawn_964() {
     let first = r.ui.depot.selected();
     assert_eq!(
         first.map(|t| t.to_string()[28..].to_owned()),
-        Some("0095".into())
+        Some("00000095".into())
     );
     for _ in 0..3 {
-        r.key(K::Down);
+        r.ui.depot.key(busfactory_core::KeyEvent {
+            code: busfactory_core::KeyCode::Down,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
     }
     let fourth = r.ui.depot.selected().map(|t| t.to_string());
-    assert_eq!(fourth.map(|t| t[28..].to_owned()), Some("0099".into()));
+    assert_eq!(fourth.map(|t| t[28..].to_owned()), Some("00000099".into()));
 }
 
 #[test]
