@@ -331,6 +331,21 @@ fn ended(kind: OutcomeKind, code: Option<ErrorCode>, message: &str) -> Passenger
 }
 
 impl Coordinator {
+    pub fn open_drivers(
+        config: DepotConfig,
+        fleet_locks: Option<&Path>,
+        mut drivers: Vec<Arc<dyn Driver>>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Arc<Self>, DepotError> {
+        match (drivers.pop(), drivers.is_empty()) {
+            (Some(only), true) => Self::open(config, fleet_locks, only, clock),
+            _ => Err(DepotError::new(
+                ErrorCode::InvalidConfig,
+                "this build opens one driver",
+            )),
+        }
+    }
+
     /// Takes ownership of the state directory (and, with `fleet_locks`, of the fleet name on this
     /// machine) and opens the journal. A second coordinator is refused.
     pub fn open(

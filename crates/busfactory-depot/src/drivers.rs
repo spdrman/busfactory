@@ -77,6 +77,13 @@ pub fn local(_config: &DepotConfig) -> Local {
     Local
 }
 
+pub fn registry(_config: &DepotConfig) -> Result<Vec<Arc<dyn Driver>>, DepotError> {
+    Err(DepotError::new(
+        busfactory_depot_core::ErrorCode::InvalidConfig,
+        "no registry yet",
+    ))
+}
+
 #[cfg(feature = "driver-swarm")]
 pub fn build(config: &DepotConfig) -> Result<Arc<dyn Driver>, DepotError> {
     Ok(Arc::new(
