@@ -26,7 +26,7 @@ use busfactory_depot_core::clock::{Clock, SystemClock};
 use busfactory_depot_core::config::Role;
 use busfactory_depot_core::driver::{
     looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
-    FleetObservation, Health, Launch, Leftover, LogPage, Observation, PendingReason, Pull,
+    FleetObservation, Health, Launch, Leftover, LogPage, Needs, Observation, PendingReason, Pull,
     TaskState, CONTRACT, GPU_RESOURCE, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
 };
 use busfactory_depot_core::report::{LogChunk, LogStream};
@@ -2042,23 +2042,12 @@ impl Driver for SwarmDriver {
         if !spec.image.contains("@sha256:") {
             return Err(rejected("the image is not pinned by digest"));
         }
-        for (needed, declared, what) in [
-            (spec.gpus > 0, self.declared.gpus, "gpus"),
-            (!spec.caches.is_empty(), self.declared.volumes, "volumes"),
-            (
-                !spec.secrets.is_empty(),
-                self.declared.secret_files,
-                "secret files",
-            ),
-            (
-                spec.bus.is_none(),
-                self.declared.own_queue,
-                "a queue of its own",
-            ),
-        ] {
-            if needed && !declared {
-                return Err(rejected(&format!("this driver does not declare {what}")));
-            }
+        let lacking = self
+            .declared
+            .lacks(Needs::of(spec))
+            .or_else(|| (spec.bus.is_none() && !self.declared.own_queue).then_some("own_queue"));
+        if let Some(what) = lacking {
+            return Err(rejected(&format!("this driver does not declare {what}")));
         }
         let (Ok(nano_cpus), Ok(memory)) = (
             i64::try_from(spec.resources.nano_cpus),
