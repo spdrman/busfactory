@@ -225,6 +225,36 @@ const LOAD_TTL_MS: u64 = 60_000;
 const SAMPLE_WINDOW: usize = 20;
 const HINT_AFTER: usize = 3;
 
+fn resolve_queue(config: &DepotConfig, request: &PassengerRequest) -> Result<String, DepotError> {
+    let mut queues: Vec<_> = config.queues().into_iter().collect();
+    if let Some(name) = &request.queue {
+        if queues.iter().any(|(known, _)| known == name) {
+            return Ok(name.clone());
+        }
+        let known: Vec<_> = queues.iter().map(|(known, _)| known.as_str()).collect();
+        return Err(DepotError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "there is no queue {name:?}; this fleet's queues are {}",
+                known.join(", ")
+            ),
+        ));
+    }
+    queues.sort_by_key(|(name, queue)| (Reverse(queue.priority), name.clone()));
+    let by_requires = queues.iter().find(|(_, queue)| {
+        !queue.requires.is_empty() && queue.requires.iter().all(|r| request.requires.contains(r))
+    });
+    let by_profile = request
+        .profile
+        .as_deref()
+        .and_then(|name| config.profiles.get(name))
+        .and_then(|profile| profile.queue.clone());
+    Ok(by_requires
+        .map(|(name, _)| name.clone())
+        .or(by_profile)
+        .unwrap_or_else(|| "default".into()))
+}
+
 fn p95(peaks: &[u64]) -> u64 {
     let mut sorted = peaks.to_vec();
     sorted.sort_unstable();
@@ -401,6 +431,7 @@ impl Coordinator {
             )?);
         }
         let mut db = store::open(&dir.join("journal.sqlite"), &config.fleet.name)?;
+        store::backfill_queues(&mut db, |request| resolve_queue(&config, request))?;
         store::clamp_logs(&db, blobs)?;
         let readers = store::Readers::new(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
@@ -1572,6 +1603,17 @@ impl Coordinator {
             store::passenger_by_key(&db, &who.name, &request.idempotency_key)?
         {
             let mut stored = passenger.request.clone();
+            let mut incoming = request.clone();
+            let asked = incoming.queue.take();
+            if asked.is_some() && asked != passenger.queue {
+                return Err(DepotError::new(
+                    ErrorCode::IdempotencyConflict,
+                    format!(
+                        "idempotency key {:?} was used for a different request (passenger {})",
+                        request.idempotency_key, passenger.id
+                    ),
+                ));
+            }
             if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
                 stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
@@ -1579,7 +1621,7 @@ impl Coordinator {
                 stored.image = request.image.clone();
                 stored.platform = request.platform;
             }
-            if stored != *request {
+            if stored != incoming {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
                     format!(
@@ -1603,6 +1645,7 @@ impl Coordinator {
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
+        let queue = resolve_queue(&self.config(), request)?;
         let hint = hint_from(&peaks, &starved, request);
         let tx = db.transaction().map_err(internal)?;
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
@@ -1649,17 +1692,19 @@ impl Coordinator {
             ));
         }
         let passenger = TicketId::new();
-        // The passenger row first, for the foreign key; its trip id follows in the same transaction.
+        let mut stored = request.clone();
+        stored.queue = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7)",
             params![
                 passenger.to_string(),
                 who.name,
                 request.idempotency_key,
-                serde_json::to_string(request).map_err(internal)?,
+                serde_json::to_string(&stored).map_err(internal)?,
                 int(self.clock.now_ms()),
                 request.cache_key,
+                queue,
             ],
         )
         .map_err(internal)?;
@@ -5377,6 +5422,7 @@ impl Coordinator {
         let request = &passenger.request;
         let placed = PassengerRequest {
             alternatives: Vec::new(),
+            queue: None,
             ..request.clone()
         };
         let image = match self.config().admit(&placed) {

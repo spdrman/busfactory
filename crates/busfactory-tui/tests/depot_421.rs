@@ -78,6 +78,7 @@ fn passenger(
         updated_at_ms: created,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 

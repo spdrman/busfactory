@@ -120,6 +120,7 @@ fn status() -> PassengerStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 
