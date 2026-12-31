@@ -153,7 +153,7 @@ fn spread(mut values: Vec<u64>) -> Spread {
     if n == 0 {
         return Spread::default();
     }
-    let at = |percent: usize| values[(n * percent).div_ceil(100).max(1) - 1];
+    let at = |percent: usize| busfactory_depot_core::stats::percentile(&values, percent);
     Spread {
         count: u32::try_from(n).unwrap_or(u32::MAX),
         p50: at(50),

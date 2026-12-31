@@ -228,7 +228,7 @@ const HINT_AFTER: usize = 3;
 fn p95(peaks: &[u64]) -> u64 {
     let mut sorted = peaks.to_vec();
     sorted.sort_unstable();
-    sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
+    busfactory_depot_core::stats::percentile(&sorted, 95)
 }
 
 fn hint_from(peaks: &[u64], starved: &[u32], request: &PassengerRequest) -> Option<String> {

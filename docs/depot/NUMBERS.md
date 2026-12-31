@@ -1,0 +1,54 @@
+# Depot numbers
+
+One definition for every number the depot reports. The code that computes them is `crates/busfactory-depot-core/src/stats.rs`, and `depot status`, `depot queue`, `depot report`, `--json`, the MCP reply and the screen carry the same `Load`. A docs test (`crates/busfactory-depot-core/tests/stats_991.rs`) fails when a field of `Load` or of a series point has no row here.
+
+Counting rules:
+
+- A passenger is accepted once and leaves once, however many trips it had.
+- A retry, an auto retry, a reclaim and a pin stop requeue a trip. They are not a second arrival and not a finish.
+- finished is succeeded plus failed. Timed out, cancelled and expired passengers are never completions.
+- in_system at the end of a window equals in_system at its start plus accepted minus finished, ended_early and left_unserved.
+- Percentiles use the nearest rank: the value at position ceil(n times percent over 100) of the sorted samples. A p50 needs 5 samples and a p95 needs 20, under that the value is absent and the count stays.
+- A rate needs 20 events. The window widens from 15 to 30 to 60 minutes until it has them, and under 20 in the hour only the counts are given.
+- A size is the reserved cpu times the class mean run time, frozen at submit.
+
+| field | unit | definition | window | floor |
+|---|---|---|---|---|
+| `state` | word | ok, busy, overloaded or held. Overloaded when clear_ms stays above fleet.overload_clear_seconds (3600) for 15 minutes or a passenger expired in the last hour; back down only after 15 minutes under half of it. Busy above a quarter of it. Held when everything queued waits by rule. | 15 minutes each way | none |
+| `clear_ms` | ms | Passengers waiting for room divided by service_rate_per_hour. Absent when there is no service rate. | tick | needs a service rate |
+| `accepted_per_hour` | rate | Passengers accepted per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
+| `finished_per_hour` | rate | Passengers finished per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
+| `events` | events | Events counted inside window_ms, shown when per_hour is absent. | rate window | none |
+| `window_ms` | ms | The widest window the rate looked at: 15, 30 or 60 minutes, whichever first held 20 events, else 60. | rate window | none |
+| `per_hour` | per hour | Events times an hour over window_ms. Absent under 20 events. | rate window | 20 events |
+| `service_rate_per_hour` | per hour | Passengers finished per hour of busy time, measured from 10 finishes, else the nominal capacity. | busy time | 10 finishes to measure |
+| `service_rate_source` | word | measured or nominal: where service_rate_per_hour came from. | same as service_rate_per_hour | none |
+| `offered_load` | ratio | Accepted per hour over service_rate_per_hour. | rate window | 20 events and a service rate |
+| `in_system` | passengers | Accepted and not yet finished, ended early or left unserved. In a bucket: last and max. | tick | none |
+| `queued` | passengers | In the system and not running. | tick | none |
+| `running` | passengers | In the system with a trip started and not ended. | tick | none |
+| `waiting_for_room` | passengers | Queued and waiting for a bus to have room. | tick | none |
+| `waiting_by_rule` | passengers | Queued and waiting by rule: a cache key chain, a backoff, a paused bus, one at a time on the bench bus, the queue cap. | tick | none |
+| `queue_wait_ms` | ms | Accepted to first start, once per passenger, the still waiting and the expired included. p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `run_ms` | ms | Start to end of a trip. p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `count` | samples | How many samples a spread was computed from. | same as its spread | none |
+| `p50` | ms | Nearest rank median of a spread. Absent under 5 samples. | same as its spread | 5 samples |
+| `p95` | ms | Nearest rank 95th percentile of a spread. Absent under 20 samples. | same as its spread | 20 samples |
+| `at_ms` | ms | Start of the bucket, in epoch milliseconds. | bucket | none |
+| `accepted` | passengers | Accepted in the bucket, a passenger once however many trips it had. | bucket | none |
+| `started` | passengers | First start of a passenger in the bucket. A trip that starts again after a requeue is not counted. | bucket | none |
+| `finished` | passengers | Settled as succeeded or failed: the command reached its own exit. | bucket | none |
+| `succeeded` | passengers | The part of finished that succeeded. | bucket | none |
+| `ended_early` | passengers | Timed out while running, cancelled after start, or lost with its bus. Never a completion. | bucket | none |
+| `left_unserved` | passengers | Expired in the queue or cancelled before start. Never a completion. | bucket | none |
+| `requeued` | trips | Trips ended by a retry, an auto retry, a reclaim or a pin stop. Never an arrival and never a finish. | bucket | none |
+| `last` | passengers | A level at the end of the bucket. When buckets fold, the last bucket value. | bucket | none |
+| `max` | passengers | The larger of a level at the start and at the end of the bucket. When buckets fold, the largest. | bucket | none |
+| `requeue_wait_ms` | ms | The wait of a later trip of a passenger. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `time_to_placement_ms` | ms | Accepted to handed to a bus (what tune calls queue wait today). | 7 or 30 days | 5 samples for a p50, 20 for a p95 |
+| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. | 7 days | 20 samples |
+| `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events |
+| `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events |
+| `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none |
+| `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples |
+| `seats` | passengers | How many passengers the fleet ran at once while something waited for room, p50 and p95, with busy minutes and busy periods. | 7 days | not enough data under the floors |
