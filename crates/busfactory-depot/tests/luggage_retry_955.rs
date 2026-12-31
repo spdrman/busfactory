@@ -138,7 +138,7 @@ async fn refusing_coordinator(retry_after: u64) -> (String, Arc<Mutex<Vec<Instan
     (url, puts)
 }
 
-async fn stage_for(url: &str, window: Duration) {
+async fn stage_for(url: &str, window: Duration) -> bool {
     let dir = tempfile::tempdir().unwrap();
     let tree = small_tree(dir.path());
     let token_file = dir.path().join("token");
@@ -148,7 +148,9 @@ async fn stage_for(url: &str, window: Duration) {
     config.client.token_file = Some(token_file);
     config.client.workspace_roots = vec![tree.clone()];
     let client = HttpClient::connect(&config).unwrap();
-    let _ = tokio::time::timeout(window, stage_workspace(&client, &config, tree)).await;
+    tokio::time::timeout(window, stage_workspace(&client, &config, tree))
+        .await
+        .is_ok()
 }
 
 #[tokio::test]
@@ -229,4 +231,15 @@ async fn one_submit_against_taken_slots_sends_a_handful_of_puts_955() {
 
     let sent = puts.lock().unwrap().len();
     assert!(sent <= 6, "{sent} PUTs in 11 s");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_huge_retry_after_does_not_keep_the_stage_loop_past_the_reconnect_limit_955() {
+    let (url, puts) = refusing_coordinator(86_400).await;
+
+    let gave_up = stage_for(&url, Duration::from_secs(75)).await;
+
+    assert!(gave_up, "still waiting after 75 s");
+    let sent = puts.lock().unwrap().len();
+    assert!((1..=3).contains(&sent), "{sent} PUTs");
 }
