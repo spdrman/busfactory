@@ -108,6 +108,15 @@ impl Coordinator {
             + luggage.iter().map(|l| l.bytes).sum::<u64>();
         let over_now = held > ceiling;
         let target = ceiling / 10 * 9;
+        let started_ms = db
+            .query_row(
+                "SELECT MAX(at_ms) FROM audit WHERE kind = 'start'",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .map_err(internal)?
+            .map_or(0, unsigned);
+        let in_grace = now < started_ms + HOUR_MS / 2;
         let (mut luggage_kept, mut results_kept, mut freeable) = (0, 0, 0);
         for item in luggage {
             if over_now
@@ -128,7 +137,7 @@ impl Coordinator {
             let is_old_enough = result
                 .over_ms
                 .is_some_and(|at| at + MIN_RESULT_AGE_MS <= now);
-            if over_now && held > target && is_old_enough && result.bytes > 0 {
+            if over_now && !in_grace && held > target && is_old_enough && result.bytes > 0 {
                 held -= result.bytes;
                 doomed_results.push((result, PURGED_BY_CEILING));
             } else {
@@ -209,9 +218,14 @@ impl Coordinator {
         };
         let over = (held > ceiling).then(|| {
             format!(
-                "output, parcels and luggage take {}, over cleanup.state_dir_ceiling = {}, and the cleanup can take no more: luggage {}, parcels and logs {}, {} of that can be freed as it ages (results past 24 hours, luggage idle for an hour), the rest is unfinished",
+                "output, parcels and luggage take {}, over cleanup.state_dir_ceiling = {}, and the cleanup {}: luggage {}, parcels and logs {}, {} of that can be freed as it ages (results past 24 hours, luggage idle for an hour), the rest is unfinished",
                 size(held),
                 config.cleanup.state_dir_ceiling,
+                if in_grace {
+                    "deletes no result in the first 30 minutes after a start"
+                } else {
+                    "can take no more"
+                },
                 size(luggage_kept),
                 size(results_kept),
                 size(freeable)
