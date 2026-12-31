@@ -643,6 +643,7 @@ pub struct PassengerSpec {
     pub cache_reset: bool,
     pub branch: Option<String>,
     pub class: Option<String>,
+    pub queue: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1645,6 +1646,7 @@ impl DepotConfig {
             cache_reset: spec.cache_reset,
             alternatives: Vec::new(),
             class: spec.class,
+            queue: spec.queue,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
