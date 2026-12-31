@@ -10,7 +10,7 @@ use crate::report::{FinalReport, LogChunk, PassengerManifest};
 use crate::resources::ResourceRequest;
 use crate::state::PassengerState;
 
-pub const CONTRACT: u32 = 1;
+pub const CONTRACT: u32 = 2;
 pub const LABEL_MANAGED: &str = "depot.managed";
 pub const LABEL_FLEET: &str = "depot.fleet";
 pub const LABEL_PASSENGER: &str = "depot.passenger";

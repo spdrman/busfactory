@@ -86,7 +86,7 @@ impl Fixture for FakeFixture {
 
     async fn emit(&self, name: &str, lines: &[(LogStream, String)]) -> Staged<()> {
         for (stream, data) in lines {
-            self.fake.push_stream(name, *stream, data);
+            self.fake.push_stream(name, *stream, &format!("{data}\n"));
         }
         Ok(())
     }
