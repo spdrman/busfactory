@@ -366,13 +366,20 @@ impl HttpClient {
         if status.is_success() {
             return Ok(response);
         }
+        let hint = response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
         let body = response.bytes().await.map_err(unreachable)?;
-        Err(serde_json::from_slice(&body).unwrap_or_else(|_| {
+        let mut error: DepotError = serde_json::from_slice(&body).unwrap_or_else(|_| {
             DepotError::new(
                 ErrorCode::CoordinatorUnavailable,
                 format!("the coordinator answered {status}"),
             )
-        }))
+        });
+        error.retry_after_seconds = error.retry_after_seconds.or(hint);
+        Err(error)
     }
 
     async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, DepotError> {
