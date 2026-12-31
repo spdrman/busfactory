@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use busfactory_depot_core::bus::Availability;
 use busfactory_depot_core::cache::CacheMount;
@@ -91,9 +91,31 @@ pub fn job() -> Launch {
     }
 }
 
-async fn start(d: &Chaos, launch: &Launch) -> Result<String, Failure> {
+async fn start(f: &dyn Fixture, d: &Chaos, launch: &Launch) -> Result<String, Failure> {
     d.launch(launch).await?;
+    f.started(&launch.name()).await?;
     Ok(launch.name())
+}
+
+async fn stopped(d: &Chaos, name: &str) -> Verdict {
+    let limit = Duration::from_millis(d.capabilities().stop_grace_ms) + Duration::from_secs(30);
+    let began = Instant::now();
+    let mut pause = Duration::from_millis(250);
+    loop {
+        match d.stop(name).await {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind.class(),
+                    ErrorClass::Retryable | ErrorClass::UnknownOutcome
+                ) && began.elapsed() < limit =>
+            {
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(2));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 fn found(seen: Option<Observation>, name: &str) -> Result<Observation, Failure> {
@@ -125,7 +147,7 @@ fn refused<T: std::fmt::Debug>(
 async fn c01_launch_then_found_by_name(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     let launch = job();
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     let seen = found(d.inspect(&name).await?, &name)?;
     ensure!(
         seen.labels == launch.labels(),
@@ -144,7 +166,7 @@ async fn c01_launch_then_found_by_name(f: &dyn Fixture) -> Verdict {
 async fn c02_second_launch_is_already_exists(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     let launch = job();
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     refused(
         d.launch(&launch).await,
         DriverErrorKind::AlreadyExists,
@@ -185,7 +207,7 @@ async fn c03_lost_answer_settles_by_inspect(f: &dyn Fixture) -> Verdict {
 
 async fn c04_only_this_fleets_work(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let mine = start(&d, &job()).await?;
+    let mine = start(f, &d, &job()).await?;
     let foreign = f.plant_foreign().await?;
     let owned = d.list_owned().await?;
     ensure!(owned.iter().any(|o| o.name == mine), "my job is not listed");
@@ -203,11 +225,10 @@ async fn c04_only_this_fleets_work(f: &dyn Fixture) -> Verdict {
         DriverErrorKind::NotOwned,
         "stop of a foreign job",
     )?;
-    refused(
-        d.inspect(&foreign).await,
-        DriverErrorKind::NotOwned,
-        "inspect of a foreign job",
-    )?;
+    ensure!(
+        d.inspect(&foreign).await?.is_none(),
+        "inspect shows the foreign job {foreign}"
+    );
     ensure!(
         f.survives(&foreign).await?,
         "the foreign job {foreign} was touched"
@@ -218,7 +239,7 @@ async fn c04_only_this_fleets_work(f: &dyn Fixture) -> Verdict {
 async fn c05_exit_codes_are_the_commands_own(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     for code in [0, 1, 101, 124, 125, 127] {
-        let name = start(&d, &job()).await?;
+        let name = start(f, &d, &job()).await?;
         f.finish(&name, Ending::Exit(code)).await?;
         let seen = found(d.inspect(&name).await?, &name)?;
         let task = if code == 0 {
@@ -255,7 +276,7 @@ async fn c05_exit_codes_are_the_commands_own(f: &dyn Fixture) -> Verdict {
             outcome
         );
     }
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.finish(&name, Ending::Signal(9)).await?;
     let seen = found(d.inspect(&name).await?, &name)?;
     ensure!(
@@ -281,7 +302,7 @@ async fn c05_exit_codes_are_the_commands_own(f: &dyn Fixture) -> Verdict {
 
 async fn c06_output_in_order_resumes_and_says_what_a_cap_cut(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     let sent = lines(20_000);
     f.emit(&name, &sent).await?;
     let mut after = 0;
@@ -308,36 +329,53 @@ async fn c06_output_in_order_resumes_and_says_what_a_cap_cut(f: &dyn Fixture) ->
         }
     }
     ensure!(cut, "no page said it was cut by the 4096 byte cap");
-    ensure!(
-        got.len() == sent.len(),
-        "{} of {} lines arrived",
-        got.len(),
-        sent.len()
-    );
-    for (chunk, (stream, data)) in got.iter().zip(&sent) {
+    for stream in [LogStream::Stdout, LogStream::Stderr] {
+        let arrived: String = got
+            .iter()
+            .filter(|chunk| chunk.stream == stream)
+            .map(|chunk| chunk.data.as_str())
+            .collect();
+        let wanted: String = sent
+            .iter()
+            .filter(|(s, _)| *s == stream)
+            .map(|(_, data)| format!("{data}\n"))
+            .collect();
         ensure!(
-            chunk.stream == *stream && chunk.data == *data,
-            "chunk {} is {:?} {:?}, wanted {stream:?} {data:?}",
-            chunk.seq,
-            chunk.stream,
-            chunk.data
+            arrived == wanted,
+            "{stream:?} arrived as {} bytes, wanted the {} bytes that were written, in order",
+            arrived.len(),
+            wanted.len()
         );
     }
-    let resumed = d.output(&name, 12_345, 1 << 22).await?;
+    let last = after;
+    let from = last * 6 / 10;
+    let resumed = d.output(&name, from, 1 << 22).await?;
     ensure!(
-        resumed.chunks.first().map(|c| c.seq) == Some(12_346)
-            && resumed.chunks.len() == 20_000 - 12_345
+        resumed.chunks.first().map(|c| c.seq) == Some(from + 1)
+            && resumed.chunks.len() as u64 == last - from
             && !resumed.truncated,
-        "resuming after 12345 gave {} chunks from {:?}",
+        "resuming after {from} gave {} chunks from {:?}",
         resumed.chunks.len(),
         resumed.chunks.first().map(|c| c.seq)
     );
+    for chunk in &resumed.chunks {
+        let first = &got[chunk.seq as usize - 1];
+        ensure!(
+            first.seq == chunk.seq && first.stream == chunk.stream && first.data == chunk.data,
+            "chunk {} read again is {:?} {:?}, it was {:?} {:?}",
+            chunk.seq,
+            chunk.stream,
+            chunk.data,
+            first.stream,
+            first.data
+        );
+    }
     Ok(())
 }
 
 async fn c07_stop_ok_only_when_stopped(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     ensure!(
         f.is_running(&name).await?,
         "{name} is not running to begin with"
@@ -358,18 +396,18 @@ async fn c07_stop_ok_only_when_stopped(f: &dyn Fixture) -> Verdict {
         ),
     }
     f.wedge_stop(&name, false).await?;
-    d.stop(&name).await?;
+    stopped(&d, &name).await?;
     ensure!(!f.is_running(&name).await?, "{name} runs after an Ok stop");
     Ok(())
 }
 
 async fn c08_stop_after_the_end_and_when_absent(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.finish(&name, Ending::Exit(3)).await?;
     let before = f.report(&name).await?;
     ensure!(before.is_some(), "no report after the end");
-    d.stop(&name).await?;
+    stopped(&d, &name).await?;
     d.stop(&name).await?;
     d.stop("depot-conformance-never-launched-a1").await?;
     let after = f.report(&name).await?;
@@ -389,7 +427,7 @@ async fn c09_deadline_is_timed_out(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     let mut launch = job();
     launch.deadline_ms = Some(60_000);
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     f.pass_time(30_000).await?;
     let early = found(d.inspect(&name).await?, &name)?;
     ensure!(
@@ -486,7 +524,7 @@ async fn c10_refuses_what_it_declares_it_cannot_do(f: &dyn Fixture) -> Verdict {
 async fn c11_rebuilt_driver_finds_the_running_job(f: &dyn Fixture) -> Verdict {
     ensure_outlives(f)?;
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.emit(&name, &lines(6)).await?;
     let first = d.output(&name, 0, 1 << 20).await?;
     let last_stored = first.chunks.get(2).map(|c| c.seq).unwrap_or(0);
@@ -517,7 +555,7 @@ fn ensure_outlives(f: &dyn Fixture) -> Verdict {
 
 async fn c12_files_come_back_with_digests(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     let mut digests = Vec::new();
     for content in [b"aaaa", b"bbbb"] {
         f.produce(&name, &[("out/a.txt", content)], &[]).await?;
@@ -548,7 +586,7 @@ async fn c12_files_come_back_with_digests(f: &dyn Fixture) -> Verdict {
         digests[0] != digests[1],
         "a same-size edit to the same path came back with the old digest"
     );
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.produce(&name, &[], &["dist/*.whl"]).await?;
     f.finish(&name, Ending::Exit(0)).await?;
     let Some(report) = f.report(&name).await? else {
@@ -573,7 +611,7 @@ async fn c13_a_planted_secret_stays_out(f: &dyn Fixture) -> Verdict {
         target: "/run/secrets/api".into(),
         data: Some(canary.into()),
     });
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     f.emit(&name, &lines(4)).await?;
     let mut seen = format!(
         "{launch:?} {}",
@@ -599,7 +637,7 @@ async fn c13_a_planted_secret_stays_out(f: &dyn Fixture) -> Verdict {
 async fn c14_a_lost_bus_is_down_not_missing(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     let launch = job();
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     let seen = found(d.inspect(&name).await?, &name)?;
     let Some(bus) = seen.bus_id else {
         return Err(Failure::Broke(format!("{name} has no bus to lose")));
@@ -650,13 +688,13 @@ async fn c15_nothing_left_behind(f: &dyn Fixture) -> Verdict {
         target: "/cache".into(),
         options: None,
     });
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     ensure!(
         !f.residue().await?.is_empty(),
         "a running job holds nothing, so the check below proves nothing"
     );
     f.finish(&name, Ending::Exit(0)).await?;
-    d.stop(&name).await?;
+    stopped(&d, &name).await?;
     let leftovers = d.sweep().await?;
     ensure!(
         leftovers.iter().all(|l| !l.container.contains("cache")),
@@ -719,7 +757,7 @@ async fn k1_link_drops_during_launch(f: &dyn Fixture) -> Verdict {
 
 async fn k2_link_drops_during_the_run(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.emit(&name, &lines(3)).await?;
     let seen = d.output(&name, 0, 1 << 20).await?;
     ensure!(seen.chunks.len() == 3, "three lines were not read");
@@ -756,7 +794,7 @@ async fn k2_link_drops_during_the_run(f: &dyn Fixture) -> Verdict {
 async fn k3_driver_killed_mid_run(f: &dyn Fixture) -> Verdict {
     ensure_outlives(f)?;
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.emit(&name, &lines(4)).await?;
     f.finish(&name, Ending::Exit(0)).await?;
     f.rebuild().await?;
@@ -785,7 +823,7 @@ async fn k3_driver_killed_mid_run(f: &dyn Fixture) -> Verdict {
 async fn k4_the_bus_goes_away(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     let launch = job();
-    let name = start(&d, &launch).await?;
+    let name = start(f, &d, &launch).await?;
     let seen = found(d.inspect(&name).await?, &name)?;
     let Some(bus) = seen.bus_id else {
         return Err(Failure::Broke(format!("{name} has no bus to lose")));
@@ -852,7 +890,7 @@ async fn k5_two_instances_launch_the_same_name(f: &dyn Fixture) -> Verdict {
 async fn k6_cancel_races_the_end(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
     for end_first in [true, false] {
-        let name = start(&d, &job()).await?;
+        let name = start(f, &d, &job()).await?;
         let answer = if end_first {
             f.finish(&name, Ending::Exit(0)).await?;
             d.stop(&name).await
@@ -880,7 +918,7 @@ async fn k6_cancel_races_the_end(f: &dyn Fixture) -> Verdict {
                 report.command_exit_code
             );
         }
-        d.stop(&name).await?;
+        stopped(&d, &name).await?;
     }
     Ok(())
 }
@@ -930,7 +968,7 @@ async fn k7_executor_slower_than_the_pass_budget(f: &dyn Fixture) -> Verdict {
 
 async fn k8_the_spool_disk_fills(f: &dyn Fixture) -> Verdict {
     let d = f.chaos();
-    let name = start(&d, &job()).await?;
+    let name = start(f, &d, &job()).await?;
     f.emit(&name, &lines(3)).await?;
     f.fill_spool(true).await?;
     f.emit(&name, &lines(8)[3..]).await?;

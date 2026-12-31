@@ -861,13 +861,11 @@ impl Driver for FakeDriver {
 
     async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         let state = self.up()?;
-        match state.services.get(name) {
-            Some(s) if !state.owns(&s.spec) => Err(DriverError::new(
-                DriverErrorKind::NotOwned,
-                format!("{name} belongs to another fleet"),
-            )),
-            found => Ok(found.map(|s| State::observe(name, s))),
-        }
+        Ok(state
+            .services
+            .get(name)
+            .filter(|s| state.owns(&s.spec))
+            .map(|s| State::observe(name, s)))
     }
 
     async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
