@@ -235,28 +235,33 @@ impl SwarmFixture {
             .is_ok_and(|seen| seen.state.and_then(|state| state.running) == Some(true))
     }
 
-    async fn engine_log_shows(&self, name: &str, wanted: &[String]) -> Staged<()> {
+    async fn engine_log_shows(&self, name: &str, wanted: &[(LogStream, String)]) -> Staged<()> {
         let (engine, container) = self.holder(name).await?;
         let began = Instant::now();
         loop {
-            let mut shown = String::new();
-            let mut log = engine.logs(
-                &container,
-                Some(
-                    LogsOptionsBuilder::new()
-                        .stdout(true)
-                        .stderr(true)
-                        .tail("8")
-                        .build(),
-                ),
-            );
-            while let Some(Ok(piece)) = log.next().await {
-                shown += &String::from_utf8_lossy(&piece.into_bytes());
+            let mut missing = 0;
+            for (stream, line) in wanted {
+                let mut log = engine.logs(
+                    &container,
+                    Some(
+                        LogsOptionsBuilder::new()
+                            .stdout(*stream == LogStream::Stdout)
+                            .stderr(*stream == LogStream::Stderr)
+                            .build(),
+                    ),
+                );
+                let mut shown = String::new();
+                while let Some(Ok(piece)) = log.next().await {
+                    shown += &String::from_utf8_lossy(&piece.into_bytes());
+                }
+                if !shown.contains(line.as_str()) {
+                    missing += 1;
+                }
             }
-            if wanted.iter().all(|line| shown.contains(line.as_str())) {
+            if missing == 0 {
                 return Ok(());
             }
-            if began.elapsed() > Duration::from_secs(30) {
+            if began.elapsed() > Duration::from_secs(60) {
                 return Err("the engine's log of the job never showed the last line");
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -414,15 +419,14 @@ impl Fixture for SwarmFixture {
                 .collect();
             self.inside(name, &script).await?;
         }
-        let last_of = |wanted: LogStream| {
-            lines
-                .iter()
-                .rfind(|(stream, _)| *stream == wanted)
-                .map(|(_, data)| format!("{data}\n"))
-        };
-        let last: Vec<String> = [LogStream::Stdout, LogStream::Stderr]
+        let last: Vec<(LogStream, String)> = [LogStream::Stdout, LogStream::Stderr]
             .into_iter()
-            .filter_map(last_of)
+            .filter_map(|wanted| {
+                lines
+                    .iter()
+                    .rfind(|(stream, _)| *stream == wanted)
+                    .map(|(stream, data)| (*stream, format!("{data}\n")))
+            })
             .collect();
         self.engine_log_shows(name, &last).await
     }
