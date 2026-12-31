@@ -6,7 +6,7 @@ Two drivers exist: `SwarmDriver` (`crates/busfactory-depot/src/swarm.rs`, behind
 
 ## Contract version
 
-`CONTRACT` is one integer, read from the const in `driver.rs` (it goes from 1 to 2 in the D1.3 lab PR, so read the const and not this page), and each driver reports the one it was built against in `Capabilities.contract`. `busfactory doctor --depot` prints it per driver. D1.5 added `Capabilities.name` (what `depot buses`, `depot status`, the audit rows and the pass report show) and I did not raise the number for it, because no driver lives outside this workspace and nothing reads the number to refuse a driver yet. The rule for later is the EPIC's: a change to the trait or to a promise in this page raises it in the same PR as the suite case that pins the new behaviour.
+`CONTRACT` is one integer, read from the const in `driver.rs` (it is 2 since D1.3b changed the C04 row and the chunk wording, so read the const and not this page), and each driver reports the one it was built against in `Capabilities.contract`. `busfactory doctor --depot` prints it per driver. D1.5 added `Capabilities.name` (what `depot buses`, `depot status`, the audit rows and the pass report show) and I did not raise the number for it, because no driver lives outside this workspace and nothing reads the number to refuse a driver yet. The rule for later is the EPIC's: a change to the trait or to a promise in this page raises it in the same PR as the suite case that pins the new behaviour.
 
 ## The trait
 
@@ -49,7 +49,7 @@ A driver declares what it cannot do. Admission takes what the job needs and keep
 | Field | Meaning | Who looks at it | Swarm | Fake |
 |---|---|---|---|---|
 | `name` | what the driver is called in `depot buses`, `depot status`, the audit and the pass report | the coordinator, per bus | `swarm` | `fake` |
-| `contract` | the contract version it was built against | `doctor --depot` | 1 | 1 |
+| `contract` | the contract version it was built against | `doctor --depot` | 2 | 2 |
 | `stop_grace_ms` | how long an unconfirmed stop counts as in progress before it counts as stuck | the removal watch | 120000 | 120000 |
 | `delivery` | `Runner`: the runner in the container delivers output and files, `collect` answers `None`. `Driver`: the driver does it and `collect` returns the report | admission (a fleet with runners needs `volumes` and `secret_files` from a `Runner` driver) | Runner | Runner |
 | `own_queue` | the executor may hold a pinned launch pending. Without it a launch must name a bus | `launch`, C10 | yes | yes |
@@ -114,11 +114,11 @@ Capability admission and the forced settle are D1.4 (#924, #872).
 | C01 | launch, then be found by name with the ownership labels |
 | C02 | answer a second launch of the same name with `AlreadyExists`, with one side effect |
 | C03 | after a lost launch answer, settle by `inspect`, never by a second launch |
-| C04 | list only this fleet's work, and answer `NotOwned` for a foreign one without touching it |
+| C04 | list only this fleet's work, read a foreign one as absent, and answer `NotOwned` to anything that would touch it |
 | C05 | report 0, 1, 101, 124, 125 and 127 as the command's own codes, and a signal as a signal |
-| C06 | deliver 20000 lines in order per stream, resume after a number with no gap or repeat, and say what a cap cut |
-| C07 | answer `Ok` to stop only when the side effect has stopped |
-| C08 | answer `Ok` to stop after the end and for a name that is not there, with the outcome kept |
+| C06 | deliver 20000 lines as written with their line ends, in order per stream, resume exactly after a number (the same number is the same chunk), and say what a cap cut |
+| C07 | answer `Ok` to stop only when the side effect has stopped, and settle once asked again within `stop_grace_ms` |
+| C08 | answer `Ok` to stop after the end (asked again if it answered `Ambiguous`) and for a name that is not there, with the outcome kept |
 | C09 | end a job at its deadline as timed out, not cancelled |
 | C10 | for each capability it declares false, refuse a launch that needs it before creating anything |
 | C11 | after the driver is rebuilt on the same state, list the running job and resume its output |
