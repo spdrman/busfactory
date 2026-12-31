@@ -328,6 +328,7 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    queue: None,
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),

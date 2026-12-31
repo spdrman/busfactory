@@ -108,9 +108,15 @@ pub struct PassengerStatus {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
 }
 
 impl PassengerStatus {
+    pub fn queue_name(&self) -> &str {
+        self.queue.as_deref().unwrap_or("default")
+    }
+
     pub fn waits_on_cache_key(&self) -> bool {
         self.request.cache_key.is_some()
             && self
