@@ -75,6 +75,8 @@ const WAITS_FOR_ANSWER: &str = "waits for an answer from the manager";
 const WAITS_FOR_ANSWER_AFTER_MS: u64 = 60_000;
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
+const FORCED_SETTLE: &str = "forced_settle";
+const LAUNCH_QUARANTINE: &str = "quarantine:launch";
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
 const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
@@ -2181,12 +2183,28 @@ impl Coordinator {
             return self.cancel(who, passenger);
         }
         let trip = status.trip.id;
-        self.audit(
-            &who.name,
-            "cancel_force",
-            &passenger.to_string(),
-            serde_json::json!({ "state": status.state.as_str() }),
-        );
+        let name = service_name(&self.config().fleet.name, passenger, status.trip.number);
+        let audit = |settled: bool, why: &str| {
+            self.audit(
+                &who.name,
+                "cancel_force",
+                &passenger.to_string(),
+                serde_json::json!({
+                    "state": status.state.as_str(),
+                    "settled": settled,
+                    "why": why,
+                }),
+            )
+        };
+        if status.state == PassengerState::OutcomeUnknown {
+            self.settle_forced(&status, &name)?;
+            audit(true, "the outcome could not be proven, settled by force");
+            self.wake.notify_one();
+            return Ok(CancelResponse {
+                ticket_id: passenger,
+                state: PassengerState::Cancelled,
+            });
+        }
         {
             let db = lock(&self.db);
             self.advance(
@@ -2196,7 +2214,6 @@ impl Coordinator {
                 Change::default(),
             )?;
         }
-        let name = service_name(&self.config().fleet.name, passenger, status.trip.number);
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
@@ -2223,7 +2240,10 @@ impl Coordinator {
                     }
                 }
             }
-            self.settle_cancel(&lock(&self.db), &status, &name)?;
+            self.settle_forced(&status, &name)?;
+            audit(true, "the stop was not confirmed, settled by force");
+        } else {
+            audit(false, "the driver confirmed the stop");
         }
         self.wake.notify_one();
         let state = owned(&*self.readers.get()?, who, passenger)?
@@ -2500,6 +2520,35 @@ impl Coordinator {
     }
 
     fn with_loads(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
+        let stuck: Vec<String> = lock(&self.unremoved).keys().cloned().collect();
+        let listed = lock(&self.live_services)
+            .as_ref()
+            .map(|(names, _)| names.clone())
+            .unwrap_or_default();
+        for name in stuck.iter().filter(|name| listed.contains(*name)) {
+            let Ok(Some((_, PassengerState::Cancelled, trip))) = self.trip_behind(name) else {
+                continue;
+            };
+            let settled: Option<(String, Option<String>, Option<String>)> =
+                self.readers.get().ok().and_then(|db| {
+                    db.query_row(
+                        "SELECT j.request, a.bus_id, a.intent FROM trips a
+                         JOIN passengers j ON j.id = a.ticket_id WHERE a.id = ?1",
+                        [&trip],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .ok()
+                });
+            let Some((request, bus, intent)) = settled else {
+                continue;
+            };
+            let Ok(request) = serde_json::from_str::<PassengerRequest>(&request) else {
+                continue;
+            };
+            if intent.as_deref() == Some(FORCED_SETTLE) {
+                release(&mut buses, bus.as_deref(), request.seat_reservation());
+            }
+        }
         let now = self.clock.now_ms();
         let held = self.gpus_held().unwrap_or_else(|e| {
             tracing::warn!(error = %e, "could not count the GPUs held");
@@ -3656,6 +3705,38 @@ impl Coordinator {
         Ok(())
     }
 
+    fn settle_forced(&self, passenger: &PassengerStatus, name: &str) -> Result<(), DepotError> {
+        let check = passenger
+            .trip
+            .bus_id
+            .as_deref()
+            .map(|bus| format!("; check bus {bus} for a leftover container of {name}"))
+            .unwrap_or_default();
+        let message = format!("settled by force: the stop was not confirmed{check}");
+        let change = Change {
+            reason: Some(&message),
+            outcome: Some(ended(OutcomeKind::Cancelled, None, &message)),
+            ..Change::default()
+        };
+        let db = lock(&self.db);
+        self.advance(&db, passenger.trip.id, PassengerState::Cancelled, change)?;
+        db.execute(
+            "UPDATE trips SET gone = 1, intent = ?2 WHERE id = ?1",
+            params![passenger.trip.id.to_string(), FORCED_SETTLE],
+        )
+        .map_err(internal)?;
+        drop(db);
+        release(
+            &mut lock(&self.seen_buses),
+            passenger.trip.bus_id.as_deref(),
+            passenger.request.seat_reservation(),
+        );
+        lock(&self.unremoved)
+            .entry(name.to_string())
+            .or_insert(self.clock.now_ms());
+        Ok(())
+    }
+
     fn settle_cancel(
         &self,
         db: &Connection,
@@ -3893,6 +3974,7 @@ impl Coordinator {
                     self.create(passenger, passenger.trip.bus_id.as_deref())
                         .await
                 }
+                PassengerState::OutcomeUnknown if intent == Some(LAUNCH_QUARANTINE) => Ok(()),
                 PassengerState::OutcomeUnknown => {
                     lock(&self.observed).gone.push(trip);
                     Ok(())
@@ -5138,7 +5220,40 @@ impl Coordinator {
                 ErrorClass::Fatal => self
                     .refuse(passenger.trip.id, e.message, ErrorCode::BackendError)
                     .map(|()| false),
-                ErrorClass::Adopt | ErrorClass::UnknownOutcome | ErrorClass::Retryable => {
+                ErrorClass::UnknownOutcome => {
+                    let name = spec.name();
+                    match self.backend.inspect(&name).await {
+                        Ok(Some(_)) => Ok(true),
+                        Ok(None) | Err(_) => {
+                            let message = format!(
+                                "the launch answer was lost and {name} was not found by name; not launching again"
+                            );
+                            let change = Change {
+                                reason: Some(&message),
+                                outcome: Some(ended(
+                                    OutcomeKind::Unknown,
+                                    Some(ErrorCode::OutcomeUnknown),
+                                    &message,
+                                )),
+                                ..Change::default()
+                            };
+                            self.advance(
+                                &lock(&self.db),
+                                passenger.trip.id,
+                                PassengerState::OutcomeUnknown,
+                                change,
+                            )?;
+                            lock(&self.db)
+                                .execute(
+                                    "UPDATE trips SET intent = ?2 WHERE id = ?1",
+                                    params![passenger.trip.id.to_string(), LAUNCH_QUARANTINE],
+                                )
+                                .map_err(internal)?;
+                            Ok(false)
+                        }
+                    }
+                }
+                ErrorClass::Adopt | ErrorClass::Retryable => {
                     tracing::warn!(passenger = %passenger.id, error = %e, "create unconfirmed");
                     Ok(false)
                 }
@@ -5236,6 +5351,21 @@ fn engine_result(
         PassengerState::Failed
     };
     (state, outcome)
+}
+
+fn release(buses: &mut [BusInfo], bus: Option<&str>, held: ResourceRequest) {
+    let silent =
+        |w: &&mut BusInfo| matches!(w.availability, Availability::Down | Availability::Unknown);
+    for seen in buses
+        .iter_mut()
+        .filter(|w| bus == Some(w.id.as_str()))
+        .filter(silent)
+    {
+        seen.reserved = seen.reserved.map(|reserved| ResourceRequest {
+            nano_cpus: reserved.nano_cpus.saturating_sub(held.nano_cpus),
+            memory_bytes: reserved.memory_bytes.saturating_sub(held.memory_bytes),
+        });
+    }
 }
 
 fn unreported_wait_words(
