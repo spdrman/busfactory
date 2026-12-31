@@ -2001,6 +2001,7 @@ mod tests {
             updated_at_ms,
             hint: None,
             placement: None,
+            queue: None,
         }
     }
 

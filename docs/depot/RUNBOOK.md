@@ -184,4 +184,14 @@ To upgrade:
 
 Rolling back means the old binary **and** the backed up state directory: an older depot refuses a journal a newer one wrote.
 
+The journal moves from version 100 to 101 at the first start with a build that has named queues (a `queue` column on `passengers` and an index over it). The request JSON never carries the queue, so this is the only thing to undo. To go back without the backup, stop the coordinator and, in a container with sqlite 3.35 or newer, run these three statements on `journal.sqlite`:
+
+```sql
+DROP INDEX passengers_queue;
+ALTER TABLE passengers DROP COLUMN queue;
+PRAGMA user_version = 100;
+```
+
+Take the backup first, and remove a `[queues]` table from the config before starting the older build, because it refuses a config with a table it doesn't know.
+
 Upgrading Docker on a bus: remove its label, wait, upgrade, check `doctor`, label it again. Stay on Engine 29.

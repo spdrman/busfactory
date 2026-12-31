@@ -146,12 +146,16 @@ const BASELINE: &str = "
     );
 ";
 
-const MIGRATIONS: &[&str] = &[];
+const MIGRATIONS: &[&str] = &["
+    ALTER TABLE passengers ADD COLUMN queue TEXT NOT NULL DEFAULT 'default';
+    CREATE INDEX passengers_queue ON passengers (queue);
+"];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
-    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note
+    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
+    j.queue
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -370,9 +374,56 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             updated_at_ms: ms(10)?,
             hint: None,
             placement: None,
+            queue: Some(r.get(18)?),
         },
         confirmed: r.get(14)?,
     })
+}
+
+pub fn backfill_queues(
+    db: &mut Connection,
+    resolve: impl Fn(&PassengerRequest) -> Result<String, DepotError>,
+) -> Result<usize, DepotError> {
+    let tx = db.transaction().map_err(internal)?;
+    let done: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'queue_backfill')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if done {
+        return Ok(0);
+    }
+    let unfinished: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT j.id, j.request FROM passengers j JOIN trips a ON a.id = j.trip_id
+                 WHERE a.finished_ms IS NULL AND a.gone = 0",
+            )
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(internal)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(internal)?;
+        rows
+    };
+    for (id, request) in &unfinished {
+        let request: PassengerRequest = serde_json::from_str(request).map_err(internal)?;
+        tx.execute(
+            "UPDATE passengers SET queue = ?2 WHERE id = ?1",
+            params![id, resolve(&request)?],
+        )
+        .map_err(internal)?;
+    }
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('queue_backfill', 'done')",
+        [],
+    )
+    .map_err(internal)?;
+    tx.commit().map_err(internal)?;
+    Ok(unfinished.len())
 }
 
 pub fn passenger(db: &Connection, id: TicketId) -> Result<Option<Record>, DepotError> {
@@ -1286,6 +1337,52 @@ mod tests {
             .collect();
         drop(held);
         assert_eq!(readers.idle.lock().unwrap().len(), IDLE_READERS);
+    }
+
+    #[test]
+    fn a_journal_of_thirteen_thousand_passengers_migrates_to_101_in_seconds_966() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.sqlite");
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(BASELINE).unwrap();
+            db.execute("INSERT INTO meta (key, value) VALUES ('fleet', 'p')", [])
+                .unwrap();
+            db.execute_batch("BEGIN").unwrap();
+            let request = format!("{{\"argv\":[\"{}\"]}}", "x".repeat(700));
+            for n in 0..13_000 {
+                db.execute(
+                    "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?1, ?2, ?1, 1)",
+                    params![format!("j{n}"), request],
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms, finished_ms) VALUES (?1, ?1, 1, 'succeeded', 1, 1, 2)",
+                    params![format!("j{n}")],
+                )
+                .unwrap();
+            }
+            db.execute_batch("COMMIT").unwrap();
+            db.pragma_update(None, "user_version", BASELINE_VERSION)
+                .unwrap();
+        }
+        let started = std::time::Instant::now();
+        let db = open(&path, "p").unwrap();
+        let took = started.elapsed();
+        eprintln!("migration of 13000 passengers took {took:?}");
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 101);
+        let defaulted: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM passengers WHERE queue = 'default'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(defaulted, 13_000);
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

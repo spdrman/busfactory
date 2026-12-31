@@ -80,6 +80,7 @@ fn request() -> PassengerRequest {
         repo: None,
         cache_reset: false,
         alternatives: Vec::new(),
+        queue: None,
         reserve_memory_bytes: None,
         class: None,
     }
@@ -119,6 +120,7 @@ fn status() -> PassengerStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 
