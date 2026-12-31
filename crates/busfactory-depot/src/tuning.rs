@@ -292,6 +292,27 @@ mod tests {
     }
 
     #[test]
+    fn tune_names_its_interval_time_to_placement_and_not_queue_wait_992() {
+        let spread = busfactory_depot_core::tuning::Spread {
+            p50: 10.0,
+            p95: 20.0,
+            max: 30.0,
+        };
+        let tuning = Tuning {
+            trips: 1,
+            queue_wait: Some(spread),
+            to_running: None,
+            report_latency: None,
+            recommendations: Vec::new(),
+            warnings: Vec::new(),
+            effects: Vec::new(),
+        };
+        let text = render(7, &tuning);
+        assert!(text.contains("time to placement: p50 10 s"), "{text}");
+        assert!(!text.contains("queue wait"), "{text}");
+    }
+
+    #[test]
     fn durations_come_from_the_journal_for_trips_that_ended() {
         let (_dir, db) = journal();
         trip(
