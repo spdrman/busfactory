@@ -666,7 +666,7 @@ impl Coordinator {
     pub(super) async fn cache_sweep(&self) -> Result<(), DepotError> {
         let now = self.clock.now_ms();
         let last = self.cache_swept_ms.load(Ordering::Relaxed);
-        if now.saturating_sub(last) < SWEEP_EVERY_MS || self.engine_hostnames().is_empty() {
+        if now.saturating_sub(last) < SWEEP_EVERY_MS {
             return Ok(());
         }
         self.cache_swept_ms.store(now, Ordering::Relaxed);
@@ -705,6 +705,9 @@ impl Coordinator {
                 *total -= copy.bytes;
                 going.push((key, at));
             }
+        }
+        if self.engine_hostnames().is_empty() {
+            going.clear();
         }
         for (key, at) in going {
             let copy = &key.copies[at];
@@ -746,6 +749,26 @@ impl Coordinator {
                 Err(why) => {
                     tracing::warn!(bus = %bus, volume = %volume, "cache volume with no key not removed: {why}");
                 }
+            }
+        }
+        let busy = self.busy_keys()?;
+        for key in store::cache_overview(&*self.readers.get()?)? {
+            if key.state != "destroying"
+                && key.copies.is_empty()
+                && !busy.contains(&identity(&key))
+                && now.saturating_sub(key.last_used_ms) > idle_ms
+            {
+                store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
+                self.audit(
+                    "coordinator",
+                    "cache_key_expired",
+                    &key.key,
+                    serde_json::json!({
+                        "principal": key.principal,
+                        "platform": key.platform,
+                        "generation": key.generation,
+                    }),
+                );
             }
         }
         Ok(())
