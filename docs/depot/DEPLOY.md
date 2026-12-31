@@ -268,10 +268,11 @@ Saved build caches and the work volume sweep talk to each bus's own engine, thro
 
 `docker-desktop` (the MacBook) has no entry in `fleet.bus_engines`, so the driver can't remove a passenger's work volume there and the volumes pile up on the Mac. The coordinator warns once per bus per start (the rest go to debug) and `busfactory doctor --depot` lists a "work volumes stay on docker-desktop" row for as long as the bus has no address.
 
-Giving it one means the Mac's Docker engine has to be reachable from HIGARA, where the coordinator runs. Two ways, both the same as for MARS above:
+Giving it one means the Mac's Docker engine has to be reachable from HIGARA, where the coordinator runs. The way is the same as for MARS above:
 
-* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket (`~/.docker/run/docker.sock`) rather than `/var/run/docker.sock`.
-* Or name a `cleanup.docker_hosts` entry for the bus, which the clean-up already reads.
+* Do steps 1 to 7 with the Mac as `<bus>`: an ssh login on the Mac for the tunnel's key, `[fleet.bus_engines] docker-desktop = "unix:///run/depot-engines/docker-desktop.sock"`, and a restart. The Mac then needs ssh on and reachable from the manager (Remote Login), and the key can forward to Docker Desktop's socket (`~/.docker/run/docker.sock`) rather than `/var/run/docker.sock`. `ssh -L` does not expand `~` in the remote socket path, so write `/Users/<user>/.docker/run/docker.sock`.
+
+A `cleanup.docker_hosts` entry is not a way out: the driver and its sweep of leftover volumes at each start only read `fleet.bus_engines`. A `docker_hosts` entry only lets the clean-up after each task remove a work volume that a leftover container still has mounted, so the warning still fires at each start and leftover volumes stay. The doctor row can't tell the two sources apart yet (the coordinator reports one merged list), so a bus with only a `docker_hosts` entry gets no row though its volumes stay.
 
 I haven't opened any of this. Whether HIGARA gets a way into the Mac's engine is the owner's call, so until then the volumes stay and the doctor row stays.
 

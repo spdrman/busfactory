@@ -538,7 +538,7 @@ fn work_volume_checks(
                 "cache-no-engine work volumes",
                 Verdict::Warn,
                 format!(
-                    "work volumes stay on {}: fleet.bus_engines and cleanup.docker_hosts have no address for it, so the driver cannot remove a passenger's work volume there",
+                    "work volumes stay on {}: fleet.bus_engines has no address for it, so the driver cannot remove a passenger's work volume there",
                     w.hostname
                 ),
             )
