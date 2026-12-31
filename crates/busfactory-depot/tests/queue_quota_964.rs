@@ -31,7 +31,7 @@ fn rig(fleet_extra: &str, queues: &str) -> Arc<Coordinator> {
         );
     }
     let mut config = DepotConfig::parse(&format!(
-        "[fleet]\nname = \"home\"\n{fleet_extra}\n[buses.a]\n[buses.b]\n{queues}"
+        "[fleet]\nname = \"home\"\n{fleet_extra}\n[buses.a]\n[buses.b]\n[buses.mars]\n{queues}"
     ))
     .unwrap();
     config.server.state_dir = dir.path().join("state");
