@@ -83,7 +83,9 @@ impl Coordinator {
             .map(|m| m.hostname)
             .collect();
         let config = self.config();
-        self.backend.set_bus_roles(config.bus_roles().collect());
+        for driver in self.drivers.values() {
+            driver.set_bus_roles(config.bus_roles().collect());
+        }
         let (control, rest): (Vec<BusInfo>, Vec<BusInfo>) =
             buses.iter().cloned().partition(|w| config.is_control(w));
         let mut drifting: Vec<(String, bool, bool)> = labels_to_restore(&self.expected(), &rest)
@@ -161,11 +163,14 @@ impl Coordinator {
             }
             let (applied, kind) = if lost {
                 (
-                    self.backend.gate_bus(&hostname, true).await,
+                    self.bus_driver(&hostname).gate_bus(&hostname, true).await,
                     "label_restore",
                 )
             } else {
-                (self.backend.gate_bus(&hostname, false).await, "label_drop")
+                (
+                    self.bus_driver(&hostname).gate_bus(&hostname, false).await,
+                    "label_drop",
+                )
             };
             match applied {
                 Ok(()) => {

@@ -440,6 +440,13 @@ impl BusInfo {
     }
 
     pub fn missing<'a>(&'a self, requires: &'a [String]) -> impl Iterator<Item = &'a String> {
-        requires.iter().filter(|r| !self.labels.contains(r))
+        requires.iter().filter(|r| !self.carries(r))
+    }
+
+    pub fn carries(&self, label: &str) -> bool {
+        self.labels.iter().any(|l| l == label)
+            || label
+                .strip_prefix(crate::request::DRIVER_LABEL)
+                .is_some_and(|driver| self.driver.as_deref() == Some(driver))
     }
 }

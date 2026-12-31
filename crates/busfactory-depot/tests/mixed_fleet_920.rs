@@ -317,9 +317,9 @@ async fn the_generation_is_bumped_on_every_start_and_the_journal_stays_at_100_92
 #[test]
 fn a_driver_nobody_compiled_in_is_a_config_error_naming_the_feature_920() {
     let dir = tempfile::tempdir().unwrap();
-    let text = config_text(
-        &dir.path().join("state"),
-        "[buses.b1]\ndriver = \"offrig\"\n",
+    let text = format!(
+        "[server]\nstate_dir = {:?}\n[buses.b1]\ndriver = \"offrig\"\n",
+        dir.path().join("state")
     );
     let config = DepotConfig::parse(&text).unwrap();
     let refused = busfactory_depot::drivers::registry(&config)

@@ -82,7 +82,11 @@ impl Coordinator {
             if !still_held || riders.get(&bus.id).copied().unwrap_or(0) > 0 {
                 continue;
             }
-            match self.backend.gate_bus(&bus.hostname, false).await {
+            match self
+                .bus_driver(&bus.hostname)
+                .gate_bus(&bus.hostname, false)
+                .await
+            {
                 Ok(()) => {
                     self.settled(&key);
                     tracing::info!(bus = %bus.hostname, "the last passenger has left, the bus is in maintenance");
@@ -102,7 +106,7 @@ impl Coordinator {
     }
 
     pub(super) async fn riding_on(&self, name: &str) -> Result<usize, DepotError> {
-        let buses = self.backend.buses().await.map_err(|e| {
+        let buses = self.merged_buses().await.map_err(|e| {
             DepotError::new(
                 ErrorCode::ManagerUnavailable,
                 format!("cannot tell who rides on {name}: {}", e.message),

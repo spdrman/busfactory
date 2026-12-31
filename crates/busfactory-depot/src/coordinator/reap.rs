@@ -142,7 +142,7 @@ impl Coordinator {
         if now.saturating_sub(ended_ms) < min_age_ms {
             return None;
         }
-        match self.backend.inspect(service).await {
+        match self.service_driver(service).inspect(service).await {
             Ok(None) => Some(trip),
             _ => None,
         }

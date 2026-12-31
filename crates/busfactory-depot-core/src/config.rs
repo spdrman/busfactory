@@ -16,13 +16,15 @@ use crate::driver::MAX_FLEET_NAME;
 use crate::error::{DepotError, ErrorCode};
 use crate::id::TicketId;
 use crate::request::{
-    is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
+    is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
+    DRIVER_LABEL,
 };
 use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
 
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
 pub const DEFAULT_IMAGE: &str = "rust";
+pub const DEFAULT_DRIVER: &str = "swarm";
 /// The execution timeout used when neither a flag nor a profile gives one.
 pub const DEFAULT_EXECUTION_TIMEOUT_SECONDS: u64 = 1800;
 
@@ -112,6 +114,8 @@ pub enum Role {
 #[serde(default, deny_unknown_fields)]
 pub struct Bus {
     pub role: Option<Role>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
     pub labels: Vec<String>,
     pub exclusive: Vec<String>,
     pub disk: Option<String>,
@@ -135,6 +139,8 @@ pub enum DeriveReserve {
 #[serde(default, deny_unknown_fields)]
 pub struct Fleet {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
     /// `key=value` a bus needs to take passengers.
     pub node_label: String,
     pub bus_engines: BTreeMap<String, String>,
@@ -188,6 +194,7 @@ impl Default for Fleet {
     fn default() -> Self {
         Self {
             name: "local".into(),
+            driver: None,
             node_label: "depot.enabled=true".into(),
             bus_engines: BTreeMap::new(),
             max_outstanding_services: 32,
@@ -761,6 +768,22 @@ impl DepotConfig {
                 "fleet.name {fleet:?} must be 1 to {MAX_FLEET_NAME} lower case letters, digits or `-` (it goes into service names)"
             )));
         }
+        if let Some((what, driver)) = self
+            .fleet
+            .driver
+            .iter()
+            .map(|driver| ("fleet".to_string(), driver))
+            .chain(self.buses.iter().filter_map(|(name, bus)| {
+                bus.driver
+                    .as_ref()
+                    .map(|driver| (format!("buses.{name}"), driver))
+            }))
+            .find(|(_, driver)| !is_name(driver))
+        {
+            return Err(invalid(format!(
+                "{what}.driver {driver:?} must be lower case letters, digits, `.`, `_` or `-`"
+            )));
+        }
         if !self
             .fleet
             .node_label
@@ -1023,11 +1046,9 @@ impl DepotConfig {
             }
         }
         for (name, profile) in &self.profiles {
-            if let Some(label) = profile
-                .requires
-                .iter()
-                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
-            {
+            if let Some(label) = profile.requires.iter().find(|l| {
+                !is_label(l) || !(declared.contains(l.as_str()) || l.starts_with(DRIVER_LABEL))
+            }) {
                 return Err(invalid(format!(
                     "profiles.{name}: requires {label:?}, which no [buses.*] declares"
                 )));
@@ -1129,6 +1150,7 @@ impl DepotConfig {
         next.client = self.client.clone();
         next.coordinators = self.coordinators.clone();
         next.fleet.name = self.fleet.name.clone();
+        next.fleet.driver = self.fleet.driver.clone();
         next.fleet.node_label = self.fleet.node_label.clone();
         next.fleet.bus_engines = self.fleet.bus_engines.clone();
         next.fleet.manager_takes_passengers = self.fleet.manager_takes_passengers;
@@ -1157,6 +1179,7 @@ impl DepotConfig {
                 || matches!(
                     key.as_str(),
                     "fleet.name"
+                        | "fleet.driver"
                         | "fleet.node_label"
                         | "fleet.bus_engines"
                         | "fleet.manager_takes_passengers"
@@ -1186,6 +1209,18 @@ impl DepotConfig {
         self.buses
             .iter()
             .filter_map(|(name, bus)| Some((name.clone(), bus.role?)))
+    }
+
+    pub fn fleet_driver(&self) -> &str {
+        self.fleet.driver.as_deref().unwrap_or(DEFAULT_DRIVER)
+    }
+
+    pub fn driver_names(&self) -> BTreeSet<&str> {
+        self.buses
+            .values()
+            .filter_map(|bus| bus.driver.as_deref())
+            .chain([self.fleet_driver()])
+            .collect()
     }
 
     pub fn is_control(&self, bus: &BusInfo) -> bool {
