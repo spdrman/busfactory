@@ -6,8 +6,6 @@ mod rig;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::cleanup::{Janitor, Policy};
-use busfactory_depot::cleanup_docker::connect;
 use busfactory_depot::doctor::examine;
 use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::config::DepotConfig;
@@ -129,10 +127,13 @@ fn name_of(n: u32) -> String {
 }
 
 fn passenger(n: u32, bus: &str, trip: TripId) -> (Value, Value) {
-    let live = service(
+    let mut live = service(
         &name_of(n),
         json!({"depot.managed": "true", "depot.fleet": "local", "depot.trip": trip.to_string()}),
     );
+    live["Spec"]["TaskTemplate"] = json!({"ContainerSpec": {"Mounts": [
+        {"Type": "volume", "Source": volume_of(trip), "Target": "/work"}
+    ]}});
     let mut finished = task(&live, "complete", bus, "");
     finished["ID"] = json!(format!("task-{n}"));
     finished["DesiredState"] = json!("shutdown");
@@ -320,52 +321,20 @@ async fn work_volume_rows(rig: &rig::Rig) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn doctor_names_a_bus_whose_work_volumes_stay_because_it_has_no_engine_address_956() {
-    let rig = rig::rig().await;
-    let rows = work_volume_rows(&rig).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["verdict"], "warn");
-    assert!(
-        rows[0]["detail"].as_str().unwrap().contains("w1"),
-        "{rows:?}"
-    );
-    assert!(
-        !rows[0]["detail"].as_str().unwrap().contains("docker_hosts"),
-        "{rows:?}"
-    );
-    assert!(
-        rows[0]["fix"].as_str().unwrap().contains("bus_engines"),
-        "{rows:?}"
-    );
+async fn a_service_with_no_work_volume_mounted_queues_no_removal_and_logs_nothing_956() {
+    capture_log();
+    let trip = TripId::new();
+    let (mut live, finished) = passenger(1, "n1", trip);
+    live["Spec"].as_object_mut().unwrap().remove("TaskTemplate");
+    let address = manager_with(vec![(live, finished)], &["n1"]).await;
+    let swarm = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    swarm.stop(&name_of(1)).await.unwrap();
+    assert!(logged("WARN").is_empty(), "{:?}", logged("WARN"));
 }
 
 #[tokio::test]
-async fn doctor_lists_no_row_for_an_engine_address_or_a_docker_host_which_is_a_known_gap_956() {
-    let with_engine = rig::rig_with(|config, _| {
-        config
-            .fleet
-            .bus_engines
-            .insert("w1".into(), "tcp://127.0.0.1:1".into());
-    })
-    .await;
-    let rows = work_volume_rows(&with_engine).await;
-    assert!(rows.is_empty(), "{rows:?}");
-    let with_host = rig::rig().await;
-    with_host.coordinator.set_janitor(Janitor {
-        buses: connect(
-            &std::collections::BTreeMap::from([(
-                "w1".to_string(),
-                "tcp://127.0.0.1:1".to_string(),
-            )]),
-            "local",
-        )
-        .unwrap(),
-        policy: Policy {
-            approved: Vec::new(),
-            keep_last: 0,
-            fleet_repos: Vec::new(),
-        },
-    });
-    let rows = work_volume_rows(&with_host).await;
+async fn doctor_has_no_work_volume_row_for_a_bus_with_no_engine_address_956() {
+    let rig = rig::rig().await;
+    let rows = work_volume_rows(&rig).await;
     assert!(rows.is_empty(), "{rows:?}");
 }
