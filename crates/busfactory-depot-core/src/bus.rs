@@ -1,6 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use crate::config::Queue;
 use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
@@ -395,6 +398,24 @@ impl Gpus {
 impl BusInfo {
     pub fn display_name(&self) -> &str {
         self.host.as_deref().unwrap_or(&self.hostname)
+    }
+
+    pub fn serves(&self, queues: &BTreeMap<String, Queue>, name: &str) -> bool {
+        let named = |queue: &Queue| {
+            let names = [
+                self.hostname.as_str(),
+                self.id.as_str(),
+                self.display_name(),
+            ];
+            queue
+                .buses
+                .iter()
+                .any(|bus| names.iter().any(|n| n.eq_ignore_ascii_case(bus)))
+        };
+        match queues.get(name) {
+            Some(queue) if named(queue) => true,
+            _ => name == "default" && !queues.values().any(named),
+        }
     }
 
     pub fn bound(&self) -> Option<String> {
