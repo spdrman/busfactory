@@ -385,23 +385,20 @@ mod adversarial {
             no_git: true,
             ..PackOptions::default()
         };
-        match pack(&tree, &tmp.path().join("a.tar.zst"), &options) {
-            Ok(packed) => {
-                for e in &packed.manifest.entries {
+        if let Ok(packed) = pack(&tree, &tmp.path().join("a.tar.zst"), &options) {
+            for e in &packed.manifest.entries {
+                assert!(
+                    !e.path.starts_with("dirlink/"),
+                    "walked through a link: {}",
+                    e.path
+                );
+                if e.path == "filelink" {
                     assert!(
-                        !e.path.starts_with("dirlink/"),
-                        "walked through a link: {}",
-                        e.path
+                        matches!(e.kind, EntryKind::Symlink { .. }),
+                        "link content packed"
                     );
-                    if e.path == "filelink" {
-                        assert!(
-                            matches!(e.kind, EntryKind::Symlink { .. }),
-                            "link content packed"
-                        );
-                    }
                 }
             }
-            Err(_) => {}
         }
     }
 
