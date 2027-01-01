@@ -111,6 +111,39 @@ pub struct DiskGroup {
     pub disk_slots: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskSlots {
+    Count(u32),
+    Auto,
+}
+
+impl Serialize for DiskSlots {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Count(n) => serializer.serialize_u32(*n),
+            Self::Auto => serializer.serialize_str("auto"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DiskSlots {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Count(u32),
+            Word(String),
+        }
+        match Written::deserialize(deserializer)? {
+            Written::Count(n) => Ok(Self::Count(n)),
+            Written::Word(word) if word == "auto" => Ok(Self::Auto),
+            Written::Word(word) => Err(serde::de::Error::custom(format!(
+                "disk_slots {word:?} must be a whole number or \"auto\""
+            ))),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiskUse {
@@ -177,7 +210,7 @@ pub struct Bus {
     pub disk: Option<String>,
     pub gpus: u32,
     pub work_volume: Option<BTreeMap<String, String>>,
-    pub disk_slots: Option<u32>,
+    pub disk_slots: Option<DiskSlots>,
     pub disk_group: Option<String>,
     pub drive_counters: bool,
     pub drive_tbw: BTreeMap<String, f64>,
@@ -886,7 +919,7 @@ impl DepotConfig {
             ));
         }
         for (name, bus) in &self.buses {
-            if bus.disk_slots == Some(0) {
+            if bus.disk_slots == Some(DiskSlots::Count(0)) {
                 return Err(invalid(format!(
                     "buses.{name}.disk_slots must be at least 1"
                 )));

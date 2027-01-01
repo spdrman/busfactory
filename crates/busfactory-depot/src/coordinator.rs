@@ -17,7 +17,7 @@ use busfactory_depot_core::bus::{BusLoad, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
-    asked_labels, parse_duration_seconds, DepotConfig, DiskUse, Fleet, Queue, Reloaded,
+    asked_labels, parse_duration_seconds, DepotConfig, DiskSlots, DiskUse, Fleet, Queue, Reloaded,
     RETRY_BRAKE_REASON,
 };
 use busfactory_depot_core::driver::{
@@ -2970,6 +2970,7 @@ impl Coordinator {
                 slots
                     .filter(|slots| used >= *slots)
                     .map(|slots| disk_wait_words(&bus.hostname, used, slots, group.as_deref()))
+                    .or_else(|| self.io_spacing(&bus.id, &bus.hostname, bus.load.as_ref(), now))
             });
             let config = self.config();
             let declared = config
@@ -2987,7 +2988,12 @@ impl Coordinator {
                 disk: declared.and_then(|n| n.disk.clone()),
                 disk_slots: match declared.and_then(|n| n.disk_group.as_ref()) {
                     Some(group) => config.disk_groups.get(group).map(|g| g.disk_slots),
-                    None => declared.and_then(|n| n.disk_slots),
+                    None => declared
+                        .and_then(|n| n.disk_slots)
+                        .and_then(|slots| match slots {
+                            DiskSlots::Count(n) => Some(n),
+                            DiskSlots::Auto => None,
+                        }),
                 },
                 disk_group: declared.and_then(|n| n.disk_group.clone()),
                 work_volume: declared
@@ -3044,10 +3050,27 @@ impl Coordinator {
         lock(&self.gpu_reports).insert(bus.to_string(), (probe, self.clock.now_ms()));
     }
 
+    fn io_spacing(
+        &self,
+        bus_id: &str,
+        host: &str,
+        load: Option<&BusLoad>,
+        now: u64,
+    ) -> Option<String> {
+        let limit = self.config().fleet.max_io_pressure;
+        let io = load.map(|load| load.io_pct).filter(|io| *io > limit)?;
+        let placed = *lock(&self.disk_placed).get(bus_id)?;
+        (now < placed.saturating_add(60_000)).then(|| {
+            format!(
+                "waits for disk on {host} (io pressure {io}% over its limit of {limit}%, one heavy start per 60 s)"
+            )
+        })
+    }
+
     fn pressure_held(&self, load: Option<&BusLoad>, threads: Option<u32>) -> Option<String> {
         let config = self.config();
         let limit = config.fleet.max_io_pressure;
-        let rate_limited_up_to = limit + limit / 10;
+        let rate_limited_up_to = limit + limit / 2;
         let load = load.map(|load| {
             if load.io_pct > limit && load.io_pct <= rate_limited_up_to {
                 BusLoad { io_pct: 0, ..*load }
@@ -3078,12 +3101,17 @@ impl Coordinator {
                 (format!("group {group}"), slots, Some(group))
             }
             None => {
-                let calm_cap = bus.load.map_or(0, |load| {
-                    let idle = 100 - u64::from(load.cpu_busy_pct.unwrap_or(load.cpu_pct).min(100));
-                    (bus.total.nano_cpus / 1_000_000_000 * idle / 400) as u32
-                });
-                let slots = declared.and_then(|n| n.disk_slots);
-                (bus.id.clone(), slots.map(|slots| slots.max(calm_cap)), None)
+                let slots = declared
+                    .and_then(|n| n.disk_slots)
+                    .map(|slots| match slots {
+                        DiskSlots::Count(n) => n,
+                        DiskSlots::Auto => bus.load.map_or(1, |load| {
+                            let busy = load.cpu_busy_pct.unwrap_or(load.cpu_pct) + load.io_pct;
+                            let idle = 100 - u64::from(busy.min(100));
+                            ((bus.total.nano_cpus / 1_000_000_000 * idle / 400) as u32).max(1)
+                        }),
+                    });
+                (bus.id.clone(), slots, None)
             }
         }
     }
@@ -5462,7 +5490,7 @@ impl Coordinator {
                         "waits for disk on {} (no load reading since its last heavy passenger started)",
                         n.name
                     )),
-                    _ => None,
+                    _ => self.io_spacing(&n.id, &n.name, n.load.as_ref(), now),
                 }
             };
             let gap = busfactory_depot_core::headroom::gap(&passenger.request);

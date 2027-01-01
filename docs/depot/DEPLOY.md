@@ -315,6 +315,17 @@ On 2026-12-24 the live fleet got two arm64 buses: the MacBook's Docker Desktop V
 * Colima's guard is `depot-guard-mercury` with no seat reservation: the queue ignores containers with that name, and a seat reservation would keep an 8 CPU benchmark from fitting. Created while the bus is paused, its task waits as Pending until the next turn, and `busfactory depot guard update mercury` returns at once instead of waiting for it. The MacBook's guard is `depot-guard-macbook` and holds back 2 CPUs and 8 GiB for the other docker work on that machine.
 * When I did this the MacBook's VM had 28 GiB of a 32 GiB machine, and it restarted under an image build with swap nearly full. Keep heavy builds off that bus, or give the VM less memory.
 
+## Heavy slots on MARS
+
+Once the coordinator runs this build, change the MARS entry in the coordinator's config on HIGARA to the line below (I do not edit the live config from a build session). A coordinator older than this build refuses the word loudly when it loads or reloads the config, so deploy the build before the config.
+
+```
+[buses.mars]
+disk_slots = "auto"
+```
+
+A bus keeping a number keeps it as a ceiling. The MacBook and Mercury can stay on their numbers.
+
 ## Resource profiles
 
 | Profile | CPUs | Memory | Execution timeout |
