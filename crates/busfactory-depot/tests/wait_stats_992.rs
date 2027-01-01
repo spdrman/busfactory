@@ -1,7 +1,7 @@
 #[path = "common/fleet_rig.rs"]
 mod fleet_rig;
 
-use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::driver::{service_name, TaskState};
 use fleet_rig::{alice, fleet, request, size, Fleet};
 use serde_json::Value;
 
@@ -123,4 +123,23 @@ async fn each_profile_has_its_own_queue_wait_992() {
         status["queue_wait_ms_hour"]["p50"].as_u64().unwrap() < MINUTE,
         "{status}"
     );
+}
+
+#[tokio::test]
+async fn a_passenger_stuck_in_starting_is_still_waiting_992() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    let passenger = fleet.submit("slow-start", 1);
+    fleet.coordinator.reconcile().await.unwrap();
+    fleet.backend.set_task(
+        &service_name("local", passenger, 1),
+        TaskState::Starting,
+        None,
+    );
+    fleet.coordinator.reconcile().await.unwrap();
+    assert_eq!(fleet.state(passenger).as_str(), "starting");
+    fleet.clock.advance(30_000);
+
+    let status = status_json(&fleet).await;
+    assert_eq!(status["still_waiting"], 1, "{status}");
+    assert_eq!(status["queue_wait_ms_hour"]["count"], 1, "{status}");
 }
