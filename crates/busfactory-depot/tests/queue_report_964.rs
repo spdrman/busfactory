@@ -476,3 +476,81 @@ async fn the_fake_client_counts_a_starting_passenger_on_a_bus_row_like_the_coord
     let reply = client.queue().await.unwrap();
     assert_eq!(reply.queues[0].buses[0].running, 1);
 }
+
+#[tokio::test]
+async fn a_lender_whose_passenger_is_cancel_requested_on_the_bus_keeps_it_964() {
+    let fleet = fleet(LENDING, &[("plain", 1), ("colima", 4)]);
+    let bench = fleet.submit("bench", "bench", 1);
+    fleet.tick().await;
+    fleet.coordinator.cancel(&alice(), bench).unwrap();
+    let state = fleet.coordinator.status(&alice(), bench).unwrap().state;
+    assert_eq!(state, PassengerState::CancelRequested);
+    let reply = fleet.coordinator.queue().await.unwrap();
+    assert_eq!(
+        standing_of(&reply, "default", "colima"),
+        (Standing::Kept, Some("bench".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_lender_with_any_outstanding_passenger_keeps_its_bus_like_dispatch_964() {
+    for path in [
+        vec![PassengerState::Submitted],
+        vec![PassengerState::Submitted, PassengerState::PendingCapacity],
+        vec![
+            PassengerState::Submitted,
+            PassengerState::Running,
+            PassengerState::OutcomeUnknown,
+        ],
+        vec![PassengerState::Submitted, PassengerState::CancelRequested],
+    ] {
+        let mut config = DepotConfig::parse(LENDING).unwrap();
+        config.images.insert(
+            "rust".into(),
+            Image {
+                reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+                platform: Default::default(),
+                toolchains: Vec::new(),
+            },
+        );
+        let client = FakeClient::new(config);
+        client.set_buses(
+            ["plain", "colima"]
+                .iter()
+                .map(|host| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": host,
+                        "hostname": host,
+                        "platform": {"arch": "amd64"},
+                        "eligible": true,
+                        "availability": "ready",
+                        "total": {"nano_cpus": 4_000_000_000u64, "memory_bytes": 16 * GIB},
+                        "reserved": null,
+                        "observed_at_ms": 1,
+                        "load": null,
+                    }))
+                    .unwrap()
+                })
+                .collect(),
+        );
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "bench"],
+            "image": "rust",
+            "queue": "bench",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": "k",
+        }))
+        .unwrap();
+        let id = client.submit(&request).await.unwrap().ticket_id;
+        for step in &path {
+            client.set_state(id, *step, None).unwrap();
+        }
+        let reply = client.queue().await.unwrap();
+        assert_eq!(
+            standing_of(&reply, "default", "colima"),
+            (Standing::Kept, Some("bench".into())),
+            "{path:?}"
+        );
+    }
+}
