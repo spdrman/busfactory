@@ -554,3 +554,29 @@ async fn a_lender_with_any_outstanding_passenger_keeps_its_bus_like_dispatch_964
         );
     }
 }
+
+const TWO_SPLIT: &str = "[buses.plain]\n[buses.colima]\n[queues.bench]\nbuses = [\"colima\"]\nmax_running_per_bus = 1\n";
+
+#[tokio::test]
+async fn each_block_counts_what_its_own_buses_can_start_974() {
+    let fleet = fleet(TWO_SPLIT, &[("plain", 1), ("colima", 4)]);
+    for key in ["d1", "d2"] {
+        fleet.submit(key, "", 1);
+    }
+    for key in ["b1", "b2"] {
+        fleet.submit(key, "bench", 1);
+    }
+    fleet.tick().await;
+    let reply = fleet.coordinator.queue().await.unwrap();
+    let startable = |name: &str| {
+        reply
+            .queues
+            .iter()
+            .find(|q| q.name == name)
+            .unwrap()
+            .startable_within_timeout
+    };
+    assert!(startable("default") > 0, "{reply:?}");
+    assert_eq!(startable("bench"), 4 * startable("default"));
+    assert_eq!(reply.startable_within_timeout, 5 * startable("default"));
+}
