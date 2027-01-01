@@ -571,7 +571,7 @@ fn cache_bus_checks(config: &DepotConfig) -> Vec<Check> {
         .collect()
 }
 
-pub fn over_ask_checks(report: &busfactory_depot_core::estimates::EstimatesReport) -> Vec<Check> {
+fn over_ask_checks(report: &busfactory_depot_core::estimates::EstimatesReport) -> Vec<Check> {
     report
         .warning()
         .map(|said| check("over ask", Verdict::Warn, said))
