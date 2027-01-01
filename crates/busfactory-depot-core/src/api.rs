@@ -255,6 +255,8 @@ pub struct QueueBlock {
     pub buses: Vec<QueueBus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<QueueHead>,
+    #[serde(default)]
+    pub startable_within_timeout: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -343,6 +345,28 @@ fn profile_queues(queued: &[&PassengerStatus], now: u64) -> Vec<ProfileQueue> {
     profiles
 }
 
+fn startable_within<'a>(
+    queued: &[&PassengerStatus],
+    buses: impl Iterator<Item = &'a BusInfo>,
+    timeout: u64,
+) -> u32 {
+    if queued.is_empty() {
+        return 0;
+    }
+    let count = queued.len() as u64;
+    let mean = |pick: fn(&PassengerRequest) -> u64| {
+        (queued.iter().map(|j| pick(&j.request)).sum::<u64>() / count).max(1)
+    };
+    let cpu = mean(|r| r.resources.nano_cpus);
+    let memory = mean(|r| r.resources.memory_bytes);
+    let waves = 1 + timeout / mean(|r| r.execution_timeout_seconds);
+    let slots: u64 = buses
+        .filter(|w| w.eligible && w.availability == Availability::Ready)
+        .map(|w| (w.total.nano_cpus / cpu).min(w.total.memory_bytes / memory))
+        .sum();
+    u32::try_from(slots.saturating_mul(waves)).unwrap_or(u32::MAX)
+}
+
 impl QueueBlock {
     pub fn busy<'a>(
         queued: impl IntoIterator<Item = &'a PassengerStatus>,
@@ -423,6 +447,16 @@ impl QueueBlock {
                     lend_to: queue.lend_to.clone(),
                     profiles: profile_queues(&waiting, now),
                     buses: rows,
+                    startable_within_timeout: startable_within(
+                        &waiting,
+                        buses.iter().filter(|bus| {
+                            matches!(
+                                bus.standing_in(&queues, name, &busy),
+                                Some((Standing::Member | Standing::Lent, _))
+                            )
+                        }),
+                        config.limits.queue_timeout_seconds,
+                    ),
                     head: waiting.first().map(|p| QueueHead {
                         ticket_id: p.id,
                         profile: p
@@ -492,23 +526,7 @@ impl QueueResponse {
             (&a.cache_key, &a.principal, &a.arches).cmp(&(&b.cache_key, &b.principal, &b.arches))
         });
         let timeout = config.limits.queue_timeout_seconds;
-        let startable = if queued.is_empty() {
-            0
-        } else {
-            let count = queued.len() as u64;
-            let mean = |pick: fn(&PassengerRequest) -> u64| {
-                (queued.iter().map(|j| pick(&j.request)).sum::<u64>() / count).max(1)
-            };
-            let cpu = mean(|r| r.resources.nano_cpus);
-            let memory = mean(|r| r.resources.memory_bytes);
-            let waves = 1 + timeout / mean(|r| r.execution_timeout_seconds);
-            let slots: u64 = buses
-                .iter()
-                .filter(|w| w.eligible && w.availability == Availability::Ready)
-                .map(|w| (w.total.nano_cpus / cpu).min(w.total.memory_bytes / memory))
-                .sum();
-            u32::try_from(slots.saturating_mul(waves)).unwrap_or(u32::MAX)
-        };
+        let startable = startable_within(&queued, buses.iter(), timeout);
         Self {
             queued: queued.len() as u32,
             outstanding: outstanding as u32,
