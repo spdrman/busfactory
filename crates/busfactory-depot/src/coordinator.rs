@@ -30,7 +30,7 @@ use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
-use busfactory_depot_core::request::DRIVER_LABEL;
+use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
@@ -1731,6 +1731,28 @@ impl Coordinator {
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
+        let seen = lock(&self.seen_buses).clone();
+        for label in request.requires.iter().filter(|l| l.starts_with(BUS_LABEL)) {
+            let named: Vec<&BusInfo> = seen.iter().filter(|w| w.carries(label)).collect();
+            let by_id = named
+                .iter()
+                .filter(|w| Some(slug(&w.id).as_str()) == label.strip_prefix(BUS_LABEL))
+                .count();
+            if named.len() > 1 && by_id != 1 {
+                let candidates: Vec<String> = named
+                    .iter()
+                    .map(|w| format!("{} ({})", w.id, w.hostname))
+                    .collect();
+                return Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "{label} names {} buses: {}; pin one by its id",
+                        named.len(),
+                        candidates.join(", ")
+                    ),
+                ));
+            }
+        }
         let queue = resolve_queue(&self.config(), request)?;
         self.config().admit_to_queue(&queue, &who.name, request)?;
         let hint = hint_from(&peaks, &starved, request);
@@ -4988,7 +5010,7 @@ impl Coordinator {
         struct Bus {
             id: String,
             name: String,
-            labels: Vec<String>,
+            info: BusInfo,
             exclusive: Vec<String>,
             gpus: u32,
             gpus_free: u32,
@@ -5232,16 +5254,7 @@ impl Coordinator {
                     awaiting_reading,
                     id: w.id.clone(),
                     name: w.hostname.clone(),
-                    labels: w
-                        .labels
-                        .iter()
-                        .cloned()
-                        .chain(
-                            w.driver
-                                .iter()
-                                .map(|driver| format!("{DRIVER_LABEL}{driver}")),
-                        )
-                        .collect(),
+                    info: w.clone(),
                     exclusive: w.exclusive.clone(),
                     gpus: w.gpus.total,
                     gpus_free: if w.gpus.unhealthy.is_some() {
@@ -5410,7 +5423,7 @@ impl Coordinator {
             let gpus = passenger.request.gpus;
             let carries = |n: &Bus| {
                 serving.contains(&n.id.as_str())
-                    && requires.iter().all(|r| n.labels.contains(r))
+                    && requires.iter().all(|r| n.info.carries(r))
                     && n.exclusive.iter().all(|e| requires.contains(e))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
@@ -5426,7 +5439,7 @@ impl Coordinator {
                 .collect();
             let lendable = |n: &Bus| {
                 lenders.iter().any(|(id, _)| *id == n.id)
-                    && requires.iter().all(|r| n.labels.contains(r))
+                    && requires.iter().all(|r| n.info.carries(r))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
             let clearing = |n: &Bus| -> Option<String> {
@@ -5636,7 +5649,7 @@ impl Coordinator {
                 for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
                     let missing: Vec<&str> = requires
                         .iter()
-                        .filter(|r| !n.labels.contains(r))
+                        .filter(|r| !n.info.carries(r))
                         .map(String::as_str)
                         .collect();
                     let kept_for: Vec<&str> = n
