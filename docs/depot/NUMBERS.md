@@ -30,7 +30,11 @@ Counting rules:
 | `running` | passengers | In the system with a trip started and not ended. | tick | none |
 | `waiting_for_room` | passengers | Queued and waiting for a bus to have room. | tick | none |
 | `waiting_by_rule` | passengers | Queued and waiting by rule: a cache key chain, a backoff, a paused bus, one at a time on the bench bus, the queue cap. | tick | none |
-| `queue_wait_ms` | ms | Accepted to first start, once per passenger, the still waiting and the expired included. p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `queue_wait_ms` | ms | Accepted to first start, once per passenger, the still waiting (their wait so far) and the expired included. `depot status` sends it twice: as queue_wait_spread_hour and queue_wait_spread_day with the floors, and under the old keys queue_wait_ms_hour and queue_wait_ms_day as plain numbers for older clients (nearest rank with no floor, 0 when empty). Per profile in queue_wait_by_profile_hour and queue_wait_by_profile_day. A p95 that lands on a passenger still waiting prints as "at least". p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `requeue_wait_ms` | ms | The wait of a later trip of a passenger: its trip created to its start, or to now while it waits. In `depot status` as requeue_wait_ms_hour and requeue_wait_ms_day, apart from queue_wait_ms. | hour or day | 5 samples for a p50, 20 for a p95 |
+| `still_waiting` | passengers | Passengers whose current trip waits in the queue now, counted in queue_wait_ms and requeue_wait_ms with their wait so far. | tick | none |
+| `expired_day` | passengers | Passengers that timed out in the queue in the last day, counted in queue_wait_ms with their wait when they left. | day | none |
+| `time_to_placement_ms` | ms | Accepted to handed to a bus, what `depot tune` prints as time to placement (its JSON key is still queue_wait). Not the same interval as queue_wait_ms. | 7 days | none |
 | `run_ms` | ms | Start to end of a trip. p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
 | `count` | samples | How many samples a spread was computed from. | same as its spread | none |
 | `p50` | ms | Nearest rank median of a spread. Absent under 5 samples. | same as its spread | 5 samples |
@@ -52,8 +56,6 @@ These name things that do not exist yet. They are written down so later issues u
 
 | field | unit | definition | window | floor | brought by |
 |---|---|---|---|---|---|
-| `requeue_wait_ms` | ms | The wait of a later trip of a passenger. | hour or day | 5 samples for a p50, 20 for a p95 | P12 (#992) |
-| `time_to_placement_ms` | ms | Accepted to handed to a bus (what tune calls queue wait today). | 7 or 30 days | 5 samples for a p50, 20 for a p95 | P12 (#992) |
 | `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. | 7 days | 20 samples | P13 (#993) |
 | `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events | P13 (#993) |
 | `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P13 (#993) |

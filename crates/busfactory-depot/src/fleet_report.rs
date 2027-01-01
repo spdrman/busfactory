@@ -58,8 +58,8 @@ pub struct QueueReport {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitReport {
-    pub queue_wait_ms_hour: Spread,
-    pub queue_wait_ms_day: Spread,
+    pub queue_wait_ms_hour: busfactory_depot_core::stats::Spread,
+    pub queue_wait_ms_day: busfactory_depot_core::stats::Spread,
     pub run_time_ms_hour: Spread,
     pub run_time_ms_day: Spread,
 }
@@ -440,8 +440,8 @@ pub fn build(
             cache_chains: queue.cache_chains.clone(),
         },
         waits: WaitReport {
-            queue_wait_ms_hour: fleet.queue_wait_ms_hour.clone(),
-            queue_wait_ms_day: fleet.queue_wait_ms_day.clone(),
+            queue_wait_ms_hour: fleet.queue_wait_spread_hour,
+            queue_wait_ms_day: fleet.queue_wait_spread_day,
             run_time_ms_hour: fleet.run_time_ms_hour.clone(),
             run_time_ms_day: fleet.run_time_ms_day.clone(),
         },
