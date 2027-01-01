@@ -96,8 +96,38 @@ pub fn audit_line(entry: &crate::audit::Entry) -> String {
     )
 }
 
+pub fn audit_view(
+    entries: Vec<crate::audit::Entry>,
+    kinds: &[String],
+    all: bool,
+    json: bool,
+) -> (Vec<crate::audit::Entry>, usize) {
+    let all = all || (json && kinds.is_empty());
+    let total = entries.len();
+    let shown: Vec<crate::audit::Entry> = entries
+        .into_iter()
+        .filter(|e| {
+            if all {
+                true
+            } else if kinds.is_empty() {
+                !["job_launch", "job_stop"].contains(&e.kind.as_str())
+            } else {
+                kinds.contains(&e.kind)
+            }
+        })
+        .collect();
+    let hidden = if kinds.is_empty() && !all {
+        total - shown.len()
+    } else {
+        0
+    };
+    (shown, hidden)
+}
+
 fn show_audit(
     since: &str,
+    kinds: &[String],
+    all: bool,
     config_path: Option<&Path>,
     coordinator: Option<&str>,
     json: bool,
@@ -124,11 +154,21 @@ fn show_audit(
         });
     match done {
         Ok(entries) => {
+            let (entries, hidden) = audit_view(entries, kinds, all, json);
+            let footer = format!(
+                "{hidden} job_launch and job_stop rows hidden (--all or --kind <name> shows them)"
+            );
             if json {
                 say_json(&entries);
+                if hidden > 0 {
+                    eprintln!("{footer}");
+                }
             } else {
                 for entry in &entries {
                     say(&audit_line(entry));
+                }
+                if hidden > 0 {
+                    say(&footer);
                 }
             }
             0
@@ -375,8 +415,8 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         };
         return change_bus(name, standing, why, *now, config, json);
     }
-    if let Action::Audit { since } = &action {
-        return show_audit(since, config, coordinator, json);
+    if let Action::Audit { since, kind, all } = &action {
+        return show_audit(since, kind, *all, config, coordinator, json);
     }
     let outcome = DepotConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {
@@ -757,7 +797,7 @@ async fn act(
         Action::Cache(action) => {
             use crate::cli::CacheAction;
             match &action {
-                CacheAction::List | CacheAction::Status { .. } => {
+                CacheAction::List { .. } | CacheAction::Status { .. } => {
                     let mut reply = client.cache_status().await?;
                     if let CacheAction::Status { key } = &action {
                         reply.keys.retain(|k| &k.key == key);
@@ -771,7 +811,11 @@ async fn act(
                     if json {
                         say_json(&reply);
                     } else {
-                        for line in cache_lines(&reply) {
+                        let sort = match &action {
+                            CacheAction::List { sort } => *sort,
+                            _ => None,
+                        };
+                        for line in cache_lines(&reply, sort) {
                             say(&line);
                         }
                     }
@@ -984,6 +1028,16 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .io_top
             .get(&w.id)
             .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
+        let host_volume = w
+            .disk
+            .and_then(|d| d.host_free.zip(d.host_total))
+            .map_or_else(String::new, |(free, total)| {
+                format!(
+                    "  host volume {} free of {}",
+                    format_bytes(free),
+                    format_bytes(total)
+                )
+            });
         let space = match (
             w.disk.and_then(|d| d.free.zip(d.total)),
             w.disk_note.as_deref(),
@@ -1001,6 +1055,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             (None, Some(note), _) => format!("  {note}"),
             (None, None, _) => String::new(),
         };
+        let space = format!("{space}{host_volume}");
         let driver = format!("  driver {}", plain(w.driver.as_deref().unwrap_or("swarm")));
         let why = format!("{reason}{driver}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
@@ -1009,7 +1064,11 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             plain(&w.hostname),
             format!("{:?}", w.platform.arch).to_lowercase(),
             format!("{:?}", w.availability).to_lowercase(),
-            if w.eligible { "yes" } else { "no" },
+            if w.eligible && w.availability == busfactory_depot_core::Availability::Ready {
+                "yes"
+            } else {
+                "no"
+            },
             size(&w.total),
             disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
@@ -1072,6 +1131,10 @@ pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
 #[cfg(not(unix))]
 pub fn disk_figures(_path: &Path) -> Option<(u64, u64)> {
     None
+}
+
+fn host_volume_figures(proc_root: &Path) -> Option<(u64, u64)> {
+    disk_figures(&proc_root.parent()?.join("host-volume"))
 }
 
 fn read_mem_available(proc_root: &Path) -> Option<u64> {
@@ -1160,11 +1223,15 @@ pub async fn probe(
                 None => None,
             };
             let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+            let (host_disk_free_bytes, host_disk_total_bytes) =
+                host_volume_figures(proc_root).unzip();
             let report = LoadReport {
                 load,
                 mem_available_bytes: read_mem_available(proc_root),
                 disk_free_bytes,
                 disk_total_bytes,
+                host_disk_free_bytes,
+                host_disk_total_bytes,
                 gpu,
                 hardware: Some(hardware),
                 io_top: None,
@@ -1190,6 +1257,7 @@ pub async fn probe(
             None
         };
         let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+        let (host_disk_free_bytes, host_disk_total_bytes) = host_volume_figures(proc_root).unzip();
         let diskstats = std::fs::read_to_string(proc_root.join("diskstats")).ok();
         let tick_ms = started.elapsed().as_millis() as u64;
         let disk_rates = previous_disks
@@ -1209,6 +1277,8 @@ pub async fn probe(
             mem_available_bytes: read_mem_available(proc_root),
             disk_free_bytes,
             disk_total_bytes,
+            host_disk_free_bytes,
+            host_disk_total_bytes,
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
@@ -1238,7 +1308,8 @@ pub async fn probe(
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
                         let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
                         let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
+                        let (host_disk_free_bytes, host_disk_total_bytes) = host_volume_figures(proc_root).unzip();
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, host_disk_free_bytes, host_disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
                         if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }
@@ -1274,14 +1345,40 @@ pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
     )
 }
 
-pub fn cache_lines(status: &busfactory_depot_core::api::CacheStatus) -> Vec<String> {
+pub fn cache_lines(
+    status: &busfactory_depot_core::api::CacheStatus,
+    sort: Option<crate::cli::CacheSort>,
+) -> Vec<String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let mut keys: Vec<&busfactory_depot_core::api::CacheKeyInfo> = status.keys.iter().collect();
+    match sort {
+        Some(crate::cli::CacheSort::Size) => {
+            keys.sort_by_key(|k| std::cmp::Reverse(k.copies.iter().map(|c| c.bytes).sum::<u64>()))
+        }
+        Some(crate::cli::CacheSort::Age) => keys.sort_by_key(|k| k.last_used_ms),
+        None => {}
+    }
     let mut lines = Vec::new();
-    for key in &status.keys {
+    for key in keys {
         let pr = key.pr.map_or(String::new(), |pr| format!("  PR #{pr}"));
         let busy = if key.busy { "  busy" } else { "" };
+        let held = if key.copies.is_empty() {
+            "no copies".to_string()
+        } else {
+            format_bytes(key.copies.iter().map(|c| c.bytes).sum())
+        };
+        let idle_ms = now_ms.saturating_sub(key.last_used_ms);
+        let age = match idle_ms {
+            ms if ms >= 86_400_000 => format!("{}d", ms / 86_400_000),
+            ms if ms >= 3_600_000 => format!("{}h", ms / 3_600_000),
+            ms => format!("{}m", ms / 60_000),
+        };
         lines.push(format!(
-            "{}{pr}  {}  generation {}{busy}",
+            "{}{pr}  {}  {}  generation {}{busy}  {held}  used {age} ago",
             plain(&key.key),
+            plain(&key.platform),
             key.state,
             key.generation
         ));
@@ -1557,6 +1654,7 @@ pub async fn stage_workspace(
 ) -> Result<String, DepotError> {
     let internal = |e: String| DepotError::new(ErrorCode::Internal, format!("packing: {e}"));
     let exclude = config.client.exclude.clone();
+    let no_git = config.client.no_git;
     let limits = LuggageLimits {
         max_bytes: parse_bytes(&config.limits.max_luggage)?,
         ..LuggageLimits::default()
@@ -1572,6 +1670,7 @@ pub async fn stage_workspace(
             exclude: &exclude,
             limits,
             progress: None,
+            no_git,
         };
         pack(&root, &archive, &options).map(|packed| (packed, archive))
     })
@@ -1642,6 +1741,9 @@ async fn send(
     config: &DepotConfig,
     client: &dyn DepotClient,
 ) -> Result<(SubmitResponse, String), DepotError> {
+    let mut with_flag = config.clone();
+    with_flag.client.no_git |= passenger.no_git;
+    let config = &with_flag;
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &passenger.env {

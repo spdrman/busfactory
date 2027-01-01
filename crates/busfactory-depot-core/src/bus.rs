@@ -74,6 +74,10 @@ pub struct LoadReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_total_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_disk_free_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_disk_total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<GpuProbe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<Hardware>,
@@ -292,9 +296,26 @@ pub struct DiskInfo {
     pub reserved: u64,
     pub free: Option<u64>,
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_free: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_total: Option<u64>,
 }
 
 impl DiskInfo {
+    pub fn host_below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
+        let (free, total) = (self.host_free?, self.host_total?);
+        let low = free < bytes || u128::from(free) * 100 < u128::from(total) * u128::from(percent);
+        low.then(|| {
+            format!(
+                "host volume below the free-space floor: {} free of {} (floor {percent}% or {})",
+                format_bytes(free),
+                format_bytes(total),
+                format_bytes(bytes)
+            )
+        })
+    }
+
     pub fn shortfall(&self, percent: u8, bytes: u64) -> u64 {
         let (Some(free), Some(total)) = (self.free, self.total) else {
             return 0;

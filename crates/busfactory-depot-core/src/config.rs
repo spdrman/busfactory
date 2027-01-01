@@ -372,6 +372,7 @@ pub struct Client {
     pub workspace_roots: Vec<PathBuf>,
     /// Added to the built-in secret exclusions of luggage.
     pub exclude: Vec<String>,
+    pub no_git: bool,
 }
 
 impl Default for Client {
@@ -382,6 +383,7 @@ impl Default for Client {
             ca_file: None,
             workspace_roots: Vec::new(),
             exclude: Vec::new(),
+            no_git: false,
         }
     }
 }
@@ -1233,7 +1235,7 @@ impl DepotConfig {
                 }
             }
         }
-        if !self.queues.is_empty() && queues.get("default").map_or(true, |q| q.buses.is_empty()) {
+        if !self.queues.is_empty() && queues.get("default").is_none_or(|q| q.buses.is_empty()) {
             return Err(invalid(
                 "queues.default.buses names no bus: every bus is in another queue, so leave one out of them or list it under [queues.default]"
                     .into(),

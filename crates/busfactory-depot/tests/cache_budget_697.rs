@@ -13,7 +13,7 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::{ErrorCode, PassengerRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest, PassengerState};
 use docker_api::Shared;
 use rig::{request, rig_with, Rig, Trip};
 use rusqlite::Connection;
@@ -561,4 +561,114 @@ async fn every_bus_call_of_the_upkeep_has_a_timeout_706() {
     .expect("the upkeep gives up on a bus that does not answer")
     .unwrap();
     assert_eq!(copies(&rig).len(), 1);
+}
+
+fn key_rows(rig: &Rig) -> Vec<String> {
+    journal(rig)
+        .prepare("SELECT key FROM cache_keys ORDER BY key")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn expired_in_audit(rig: &Rig) -> Vec<String> {
+    rig.coordinator
+        .audit_since(0)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "cache_key_expired")
+        .map(|e| e.subject)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_key_row_goes_with_its_last_idle_copy_and_the_audit_says_so_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    rig.clock.advance(8 * DAY);
+    rig.tick().await;
+    assert!(copies(&rig).is_empty());
+    assert!(key_rows(&rig).is_empty(), "{:?}", key_rows(&rig));
+    assert_eq!(expired_in_audit(&rig), ["feature-x"]);
+}
+
+#[tokio::test]
+async fn a_key_row_with_no_copies_stays_until_it_has_been_idle_for_idle_days_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    journal(&rig)
+        .execute("DELETE FROM cache_key_buses", [])
+        .unwrap();
+    rig.clock.advance(6 * DAY);
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["feature-x"]);
+    rig.clock.advance(2 * DAY);
+    rig.tick().await;
+    assert!(key_rows(&rig).is_empty(), "{:?}", key_rows(&rig));
+}
+
+#[tokio::test]
+async fn a_key_row_with_no_copies_expires_on_a_fleet_with_no_bus_engines_945() {
+    let rig = rig_with(|_, _| {}).await;
+    journal(&rig)
+        .execute(
+            "INSERT INTO cache_keys (principal, platform, key, created_ms, last_used_ms)
+             VALUES ('local', 'amd64', 'feature-x', 0, 0)",
+            [],
+        )
+        .unwrap();
+    rig.clock.advance(8 * DAY);
+    rig.tick().await;
+    assert!(key_rows(&rig).is_empty(), "{:?}", key_rows(&rig));
+    assert_eq!(expired_in_audit(&rig), ["feature-x"]);
+}
+
+#[tokio::test]
+async fn a_key_whose_copy_could_not_be_removed_keeps_its_row_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    engine.failing.store(true, Ordering::SeqCst);
+    rig.clock.advance(8 * DAY);
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["feature-x"]);
+    assert_eq!(copies(&rig).len(), 1);
+    assert!(expired_in_audit(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_key_used_again_before_the_sweep_is_not_expired_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    rig.clock.advance(6 * DAY);
+    held(&rig, &engine, "two", "feature-x", 5000).await;
+    rig.clock.advance(6 * DAY);
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["feature-x"]);
+    assert!(expired_in_audit(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_passenger_whose_key_row_was_forgotten_under_it_still_launches_945() {
+    let (rig, _engine) = budget_rig(|_| {}).await;
+    let passenger = rig
+        .coordinator
+        .submit(
+            &person("local", true),
+            &keyed("one", "feature-x", json!({})),
+        )
+        .unwrap()
+        .ticket_id;
+    journal(&rig)
+        .execute("DELETE FROM cache_keys WHERE key = 'feature-x'", [])
+        .unwrap();
+    let first = rig.coordinator.reconcile().await;
+    let second = rig.coordinator.reconcile().await;
+    let third = rig.coordinator.reconcile().await;
+    assert!(
+        first.is_ok() && second.is_ok() && third.is_ok(),
+        "first={first:?} second={second:?} third={third:?}"
+    );
+    assert_ne!(rig.state(passenger), PassengerState::Submitted);
 }

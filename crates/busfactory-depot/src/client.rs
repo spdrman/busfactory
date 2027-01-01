@@ -249,6 +249,8 @@ impl HttpClient {
                 mem_available_bytes: None,
                 disk_free_bytes: None,
                 disk_total_bytes: None,
+                host_disk_free_bytes: None,
+                host_disk_total_bytes: None,
                 gpu,
                 hardware: None,
                 io_top: None,

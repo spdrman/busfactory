@@ -166,6 +166,7 @@ fn packed(tree: &Path) -> (LuggageManifest, Vec<u8>) {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

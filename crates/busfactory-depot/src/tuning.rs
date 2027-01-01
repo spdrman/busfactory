@@ -158,7 +158,7 @@ fn spread_text(label: &str, spread: Option<Spread>) -> String {
 
 pub fn render(days: u64, tuning: &Tuning) -> String {
     let mut text = format!("last {days} days: {} trips\n", tuning.trips);
-    text.push_str(&spread_text("queue wait", tuning.queue_wait));
+    text.push_str(&spread_text("time to placement", tuning.queue_wait));
     text.push_str(&spread_text("time to running", tuning.to_running));
     text.push_str(&spread_text("report latency", tuning.report_latency));
     for r in &tuning.recommendations {
@@ -289,6 +289,27 @@ mod tests {
                 .unwrap();
             }
         }
+    }
+
+    #[test]
+    fn tune_names_its_interval_time_to_placement_and_not_queue_wait_992() {
+        let spread = busfactory_depot_core::tuning::Spread {
+            p50: 10.0,
+            p95: 20.0,
+            max: 30.0,
+        };
+        let tuning = Tuning {
+            trips: 1,
+            queue_wait: Some(spread),
+            to_running: None,
+            report_latency: None,
+            recommendations: Vec::new(),
+            warnings: Vec::new(),
+            effects: Vec::new(),
+        };
+        let text = render(7, &tuning);
+        assert!(text.contains("time to placement: p50 10 s"), "{text}");
+        assert!(!text.contains("queue wait"), "{text}");
     }
 
     #[test]

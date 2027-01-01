@@ -367,6 +367,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
                 reserved_memory_bytes: Some(request.seat_reservation().memory_bytes),
+                last_borrower_at_ms: None,
             },
             request,
             principal: r.get(1)?,
@@ -804,6 +805,12 @@ pub fn note_cache_bus(
     now_ms: u64,
 ) -> Result<(), DepotError> {
     db.execute(
+        "INSERT OR IGNORE INTO cache_keys (principal, platform, key, created_ms, last_used_ms)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![principal, platform, key, int(now_ms)],
+    )
+    .map_err(internal)?;
+    db.execute(
         "INSERT INTO cache_key_buses (principal, platform, key, bus, volume, updated_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (principal, platform, key, bus) DO UPDATE SET
@@ -1053,6 +1060,32 @@ pub fn forget_cache_copy(
         params![principal, platform, key, bus],
     )
     .map(drop)
+    .map_err(internal)
+}
+
+pub fn forget_idle_cache_key(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    idle_before_ms: u64,
+) -> Result<bool, DepotError> {
+    db.execute(
+        "DELETE FROM cache_keys
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3
+           AND state != 'destroying'
+           AND last_used_ms < ?4
+           AND NOT EXISTS (
+               SELECT 1 FROM cache_key_buses b
+               WHERE b.principal = cache_keys.principal
+                 AND b.platform = cache_keys.platform AND b.key = cache_keys.key)
+           AND NOT EXISTS (
+               SELECT 1 FROM passengers p JOIN trips t ON t.ticket_id = p.id
+               WHERE p.principal = cache_keys.principal AND p.cache_key = cache_keys.key
+                 AND t.finished_ms IS NULL)",
+        params![principal, platform, key, int(idle_before_ms)],
+    )
+    .map(|deleted| deleted > 0)
     .map_err(internal)
 }
 

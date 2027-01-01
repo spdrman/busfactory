@@ -66,6 +66,7 @@ fn passenger(
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
         },
         request,
         principal: "local".into(),

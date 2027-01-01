@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::stats::percentile;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TripTimes {
     pub profile: String,
@@ -49,10 +51,6 @@ const MIN_GRACE_S: u64 = 300;
 const MIN_TIMEOUT_S: u64 = 60;
 const FAR_ABOVE: u64 = 10;
 
-fn nearest(sorted: &[f64], q: f64) -> f64 {
-    sorted[((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1]
-}
-
 pub fn spread(samples: &[f64]) -> Option<Spread> {
     if samples.is_empty() {
         return None;
@@ -60,8 +58,8 @@ pub fn spread(samples: &[f64]) -> Option<Spread> {
     let mut sorted = samples.to_vec();
     sorted.sort_by(f64::total_cmp);
     Some(Spread {
-        p50: nearest(&sorted, 0.50),
-        p95: nearest(&sorted, 0.95),
+        p50: percentile(&sorted, 50),
+        p95: percentile(&sorted, 95),
         max: sorted[sorted.len() - 1],
     })
 }
@@ -72,7 +70,7 @@ fn p99(samples: Vec<f64>) -> Option<f64> {
         return None;
     }
     sorted.sort_by(f64::total_cmp);
-    Some(nearest(&sorted, 0.99))
+    Some(percentile(&sorted, 99))
 }
 
 fn judge_knob(
