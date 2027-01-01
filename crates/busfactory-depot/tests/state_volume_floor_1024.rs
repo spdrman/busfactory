@@ -211,3 +211,42 @@ async fn doctor_fails_a_state_volume_under_its_floor_and_passes_one_above_it_102
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["verdict"], "ok");
 }
+
+#[tokio::test]
+async fn a_low_state_volume_does_not_lower_the_sweep_ceiling_when_the_blobs_are_on_a_roomy_volume_1024(
+) {
+    let Ok(roomy) = tempfile::Builder::new()
+        .prefix("bf1024")
+        .tempdir_in("/dev/shm")
+    else {
+        eprintln!("no second volume at /dev/shm here, so nothing is proven");
+        return;
+    };
+    let (roomy_free, roomy_total) = disk_figures(roomy.path()).unwrap();
+    let (state_free, state_total) = disk_figures(&std::env::temp_dir()).unwrap();
+    let percent = (u128::from(roomy_free) * 100 / u128::from(roomy_total)) as u8;
+    if u128::from(state_free) * 100 >= u128::from(state_total) * u128::from(percent) {
+        eprintln!("the scratch volume is roomier than /dev/shm here, so nothing is proven");
+        return;
+    }
+    let blobs = roomy.path().join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let rig = rig_with(|config, _| {
+        config.cleanup.state_dir_ceiling = "1GiB".into();
+        config.limits.disk_floor_percent = percent;
+        config.limits.disk_floor_bytes = Some("1B".into());
+        config.server.blob_dir = Some(blobs.clone());
+    })
+    .await;
+    for n in 0..4 {
+        stage(&rig, &format!("idle{n}"));
+    }
+    for _ in 0..3 {
+        rig.clock.advance(2 * HOUR_MS);
+        rig.tick().await;
+    }
+    assert_eq!(luggage_left(&rig), 4);
+    let volume = &status(&rig).await["state_volume"];
+    assert_eq!(volume["below_floor"], true, "{volume}");
+    assert_eq!(volume["ceiling_bytes"].as_u64().unwrap(), GIB, "{volume}");
+}
