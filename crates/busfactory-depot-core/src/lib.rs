@@ -23,6 +23,7 @@ pub mod lab_host;
 pub mod luggage;
 pub mod outcome;
 pub mod passenger;
+pub mod pin;
 pub mod probe;
 pub mod report;
 pub mod request;
