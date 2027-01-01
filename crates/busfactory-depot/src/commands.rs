@@ -100,7 +100,9 @@ pub fn audit_view(
     entries: Vec<crate::audit::Entry>,
     kinds: &[String],
     all: bool,
+    json: bool,
 ) -> (Vec<crate::audit::Entry>, usize) {
+    let all = all || (json && kinds.is_empty());
     let total = entries.len();
     let shown: Vec<crate::audit::Entry> = entries
         .into_iter()
@@ -152,7 +154,7 @@ fn show_audit(
         });
     match done {
         Ok(entries) => {
-            let (entries, hidden) = audit_view(entries, kinds, all);
+            let (entries, hidden) = audit_view(entries, kinds, all, json);
             let footer = format!(
                 "{hidden} job_launch and job_stop rows hidden (--all or --kind <name> shows them)"
             );
