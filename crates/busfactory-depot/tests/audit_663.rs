@@ -282,7 +282,7 @@ fn audit_is_a_depot_action_with_since_and_json() {
     use clap::Parser;
     let cli = DepotCli::try_parse_from(["depot", "audit", "--since", "1h"]).unwrap();
     match cli.action {
-        Some(Action::Audit { since }) => assert_eq!(since, "1h"),
+        Some(Action::Audit { since, .. }) => assert_eq!(since, "1h"),
         other => panic!("{other:?}"),
     }
 }
