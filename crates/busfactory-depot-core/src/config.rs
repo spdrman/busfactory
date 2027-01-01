@@ -1142,7 +1142,8 @@ impl DepotConfig {
                 )));
             }
         }
-        if self.fleet.pin_stop_margin_seconds < self.limits.report_settle_seconds {
+        if self.fleet.pins && self.fleet.pin_stop_margin_seconds < self.limits.report_settle_seconds
+        {
             return Err(invalid(format!(
                 "fleet.pin_stop_margin_seconds must be at least limits.report_settle_seconds ({}), got {}",
                 self.limits.report_settle_seconds, self.fleet.pin_stop_margin_seconds

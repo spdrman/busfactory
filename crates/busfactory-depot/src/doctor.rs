@@ -71,7 +71,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory depot audit --since 1h to see what started and stopped the coordinator, restart with busfactory depot restart --reason \"<why>\", and apply config changes with busfactory depot reload instead of restarting"),
     ("roster-config-diff", "the roster and fleet.expected_buses disagree", "busfactory doctor --depot --fix roster-config-diff=<bus> runs busfactory depot bus check-in <bus> through the coordinator for a Swarm bus the roster does not know yet; for any other difference make [fleet] expected_buses in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a bus the roster has out or in maintenance)"),
     ("config-unapplied", "the coordinator's config file was edited but not reloaded, so it still runs the old settings", "busfactory doctor --depot --fix config-unapplied has the coordinator reload its own file through its API and records it in the audit (busfactory depot reload does the same from any client with an operator token); keys listed as needing a restart take busfactory depot restart --reason \"<why>\""),
-    ("pins-off", "fleet.pins is false, so a big passenger is not protected from starvation behind smaller ones", "add pins = true under [fleet] in the coordinator's config (pin_after_seconds defaults to 3600), then busfactory depot reload"),
+    ("pins-off", "fleet.pins is false and a passenger has waited for room past fleet.pin_after_seconds, so a big passenger is not protected from starvation", "add pins = true under [fleet] in the coordinator's config (pin_after_seconds defaults to 3600), then busfactory depot reload"),
     ("buses", "a bus is not taking passengers", "busfactory depot buses for the reason per bus"),
     ("manager", "the coordinator's bus is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this bus is not a manager"),
     ("profiles", "a profile asks for more than any bus has", "edit [profiles.<name>] in the coordinator's config so each fits a bus"),
@@ -1106,6 +1106,11 @@ pub async fn examine(config: &DepotConfig) -> Report {
                                 .state_over_ceiling
                                 .map(|why| check("state ceiling", Verdict::Warn, why)),
                         );
+                        checks.extend(
+                            fleet
+                                .pins_off_while_waiting
+                                .map(|why| check("pins off", Verdict::Warn, why)),
+                        );
                     }
                     if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
                         checks.extend(unapplied_check(&answer));
@@ -1307,13 +1312,6 @@ pub async fn examine(config: &DepotConfig) -> Report {
         let mut found = check("control bus", verdict, failure);
         found.auto = control_bus(config, &seen_buses).map(Auto::Bus);
         checks.push(found);
-    }
-    if !config.fleet.pins {
-        checks.push(check(
-            "pins off",
-            Verdict::Warn,
-            "fleet.pins is false: a big passenger is not protected from starvation, set pins = true under [fleet] to pin it after fleet.pin_after_seconds (3600 by default)",
-        ));
     }
     let shape = config.profile_shape_warnings(&seen_buses);
     if !shape.is_empty() {

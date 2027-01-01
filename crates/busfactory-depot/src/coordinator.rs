@@ -2887,14 +2887,37 @@ impl Coordinator {
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.queues = match self.queue_lists() {
-            Ok((queued, running)) => QueueBlock::all(
-                &self.config(),
-                &reply.buses,
-                &queued,
-                &running,
-                status.load.as_ref(),
-                now,
-            ),
+            Ok((queued, running)) => {
+                let config = self.config();
+                let after_ms = config.pin_after_seconds().saturating_mul(1000);
+                let waits: Vec<u64> = queued
+                    .iter()
+                    .filter(|_| !config.fleet.pins)
+                    .filter(|p| {
+                        p.reason
+                            .as_deref()
+                            .is_some_and(|why| why.starts_with("number "))
+                    })
+                    .map(|p| now.saturating_sub(p.created_at_ms))
+                    .filter(|waited| *waited >= after_ms)
+                    .collect();
+                status.pins_off_while_waiting = waits.iter().max().map(|oldest| {
+                    format!(
+                        "fleet.pins is false and {} passenger(s) have waited for room for over {} s (the oldest {} s), so a big one is not protected from starvation: set pins = true under [fleet] in the coordinator's config, then busfactory depot reload",
+                        waits.len(),
+                        after_ms / 1000,
+                        oldest / 1000
+                    )
+                });
+                QueueBlock::all(
+                    &config,
+                    &reply.buses,
+                    &queued,
+                    &running,
+                    status.load.as_ref(),
+                    now,
+                )
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "could not split the queues");
                 Vec::new()
