@@ -70,10 +70,6 @@ fn fleet(config: &str, buses: &[(&str, u64)]) -> Fleet {
 }
 
 impl Fleet {
-    fn _dir_path(&self) -> &std::path::Path {
-        self.dir.path()
-    }
-
     fn submit(&self, key: &str, queue: &str, cpus: u64, seconds: u64) -> TicketId {
         let mut wanted = serde_json::json!({
             "argv": ["cargo", "test"],
@@ -426,9 +422,9 @@ async fn a_borrower_whose_command_already_ended_is_not_run_again_951() {
 #[tokio::test]
 async fn dropping_lend_to_while_a_borrower_rides_keeps_the_bench_bus_clear_951() {
     let (fleet, _on_plain, borrower) = borrowing_fleet().await;
-    let state = fleet._dir_path().join("state");
+    let state = fleet.dir.path().join("state");
     std::fs::write(
-        fleet._dir_path().join("config.toml"),
+        fleet.dir.path().join("config.toml"),
         format!(
             "[server]\nstate_dir = {state:?}\n{NOT_LENDING}\n[images.rust]\nreference = \"registry.local/depot-rust@sha256:{}\"\n",
             "a".repeat(64)
