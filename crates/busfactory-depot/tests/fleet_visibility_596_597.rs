@@ -104,12 +104,12 @@ fn busy_fleet() -> FleetStatus {
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),
-        queue_wait_ms_hour: busfactory_depot_core::stats::Spread {
+        queue_wait_spread_hour: busfactory_depot_core::stats::Spread {
             count: 3,
             p50: Some(60_000),
             p95: Some(600_000),
         },
-        queue_wait_ms_day: busfactory_depot_core::stats::Spread {
+        queue_wait_spread_day: busfactory_depot_core::stats::Spread {
             count: 9,
             p50: Some(30_000),
             p95: Some(900_000),

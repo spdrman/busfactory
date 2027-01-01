@@ -122,23 +122,16 @@ fn waited(db: &rusqlite::Connection, now: u64, day: u64) -> Result<Waited, Depot
             };
             let sample = if let Some(started) = leg.started {
                 wait(started, false)
-            } else if !leg.current {
+            } else if !leg.current || leg.gone {
                 continue;
-            } else if !leg.gone
-                && matches!(
-                    leg.state.as_str(),
-                    "staging" | "queued" | "submitted" | "pending_capacity"
-                )
-            {
-                out.still_waiting += 1;
-                wait(now, true)
-            } else if matches!(leg.state.as_str(), "cancelled" | "timed_out") {
+            } else if leg.state.parse::<PassengerState>()?.is_settled() {
                 if leg.state == "timed_out" && leg.left >= day {
                     out.expired_day += 1;
                 }
                 wait(leg.left, false)
             } else {
-                continue;
+                out.still_waiting += 1;
+                wait(now, true)
             };
             if is_first_wait {
                 out.first.push(sample);
@@ -423,8 +416,10 @@ impl Coordinator {
             observed_at_ms: now,
             queue,
             oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(ms(created))),
-            queue_wait_ms_hour: queue_hour,
-            queue_wait_ms_day: queue_day,
+            queue_wait_ms_hour: spread(first_hour.iter().map(|w| w.ms).collect()),
+            queue_wait_ms_day: spread(first_day.iter().map(|w| w.ms).collect()),
+            queue_wait_spread_hour: queue_hour,
+            queue_wait_spread_day: queue_day,
             queue_wait_p95_at_least_hour: queue_hour_open,
             queue_wait_p95_at_least_day: queue_day_open,
             queue_wait_by_profile_hour: wait_spreads_by_profile(&first_hour),

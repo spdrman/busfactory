@@ -440,8 +440,8 @@ pub fn build(
             cache_chains: queue.cache_chains.clone(),
         },
         waits: WaitReport {
-            queue_wait_ms_hour: fleet.queue_wait_ms_hour.clone(),
-            queue_wait_ms_day: fleet.queue_wait_ms_day.clone(),
+            queue_wait_ms_hour: fleet.queue_wait_spread_hour,
+            queue_wait_ms_day: fleet.queue_wait_spread_day,
             run_time_ms_hour: fleet.run_time_ms_hour.clone(),
             run_time_ms_day: fleet.run_time_ms_day.clone(),
         },

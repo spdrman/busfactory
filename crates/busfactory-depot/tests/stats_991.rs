@@ -33,7 +33,7 @@ async fn the_fleet_status_spread_keeps_its_nearest_rank_values_991() {
         fleet.finish(*id).await;
     }
     let status = fleet.coordinator.fleet_status().await;
-    let wait = &status.queue_wait_ms_hour;
+    let wait = &status.queue_wait_spread_hour;
     assert_eq!((wait.count, wait.p50, wait.p95), (5, Some(30_000), None));
     let run = &status.run_time_ms_hour;
     assert_eq!((run.count, run.p50, run.p95), (4, 20_000, 40_000));

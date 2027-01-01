@@ -225,8 +225,8 @@ fn queue_waits_and_run_times_sit_side_by_side_741() {
         p95: Some(p95),
     };
     let fleet = FleetStatus {
-        queue_wait_ms_hour: waited(1_000, 9_000),
-        queue_wait_ms_day: waited(2_000, 8_000),
+        queue_wait_spread_hour: waited(1_000, 9_000),
+        queue_wait_spread_day: waited(2_000, 8_000),
         run_time_ms_hour: spread(60_000, 90_000),
         run_time_ms_day: spread(70_000, 95_000),
         oldest_pending_age_ms: Some(12_345),

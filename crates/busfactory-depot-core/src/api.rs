@@ -501,8 +501,12 @@ pub struct FleetStatus {
     pub observed_at_ms: u64,
     pub queue: BTreeMap<String, u32>,
     pub oldest_pending_age_ms: Option<u64>,
-    pub queue_wait_ms_hour: crate::stats::Spread,
-    pub queue_wait_ms_day: crate::stats::Spread,
+    pub queue_wait_ms_hour: Spread,
+    pub queue_wait_ms_day: Spread,
+    #[serde(default)]
+    pub queue_wait_spread_hour: crate::stats::Spread,
+    #[serde(default)]
+    pub queue_wait_spread_day: crate::stats::Spread,
     #[serde(default)]
     pub queue_wait_p95_at_least_hour: bool,
     #[serde(default)]
@@ -572,8 +576,14 @@ impl FleetStatus {
             ),
             wait_line(
                 "queue wait",
-                (&self.queue_wait_ms_hour, self.queue_wait_p95_at_least_hour),
-                (&self.queue_wait_ms_day, self.queue_wait_p95_at_least_day),
+                (
+                    &self.queue_wait_spread_hour,
+                    self.queue_wait_p95_at_least_hour,
+                ),
+                (
+                    &self.queue_wait_spread_day,
+                    self.queue_wait_p95_at_least_day,
+                ),
             ),
             format!(
                 "still waiting {}, expired (24h) {}",
@@ -668,14 +678,32 @@ impl FleetStatus {
         if let Some(age) = self.oldest_pending_age_ms {
             out.push(format!("depot_oldest_pending_age_seconds {}", age / 1000));
         }
-        for (window, spread) in [
-            ("hour", &self.queue_wait_ms_hour),
-            ("day", &self.queue_wait_ms_day),
+        for (metric, window, spread) in [
+            (
+                "depot_queue_wait_seconds",
+                "hour",
+                &self.queue_wait_spread_hour,
+            ),
+            (
+                "depot_queue_wait_seconds",
+                "day",
+                &self.queue_wait_spread_day,
+            ),
+            (
+                "depot_requeue_wait_seconds",
+                "hour",
+                &self.requeue_wait_ms_hour,
+            ),
+            (
+                "depot_requeue_wait_seconds",
+                "day",
+                &self.requeue_wait_ms_day,
+            ),
         ] {
             for (quantile, ms) in [("0.5", spread.p50), ("0.95", spread.p95)] {
                 if let Some(ms) = ms {
                     out.push(format!(
-                        "depot_queue_wait_seconds{{window=\"{window}\",quantile=\"{quantile}\"}} {}",
+                        "{metric}{{window=\"{window}\",quantile=\"{quantile}\"}} {}",
                         ms / 1000
                     ));
                 }
@@ -696,6 +724,8 @@ impl FleetStatus {
             "depot_cancelled_before_start_day {}",
             self.cancelled_before_start_day
         ));
+        out.push(format!("depot_still_waiting {}", self.still_waiting));
+        out.push(format!("depot_expired_day {}", self.expired_day));
         out.push(format!("depot_stuck_removals {}", self.stuck_removals));
         if let Some(ms) = self.pass_duration_ms {
             out.push(format!(

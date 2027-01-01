@@ -25,7 +25,7 @@ async fn the_hours_p95_counts_the_passengers_still_waiting_992() {
     fleet.clock.advance(50 * MINUTE);
 
     let status = status_json(&fleet).await;
-    let hour = &status["queue_wait_ms_hour"];
+    let hour = &status["queue_wait_spread_hour"];
     assert_eq!(hour["count"], 23, "{hour}");
     assert!(hour["p95"].as_u64().unwrap() >= 50 * MINUTE, "{hour}");
     assert_eq!(status["still_waiting"], 3, "{status}");
@@ -86,7 +86,7 @@ async fn three_samples_print_the_count_and_no_percentile_992() {
     fleet.tick().await;
 
     let status = status_json(&fleet).await;
-    let hour = &status["queue_wait_ms_hour"];
+    let hour = &status["queue_wait_spread_hour"];
     assert_eq!(hour["count"], 3, "{hour}");
     assert!(hour["p50"].is_null(), "{hour}");
     assert!(hour["p95"].is_null(), "{hour}");
@@ -120,7 +120,7 @@ async fn each_profile_has_its_own_queue_wait_992() {
     );
     assert_eq!(by_profile["unit-test"]["p50"], 3_000, "{status}");
     assert!(
-        status["queue_wait_ms_hour"]["p50"].as_u64().unwrap() < MINUTE,
+        status["queue_wait_spread_hour"]["p50"].as_u64().unwrap() < MINUTE,
         "{status}"
     );
 }
