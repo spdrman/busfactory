@@ -95,6 +95,7 @@ mod tests {
                 last_log_seq: 3,
                 logs_truncated: false,
                 parcels: Vec::new(),
+                parcel_counts: Vec::new(),
                 missing_parcels: Vec::new(),
                 oom_killed: false,
                 peak_memory_bytes: None,

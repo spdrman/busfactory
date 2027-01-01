@@ -718,3 +718,106 @@ fn j588_an_extra_variable_cannot_be_overridden_by_the_passenger_env() {
     assert_eq!(code, 0);
     assert_eq!(passenger.output(), "app\n");
 }
+
+#[test]
+fn a_set_cut_at_the_cap_is_counted_per_glob_911() {
+    let passenger = Passenger::new(
+        &[
+            "sh",
+            "-c",
+            "mkdir out; i=0; while [ $i -lt 1005 ]; do echo $i > out/f$i; i=$((i+1)); done",
+        ],
+        false,
+    );
+    passenger.edit(|m| {
+        m.parcels = vec![ParcelPattern {
+            glob: "out/**".into(),
+            required: false,
+        }]
+    });
+    let (code, report) = passenger.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.parcels.len(), 1000);
+    let sent = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        sent["parcel_counts"],
+        serde_json::json!([{"glob": "out/**", "matched": 1005, "kept": 1000}]),
+        "{}",
+        sent["parcel_counts"]
+    );
+}
+
+#[test]
+fn a_glob_that_matched_nothing_is_counted_and_said_in_the_report_911() {
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![ParcelPattern {
+            glob: "out/**".into(),
+            required: false,
+        }]
+    });
+    let (code, report) = passenger.run();
+    assert_eq!(code, 0);
+    assert!(report.parcels.is_empty());
+    let sent = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        sent["parcel_counts"],
+        serde_json::json!([{"glob": "out/**", "matched": 0, "kept": 0}]),
+        "{sent}"
+    );
+    assert!(
+        report
+            .collection_error
+            .as_deref()
+            .is_some_and(|e| e.contains("out/**")),
+        "{:?}",
+        report.collection_error
+    );
+}
+
+#[test]
+fn a_missing_required_parcel_next_to_an_empty_optional_one_stays_a_command_failure_911() {
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![
+            ParcelPattern {
+                glob: "need/**".into(),
+                required: true,
+            },
+            ParcelPattern {
+                glob: "opt/**".into(),
+                required: false,
+            },
+        ]
+    });
+    let (code, report) = passenger.run();
+    assert_eq!(code, 0);
+    let outcome = report.outcome();
+    assert_eq!(
+        outcome.outcome,
+        OutcomeKind::CommandFailed,
+        "{outcome:?} {:?}",
+        report.collection_error
+    );
+    assert_eq!(outcome.error_code, Some(ErrorCode::ParcelMissing));
+}
+
+#[test]
+fn a_glob_that_kept_everything_adds_no_warning_911() {
+    let passenger = Passenger::new(&["sh", "-c", "mkdir out; echo x > out/a"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![ParcelPattern {
+            glob: "out/**".into(),
+            required: false,
+        }]
+    });
+    let (code, report) = passenger.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.collection_error, None);
+    let sent = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        sent["parcel_counts"],
+        serde_json::json!([{"glob": "out/**", "matched": 1, "kept": 1}]),
+        "{sent}"
+    );
+}

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    BusesResponse, ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    BusesResponse, ListQuery, LogPage, ParcelCount, ParcelList, SubmitResponse, WaitManyResponse,
+    WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_depot_core::bus::{BusLoad, DiskInfo, LoadReport};
 use busfactory_depot_core::client::DepotClient;
@@ -553,6 +553,9 @@ async fn act(
         }
         Action::Parcels(ParcelsAction::List { passenger }) => {
             let list = client.parcels(passenger).await?;
+            for line in count_lines(&list.counts) {
+                eprintln!("depot: {line}");
+            }
             if json {
                 say_json(&list);
             } else {
@@ -576,7 +579,10 @@ async fn act(
             output,
             parcels: wanted,
         }) => {
-            let all = client.parcels(passenger).await?.parcels;
+            let ParcelList {
+                parcels: all,
+                counts,
+            } = client.parcels(passenger).await?;
             if let Some(id) = wanted.iter().find(|id| all.iter().all(|a| &a.id != *id)) {
                 return Err(DepotError::new(
                     ErrorCode::NotFound,
@@ -600,10 +606,16 @@ async fn act(
                     "path": path,
                 }));
             }
+            for line in count_lines(&counts) {
+                eprintln!("depot: {line}");
+            }
             if json {
-                say_json(&serde_json::json!({ "fetched": fetched }));
+                say_json(&serde_json::json!({ "fetched": fetched, "counts": counts }));
             } else if fetched.is_empty() {
                 eprintln!("depot: passenger {passenger} saved no parcels");
+            }
+            if counts.iter().any(|c| c.kept < c.matched) {
+                return Ok(exit::INFRASTRUCTURE);
             }
         }
         Action::Retry {
@@ -1505,6 +1517,25 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
         ));
     }
     lines
+}
+
+fn count_lines(counts: &[ParcelCount]) -> Vec<String> {
+    counts
+        .iter()
+        .filter_map(|c| {
+            let glob = plain(&c.glob);
+            if c.kept < c.matched {
+                Some(format!(
+                    "{glob} matched {} files and only {} were kept",
+                    c.matched, c.kept
+                ))
+            } else if c.matched == 0 {
+                Some(format!("{glob} matched no files"))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn describe(passenger: &PassengerStatus) {

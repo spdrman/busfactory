@@ -401,6 +401,7 @@ async fn a_borrower_whose_command_already_ended_is_not_run_again_951() {
         last_log_seq: 0,
         logs_truncated: false,
         parcels: Vec::new(),
+        parcel_counts: Vec::new(),
         missing_parcels: Vec::new(),
         oom_killed: false,
         peak_memory_bytes: None,
