@@ -197,7 +197,7 @@ pub struct ProfileQueue {
     pub oldest_wait_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueResponse {
     pub queued: u32,
     pub outstanding: u32,
@@ -216,6 +216,8 @@ pub struct QueueResponse {
     pub slow_pass: Option<crate::slow_pass::SlowPass>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_chains: Vec<CacheChain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<crate::stats::Load>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -338,6 +340,7 @@ impl QueueResponse {
             slow_passes: None,
             slow_pass: None,
             cache_chains,
+            load: None,
         }
     }
 
@@ -505,7 +508,7 @@ pub struct BusUse {
     pub driver: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FleetStatus {
     pub observed_at_ms: u64,
     pub queue: BTreeMap<String, u32>,
@@ -551,6 +554,18 @@ pub struct FleetStatus {
     pub buses: Vec<BusUse>,
     #[serde(default)]
     pub report_fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<crate::stats::Load>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SeriesResponse {
+    pub window: String,
+    pub step_ms: u64,
+    pub observed_at_ms: u64,
+    pub queue: Option<String>,
+    pub points: Vec<crate::stats::Bucket>,
+    pub buses: BTreeMap<String, Vec<crate::stats::BusPoint>>,
 }
 
 impl FleetStatus {

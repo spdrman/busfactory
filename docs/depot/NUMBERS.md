@@ -1,6 +1,6 @@
 # Depot numbers
 
-One definition for every number the depot reports. The code that computes them is `crates/busfactory-depot-core/src/stats.rs`. P13 (#993) and P14 (#994) make `depot status`, `depot queue`, `depot report`, `--json`, the MCP reply and the screen carry the same `Load`; until they land nothing outside core carries it. A docs test (`crates/busfactory-depot-core/tests/stats_991.rs`) fails when a field of `Load` or of a series point has no row in the first table.
+One definition for every number the depot reports. The code that computes them is `crates/busfactory-depot-core/src/stats.rs`. The sampler in the coordinator (`crates/busfactory-depot/src/coordinator/series.rs`, P13 #993) folds the journal once a minute and caches one `Load`; `GET /v1/series` serves the buckets behind it, `FleetStatus.load` and `QueueResponse.load` carry that one value, and `depot status`, `depot queue`, `depot report`, the MCP reply and the screen print it through P14 (#994). A docs test (`crates/busfactory-depot-core/tests/stats_991.rs`) fails when a field of `Load` or of a series point has no row in the first table.
 
 Counting rules:
 
@@ -15,7 +15,7 @@ Counting rules:
 
 | field | unit | definition | window | floor |
 |---|---|---|---|---|
-| `state` | word | ok, busy, overloaded or held. Overloaded when clear_ms stays above the threshold (3600 seconds, a parameter of the gate; its config key is reserved below) for 15 minutes or a passenger expired in the last hour; back down only after 15 minutes under half of it. Busy above a quarter of it. Held when everything queued waits by rule. | 15 minutes each way | none |
+| `state` | word | ok, busy, overloaded or held. Overloaded when clear_ms stays above the threshold (`fleet.overload_clear_seconds`, 3600 by default, above 0 and below `limits.queue_timeout_seconds`; where the queue timeout is shorter than two hours and the key is not set, half the timeout) for 15 minutes or a passenger expired in the last hour; back down only after 15 minutes under half of it. Busy above a quarter of it. Held when everything queued waits by rule. | 15 minutes each way | none |
 | `clear_ms` | ms | Passengers waiting for room divided by service_rate_per_hour. Absent when there is no service rate. | tick | needs a service rate |
 | `accepted_per_hour` | rate | Passengers accepted per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
 | `finished_per_hour` | rate | Passengers finished per hour, with the events and the window it used. | 15, 30, then 60 minutes | 20 events |
@@ -30,6 +30,8 @@ Counting rules:
 | `running` | passengers | In the system with a trip started and not ended. | tick | none |
 | `waiting_for_room` | passengers | Queued and waiting for a bus to have room. | tick | none |
 | `waiting_by_rule` | passengers | Queued and waiting by rule: a cache key chain, a backoff, a paused bus, one at a time on the bench bus, the queue cap. | tick | none |
+| `oldest_pending_age_ms` | ms | How long the oldest passenger still waiting for a first or later start has been waiting, in the fleet or in one queue. The per-queue number #970 calls oldest_wait_ms is this one. | tick | none |
+| `queue_wait_ms_day` | ms | Accepted to first start over the last day, in the fleet or in one queue, with the floors of queue_wait_ms. | day | 5 samples for a p50, 20 for a p95 |
 | `queue_wait_ms` | ms | Accepted to first start, once per passenger, the still waiting (their wait so far) and the expired included. `depot status` sends it twice: as queue_wait_spread_hour and queue_wait_spread_day with the floors, and under the old keys queue_wait_ms_hour and queue_wait_ms_day as plain numbers for older clients (nearest rank with no floor, 0 when empty). Per profile in queue_wait_by_profile_hour and queue_wait_by_profile_day. A p95 that lands on a passenger still waiting prints as "at least". p50, p95 and the count of samples. | hour or day | 5 samples for a p50, 20 for a p95 |
 | `requeue_wait_ms` | ms | The wait of a later trip of a passenger: its trip created to its start, or to now while it waits. In `depot status` as requeue_wait_ms_hour and requeue_wait_ms_day, apart from queue_wait_ms. | hour or day | 5 samples for a p50, 20 for a p95 |
 | `still_waiting` | passengers | Passengers whose current trip waits in the queue now, counted in queue_wait_ms and requeue_wait_ms with their wait so far. | tick | none |
@@ -49,6 +51,16 @@ Counting rules:
 | `requeued` | trips | Trips ended by a retry, an auto retry, a reclaim or a pin stop. Never an arrival and never a finish. | bucket | none |
 | `last` | passengers | A level at the end of the bucket. When buckets fold, the last bucket value. | bucket | none |
 | `max` | passengers | The larger of a level at the start and at the end of the bucket. When buckets fold, the largest. | bucket | none |
+| `partial` | flag | True when the bucket overlaps a coordinator outage (the `outage:` rows in the journal's `meta`), or, for a bus point, when the coordinator did not sample that bus in every minute of it (after a restart the levels it held in memory are gone). Counts in a partial bucket come from the journal and stay right. When buckets fold, true if any was. | bucket | none |
+| `queues` | map | One `Load` per queue, by queue name, inside the fleet's `Load`. A passenger is in the fleet's numbers once and in one queue's, so a bus lent to another queue is counted once in the fleet total. Absent when empty. | tick | none |
+| `reserved_cpu_millis` | millicpus | A bus's reserved cpu at the tick, last and largest, from what the dispatch pass holds. No call goes to the bus. | bucket | none |
+| `measured_cpu_busy_pct` | percent | A bus's measured cpu busy share at the tick, last and largest, from its last load report. 0 when the bus reports none. | bucket | none |
+| `window` | word | The span a series covers: 1h (60 points of 1 minute), 6h (72 of 5 minutes) or 24h (96 of 15 minutes). | request | none |
+| `step_ms` | ms | The width of one point of a series. Counts are added across the minutes a point folds, levels keep the last and the largest. | window | none |
+| `observed_at_ms` | ms | When the coordinator answered, in epoch milliseconds. | request | none |
+| `queue` | word | The queue a series is for, or absent for the whole fleet. | request | none |
+| `points` | buckets | The buckets of a series, oldest first, ending at the last whole minute the tick folded. | window | none |
+| `buses` | map | Per bus, one point for each point of the series: reserved and measured levels, partial where the tick did not sample that bus. | window | none |
 
 ## Reserved names
 
@@ -56,10 +68,9 @@ These name things that do not exist yet. They are written down so later issues u
 
 | field | unit | definition | window | floor | brought by |
 |---|---|---|---|---|---|
-| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. | 7 days | 20 samples | P13 (#993) |
-| `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events | P13 (#993) |
-| `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P13 (#993) |
-| `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none | P13 (#993) |
-| `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples | P13 (#993) |
+| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. The column exists since journal version 102 and stays empty until P4 (#981) writes it. | 7 days | 20 samples | P4 (#981) |
+| `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events | P10 (#989) |
+| `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P10 (#989) |
+| `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none | P10 (#989) |
+| `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples | P10 (#989) |
 | `seats` | passengers | How many passengers the fleet ran at once while something waited for room, p50 and p95, with busy minutes and busy periods. | 7 days | not enough data under the floors | P10 (#989) |
-| `fleet.overload_clear_seconds` | seconds | The config key for the overload threshold, 3600 by default. | config | none | P13 (#993) |
