@@ -29,7 +29,6 @@ impl Bench {
         let bin = root.path().join("bin");
         let log = root.path().join("log");
         let grand = root.path().join("grand");
-        fs::create_dir_all(root.path().join("tmp")).unwrap();
         fs::write(root.path().join("free"), "40").unwrap();
         tool(
             &bin,
@@ -52,7 +51,9 @@ impl Bench {
             &bin,
             "git",
             &format!(
-                "case \"$*\" in\n  *refs/tags/*) [ -e {tag} ] && exit 0; exit 1 ;;\n  *--short*) [ -e {nogit} ] && exit 1; echo abc123def456 ;;\nesac\n",
+                "case \"$*\" in\n  *ls-remote*) [ -e {offline} ] && exit 128; [ -e {remote} ] && printf 'abc\trefs/tags/v0.4.4-rc3\n'; exit 0 ;;\n  *refs/tags/*) [ -e {tag} ] && exit 0; exit 1 ;;\n  *--short*) [ -e {nogit} ] && exit 1; echo abc123def456 ;;\nesac\n",
+                offline = root.path().join("offline").display(),
+                remote = root.path().join("remote-tag").display(),
                 tag = root.path().join("tag").display(),
                 nogit = root.path().join("nogit").display()
             ),
@@ -62,7 +63,7 @@ impl Bench {
 
     fn building() -> Self {
         Self::new(
-            "echo \"cargo $* commit=$BUSFACTORY_COMMIT tag=$BUSFACTORY_TAG target=$CARGO_TARGET_DIR home=$CARGO_HOME\" >> {LOG}\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf '#!/bin/sh\\necho \"busfactory 0.4.2 (tag $BUSFACTORY_TAG, commit abc123def456)\"\\n' > \"$CARGO_TARGET_DIR/release/busfactory\"\nchmod 755 \"$CARGO_TARGET_DIR/release/busfactory\"\n",
+            "echo \"cargo $* commit=$BUSFACTORY_COMMIT tag=$BUSFACTORY_TAG target=$CARGO_TARGET_DIR home=$CARGO_HOME tmp=$TMPDIR\" >> {LOG}\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf '#!/bin/sh\\necho \"busfactory 0.4.2 (tag $BUSFACTORY_TAG, commit abc123def456)\"\\n' > \"$CARGO_TARGET_DIR/release/busfactory\"\nchmod 755 \"$CARGO_TARGET_DIR/release/busfactory\"\n",
         )
     }
 
@@ -80,7 +81,7 @@ impl Bench {
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.path("bin").display()),
             )
-            .env("TMPDIR", self.path("tmp"))
+            .env("BUSFACTORY_MAC_LOCK", self.path("lock"))
             .env("CARGO_TARGET_DIR", self.path("target"))
             .env("CARGO_HOME", self.path("cargo-home"))
             .env("BUSFACTORY_MAC_FREE_PERCENT_FILE", self.path("free"))
@@ -313,7 +314,7 @@ fn a_terminated_script_takes_the_whole_build_and_its_lock_with_it_916() {
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(143));
     assert!(gone(bench.grandchild()), "the build outlived the script");
-    assert!(!bench.path("tmp/busfactory-macos-client.lock").exists());
+    assert!(!bench.path("lock").exists());
 }
 
 #[test]
@@ -333,7 +334,7 @@ fn cargo_does_not_start_with_the_interrupt_signal_ignored_916() {
 #[test]
 fn a_second_build_is_refused_while_the_first_holds_the_lock_916() {
     let bench = Bench::building();
-    let lock = bench.path("tmp/busfactory-macos-client.lock");
+    let lock = bench.path("lock");
     fs::create_dir_all(&lock).unwrap();
     fs::write(lock.join("pid"), std::process::id().to_string()).unwrap();
     let out = bench.run(&[]);
@@ -346,7 +347,7 @@ fn a_second_build_is_refused_while_the_first_holds_the_lock_916() {
 #[test]
 fn a_lock_left_by_a_dead_build_is_taken_over_and_released_916() {
     let bench = Bench::building();
-    let lock = bench.path("tmp/busfactory-macos-client.lock");
+    let lock = bench.path("lock");
     fs::create_dir_all(&lock).unwrap();
     fs::write(lock.join("pid"), "4194301").unwrap();
     let out = bench.run(&[]);
@@ -358,7 +359,7 @@ fn a_lock_left_by_a_dead_build_is_taken_over_and_released_916() {
 fn it_releases_the_lock_after_a_failed_build_916() {
     let bench = Bench::new("exit 101\n");
     bench.run(&[]);
-    assert!(!bench.path("tmp/busfactory-macos-client.lock").exists());
+    assert!(!bench.path("lock").exists());
 }
 
 #[test]
@@ -370,6 +371,7 @@ fn it_writes_only_under_the_allowed_roots_916() {
         ("out", vec![]),
         ("target", vec![("CARGO_TARGET_DIR", elsewhere)]),
         ("home", vec![("CARGO_HOME", elsewhere)]),
+        ("lock", vec![("BUSFACTORY_MAC_LOCK", elsewhere)]),
     ];
     for (name, env) in cases {
         let bench = Bench::building();
@@ -383,6 +385,9 @@ fn it_writes_only_under_the_allowed_roots_916() {
         env.push(("BUSFACTORY_MAC_WRITE_ROOTS", roots.as_str()));
         let out = bench.run_args(&[out_dir.as_str(), VERSION], &env);
         assert_eq!(out.status.code(), Some(2), "{name}: {}", said(&out));
+        if name == "home" {
+            assert!(said(&out).contains("unset"), "{}", said(&out));
+        }
         assert_eq!(bench.log(), "", "{name}");
     }
 }
@@ -457,4 +462,72 @@ fn deploy_md_documents_the_command_the_install_sequence_and_the_fallback_916() {
     assert!(section.contains("ln \"$B\" \"$B.superseded.$n\""));
     assert!(section.contains("mv -f \"$B.new\" \"$B\""));
     assert!(!section.contains("copy it over the client yourself"));
+}
+
+#[test]
+fn the_lock_never_lands_in_the_system_temp_folder_916() {
+    let bench = Bench::building();
+    let out = bench.run(&[("TMPDIR", bench.path("var-folders").to_str().unwrap())]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(!bench.path("var-folders").exists(), "{}", said(&out));
+}
+
+#[test]
+fn the_build_gets_a_temp_folder_under_the_out_dir_916() {
+    let bench = Bench::building();
+    let out = bench.run(&[("TMPDIR", bench.path("var-folders").to_str().unwrap())]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let expected = bench.path("out/tmp");
+    assert!(
+        bench.log().contains(&format!("tmp={}", expected.display())),
+        "{}",
+        bench.log()
+    );
+    assert!(expected.is_dir());
+}
+
+#[test]
+fn an_empty_pid_file_counts_as_a_held_lock_916() {
+    let bench = Bench::building();
+    let lock = bench.path("lock");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("pid"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(6), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+    assert!(lock.exists());
+}
+
+#[test]
+fn a_version_tagged_on_the_remote_is_refused_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("remote-tag"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(7), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+}
+
+#[test]
+fn an_unreachable_remote_does_not_stop_the_build_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("offline"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+}
+
+#[test]
+fn deploy_md_says_where_the_lock_and_temp_files_go_and_to_unset_cargo_home_916() {
+    let text = fs::read_to_string(format!("{ROOT}/docs/depot/DEPLOY.md")).unwrap();
+    let section = text
+        .split("### The macOS client of busfactory")
+        .nth(1)
+        .unwrap()
+        .split("### The macOS client of Rigyard")
+        .next()
+        .unwrap();
+    assert!(section.contains("BUSFACTORY_MAC_LOCK"));
+    assert!(section.contains("<out dir>/tmp"));
+    assert!(section.contains("unset it"));
+    assert!(section.contains("git ls-remote"));
+    assert!(!section.contains("TMPDIR:-/tmp"));
 }
