@@ -88,6 +88,7 @@ fn request() -> PassengerRequest {
 
 fn status() -> PassengerStatus {
     PassengerStatus {
+        git_repo: None,
         id: ticket_id(),
         state: PassengerState::Failed,
         reason: None,

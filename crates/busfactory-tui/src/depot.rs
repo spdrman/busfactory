@@ -100,16 +100,18 @@ pub enum Column {
     State,
     Duration,
     Bus,
+    Repo,
     Resources,
     Command,
 }
 
 impl Column {
-    pub const ALL: [Column; 6] = [
+    pub const ALL: [Column; 7] = [
         Self::Passenger,
         Self::State,
         Self::Duration,
         Self::Bus,
+        Self::Repo,
         Self::Resources,
         Self::Command,
     ];
@@ -120,6 +122,7 @@ impl Column {
             Self::State => "state",
             Self::Duration => "dur",
             Self::Bus => "bus",
+            Self::Repo => "repo",
             Self::Resources => "cpu/memory",
             Self::Command => "command",
         }
@@ -385,6 +388,7 @@ impl Depot {
                     (None, None) => Ordering::Equal,
                 },
                 Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
+                Column::Repo => directed(a.git_repo.cmp(&b.git_repo)),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
                         (
@@ -1102,21 +1106,22 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
-    let (dur_w, bus_w, res_w, state_w) = match width {
-        100.. => (6, 12, 12, 17),
-        70.. => (6, 12, 0, 17),
-        _ => (0, 7, 0, 15),
+    let (dur_w, bus_w, res_w, state_w, repo_w) = match width {
+        100.. => (6, 12, 12, 17, 20),
+        70.. => (6, 12, 0, 17, 0),
+        _ => (0, 7, 0, 15, 0),
     };
     let widths = [
         (Column::Passenger, 10),
         (Column::State, state_w),
         (Column::Duration, dur_w),
         (Column::Bus, bus_w),
+        (Column::Repo, repo_w),
         (Column::Resources, res_w),
         (Column::Command, 0),
     ];
     let columns =
-        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 8], styles: [Style; 8]| {
             let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
             for (column, w) in widths {
                 let at = Column::ALL.iter().position(|c| *c == column).unwrap_or(0) + 1;
@@ -1135,7 +1140,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             _ => c.heading().to_owned(),
         })
         .collect();
-    let mut styles = [dim; 7];
+    let mut styles = [dim; 8];
     for (i, c) in Column::ALL.iter().enumerate() {
         if d.sort.is_some_and(|(s, _)| s == *c) {
             styles[i + 1] = fg.add_modifier(Modifier::BOLD);
@@ -1149,7 +1154,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         buf,
         row,
         [
-            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5],
+            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5], &named[6],
         ],
         styles,
     );
@@ -1252,20 +1257,30 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         );
         let argv = j.request.argv.join(" ");
         let full_command = clean(&argv, 4000);
+        let repo = clean(j.git_repo.as_deref().unwrap_or(""), 32);
         let mut command = clean(&argv, 200);
         if res_w > 0 {
             if let Some(reason) = &j.reason {
                 command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
             }
         }
-        let mut styles = [fg; 7];
+        let mut styles = [fg; 8];
         styles[2] = Style::new().fg(state_colour(j.state, th));
         let before = body.cuts.len();
         columns(
             body,
             buf,
             row,
-            [mark, &id, j.state.as_str(), &ran, &bus, &res, &command],
+            [
+                mark,
+                &id,
+                j.state.as_str(),
+                &ran,
+                &bus,
+                &repo,
+                &res,
+                &command,
+            ],
             styles,
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {

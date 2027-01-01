@@ -27,6 +27,13 @@ pub trait DepotClient: Send + Sync {
     ) -> Result<StageResponse, DepotError>;
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError>;
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        _git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
+        self.submit(request).await
+    }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError>;
 

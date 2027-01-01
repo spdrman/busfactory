@@ -530,3 +530,47 @@ impl PassengerRequest {
         }
     }
 }
+
+pub const GIT_REPO_HEADER: &str = "x-busfactory-repo";
+
+pub fn is_git_repo(name: &str) -> bool {
+    name.len() <= 100
+        && name.split('/').count() <= 2
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+}
+
+pub fn repo_from_remote(url: &str) -> Option<String> {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url.split_once(':')?.1,
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut parts = path.rsplit('/');
+    let name = parts.next()?;
+    let owner = parts.next()?;
+    let repo = format!("{owner}/{name}");
+    is_git_repo(&repo).then_some(repo)
+}
+
+pub fn git_repo_of(root: &std::path::Path) -> Option<String> {
+    let remote = std::process::Command::new("git")
+        .args(["config", "--get", "remote.origin.url"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    remote.as_deref().and_then(repo_from_remote).or_else(|| {
+        root.file_name()?
+            .to_str()
+            .filter(|name| is_git_repo(name))
+            .map(str::to_owned)
+    })
+}

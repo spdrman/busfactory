@@ -158,13 +158,16 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
     ALTER TABLE passengers ADD COLUMN submit_group TEXT;
 ",
+    "
+    ALTER TABLE passengers ADD COLUMN git_repo TEXT;
+",
 ];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
-    j.queue
+    j.queue, j.git_repo
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -355,6 +358,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
         .and_then(|text| serde_json::from_str(&text).ok());
     Ok(Record {
         passenger: PassengerStatus {
+            git_repo: r.get(19)?,
             id: r.get::<_, String>(0)?.parse().map_err(bad)?,
             state,
             reason: r.get(7)?,

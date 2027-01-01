@@ -1682,6 +1682,15 @@ impl Coordinator {
         who: &Principal,
         request: &PassengerRequest,
     ) -> Result<SubmitResponse, DepotError> {
+        self.submit_from(who, request, None)
+    }
+
+    pub fn submit_from(
+        &self,
+        who: &Principal,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         // One connection behind one lock: look up and insert cannot interleave with another submit.
         let mut db = lock(&self.db);
         // Before admission, so a repeat still finds its passenger after the fleet's rules changed.
@@ -1844,8 +1853,8 @@ impl Coordinator {
         let mut stored = request.clone();
         stored.queue = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1854,6 +1863,7 @@ impl Coordinator {
                 int(self.clock.now_ms()),
                 request.cache_key,
                 queue,
+                git_repo,
             ],
         )
         .map_err(internal)?;
