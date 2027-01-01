@@ -837,6 +837,10 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
     }
 }
 
+fn registry_check(_plan: Result<&crate::registry_prune::Plan, &str>) -> Check {
+    check("registry", Verdict::Ok, "")
+}
+
 fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Check> {
     let mut buses: Vec<&str> = reapable.iter().map(|r| r.bus.as_str()).collect();
     buses.sort_unstable();
@@ -2348,6 +2352,32 @@ mod tests {
             checks[1].detail
         );
         assert!(reapable_checks(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_registry_row_shows_its_size_and_what_the_config_does_not_need_1026() {
+        let gib = 1u64 << 30;
+        let plan = |total: u64, kept: u64| crate::registry_prune::Plan {
+            drop: Vec::new(),
+            total_bytes: total * gib,
+            kept_bytes: kept * gib,
+        };
+        let big = registry_check(Ok(&plan(16, 10)));
+        assert_eq!(big.id, "registry-unused");
+        assert_eq!(big.verdict, Verdict::Warn);
+        assert!(big.detail.contains("16.0 GiB"), "{}", big.detail);
+        assert!(big.detail.contains("6.0 GiB"), "{}", big.detail);
+        assert!(
+            big.fix.contains("busfactory depot registry prune"),
+            "{}",
+            big.fix
+        );
+        let small = registry_check(Ok(&plan(16, 15)));
+        assert_eq!(small.verdict, Verdict::Ok);
+        assert!(small.detail.contains("1.0 GiB"), "{}", small.detail);
+        let unread = registry_check(Err("connection refused"));
+        assert_eq!(unread.verdict, Verdict::Warn);
+        assert!(unread.detail.contains("connection refused"));
     }
 
     fn changes(changed: &[&str], restart_needed: &[&str]) -> crate::restart::ConfigChanges {
