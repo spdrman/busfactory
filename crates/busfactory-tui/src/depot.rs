@@ -1112,10 +1112,20 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
-    let (dur_w, bus_w, res_w, state_w, queue_w) = match width {
-        100.. => (6, 12, 12, 17, 10),
-        70.. => (6, 12, 0, 17, 7),
-        _ => (0, 7, 0, 15, 0),
+    let (dur_w, bus_w, res_w, state_w) = match width {
+        100.. => (6, 12, 12, 17),
+        70.. => (6, 12, 0, 17),
+        _ => (0, 7, 0, 15),
+    };
+    let longest_number = list
+        .iter()
+        .filter_map(|j| j.queue_number())
+        .map(|n| n.to_string().len())
+        .max();
+    let queue_w: u16 = match (width, longest_number) {
+        (100.., _) => 10,
+        (70.., Some(longest)) => longest.clamp(5, 7) as u16,
+        _ => 0,
     };
     let widths = [
         (Column::Passenger, 10),
@@ -1268,17 +1278,9 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         if let (true, Some(reason)) = (res_w > 0, &wait) {
             command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
         }
-        let queue = j.queue_number().map_or_else(
-            || "-".to_owned(),
-            |n| {
-                if grouped {
-                    let room = usize::from(queue_w).saturating_sub(n.to_string().len() + 1);
-                    format!("{} {n}", clip(j.queue_name(), room))
-                } else {
-                    n.to_string()
-                }
-            },
-        );
+        let queue = j
+            .queue_number()
+            .map_or_else(|| "-".to_owned(), |n| n.to_string());
         let mut styles = [fg; 8];
         styles[2] = Style::new().fg(state_colour(j.state, th));
         let before = body.cuts.len();

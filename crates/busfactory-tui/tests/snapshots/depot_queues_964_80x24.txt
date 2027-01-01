@@ -9,11 +9,11 @@
   │   nas            ready      ?/8cpu    ?/16GiB rsvd                       │
   │   colima         ready      ?/8cpu    ?/16GiB rsvd                       │
   │ > passengers  sort: newest  show: all                                    │
-  │   passenger  state             queue   dur    bus          command       │
+  │   passenger  state             dur    bus          command               │
   │   queue default  1 waiting  2 running  oldest 5m  on mars, nas           │
-  │ > 00000095   queued            -       -      -            cargo test    │
-  │   00000094   running           -       5m55s  mars         cargo test    │
-  │   00000093   running           -       6m55s  nas          cargo test    │
+  │ > 00000095   queued            -      -            cargo test            │
+  │   00000094   running           5m55s  mars         cargo test            │
+  │   00000093   running           6m55s  nas          cargo test            │
   │   queue arm64  1 waiting  0 running  oldest 1m                           │
 ┌ │                                                                          │─┐
 │ │ 00000095 created 5m ago, started -, finished -                           │ │

@@ -9,12 +9,12 @@
   │   nas            ready      ?/8cpu    ?/16GiB rsvd                       │
   │   mercury        down       0.001/8c… 0GiB/16GiB rsvd                    │
   │ > passengers  sort: newest  show: all                                    │
-  │   passenger  state             queue   dur    bus          command       │
-  │ > 00000005   pending_capacity  -       -      -            cargo test -… │
-  │   00000004   running           -       1h35m  mars         cargo build … │
-  │   00000003   outcome_unknown   -       1h36m  nas          make e2e      │
-  │   00000002   failed            -       1m00s  mars         cargo clippy  │
-  │   00000001   succeeded         -       1m00s  nas          cargo fmt --… │
+  │   passenger  state             dur    bus          command               │
+  │ > 00000005   pending_capacity  -      -            cargo test --workspa… │
+  │   00000004   running           1h35m  mars         cargo build --release │
+  │   00000003   outcome_unknown   1h36m  nas          make e2e              │
+  │   00000002   failed            1m00s  mars         cargo clippy          │
+  │   00000001   succeeded         1m00s  nas          cargo fmt --check     │
 ┌ │                                                                          │─┐
 │ │ 00000005 created 1h ago, started -, finished -                           │ │
 │ │ reason: no bus has 2 cpu free                                            │ │
