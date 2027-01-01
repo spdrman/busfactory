@@ -277,6 +277,7 @@ fn runner_protocol_and_luggage() {
             last_log_seq: 1,
             logs_truncated: false,
             parcels: vec![parcel()],
+            parcel_counts: Vec::new(),
             missing_parcels: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,

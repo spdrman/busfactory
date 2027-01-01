@@ -208,6 +208,7 @@ fn a_driver_builds_its_own_worktree_and_reads_the_result() {
                     size: built.len() as u64,
                     sha256: sha256.clone(),
                 }],
+                parcel_counts: Vec::new(),
                 missing_parcels: Vec::new(),
                 oom_killed: false,
                 peak_memory_bytes: None,

@@ -68,6 +68,7 @@ fn packed(dir: &Path, tree: &Path) -> (busfactory_depot_core::luggage::LuggageMa
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

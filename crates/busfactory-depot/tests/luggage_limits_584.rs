@@ -70,6 +70,7 @@ async fn a_full_staging_queue_names_the_limit_and_its_value() {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();
@@ -119,6 +120,7 @@ async fn the_coordinator_names_the_size_and_the_limit_when_an_upload_runs_over()
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();
