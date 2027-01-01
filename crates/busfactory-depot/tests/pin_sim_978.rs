@@ -1,8 +1,6 @@
 #[path = "common/pin_fleet_978.rs"]
 mod rig;
 
-use std::sync::OnceLock;
-
 use busfactory_depot_core::bus::Arch;
 use busfactory_depot_core::PassengerState;
 use rig::{fleet, request};
@@ -396,22 +394,22 @@ struct Today {
 }
 
 const TODAY_BUSY: Today = Today {
-    finished_per_hour: [0.0; 3],
-    finished_cpu_h_per_hour: [0.0; 3],
-    small_wait_p50_minutes: [0.0; 3],
-    big_finished_per_hour: [0.0; 3],
+    finished_per_hour: [45.4, 43.3, 45.1],
+    finished_cpu_h_per_hour: [20.38, 16.15, 17.57],
+    small_wait_p50_minutes: [38.5, 15.9, 19.5],
+    big_finished_per_hour: [7.0 / 7.0, 4.0 / 7.0, 2.0 / 7.0],
 };
 const TODAY_STEADY: Today = Today {
-    finished_per_hour: [0.0; 3],
-    finished_cpu_h_per_hour: [0.0; 3],
-    small_wait_p50_minutes: [0.0; 3],
-    big_finished_per_hour: [0.0; 3],
+    finished_per_hour: [37.4, 32.3, 36.6],
+    finished_cpu_h_per_hour: [13.92, 13.71, 19.55],
+    small_wait_p50_minutes: [0.0, 0.0, 19.6],
+    big_finished_per_hour: [2.0 / 7.0, 4.0 / 7.0, 8.0 / 7.0],
 };
 const TODAY_SATURATED: Today = Today {
     finished_per_hour: [58.4, 47.1, 51.0],
-    finished_cpu_h_per_hour: [0.0; 3],
+    finished_cpu_h_per_hour: [20.35, 19.39, 18.79],
     small_wait_p50_minutes: [61.1, 96.6, 117.8],
-    big_finished_per_hour: [0.0; 3],
+    big_finished_per_hour: [0.0, 5.0 / 7.0, 4.0 / 7.0],
 };
 
 fn holds_against_today(all: &[Stats], today: &Today, label: &str) {

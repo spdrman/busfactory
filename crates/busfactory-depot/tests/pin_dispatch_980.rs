@@ -41,6 +41,7 @@ async fn a_passenger_gets_a_pin_only_after_thirty_minutes_of_waiting_for_room_98
     fleet.tick().await;
     assert_eq!(fleet.pinned(big).len(), 1, "pinned at 30 minutes");
     let late = fleet.send(request("late", Arch::Amd64, 6, 7200));
+    fleet.advance_seconds(1);
     let ends_first = fleet.send(request("ends-first", Arch::Amd64, 6, 600));
     fleet.tick().await;
     assert_eq!(fleet.state(late), PassengerState::Queued);
@@ -130,7 +131,16 @@ async fn a_disk_group_of_two_buses_shares_its_heavy_slots_under_one_pin_980() {
     );
     fleet.advance_seconds(1700);
     fleet.finish(first).await;
-    assert_eq!(fleet.state(head), PassengerState::Running);
+    assert_eq!(
+        fleet.state(head),
+        PassengerState::Running,
+        "head {:?} small {:?} first {:?} pins {:?} {:?}",
+        fleet.status(head).reason,
+        fleet.status(small).reason,
+        fleet.status(first).placement,
+        fleet.audited("pin_set"),
+        fleet.audited("pin_moved")
+    );
 }
 
 async fn holders_then_two_pinned(a_timeout: u64) -> (Fleet, TicketId, TicketId, [TicketId; 2]) {

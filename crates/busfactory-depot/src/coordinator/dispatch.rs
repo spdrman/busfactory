@@ -1,32 +1,417 @@
+use busfactory_depot_core::pin::{self, Holder, Start};
+
 use super::*;
 
-impl Coordinator {
-    pub(super) async fn dispatch(&self, buses: &[BusInfo]) -> Result<(), DepotError> {
-        struct Bus {
-            id: String,
-            name: String,
-            info: BusInfo,
-            exclusive: Vec<String>,
-            gpus: u32,
-            gpus_free: u32,
-            gpu_fault: Option<String>,
-            platform: Platform,
-            total: ResourceRequest,
-            free: ResourceRequest,
-            held: Vec<(ResourceRequest, u64)>,
-            disk_free: Option<u64>,
-            load: Option<BusLoad>,
-            barrier: Option<(u64, ResourceRequest)>,
-            disk_key: String,
-            disk_slots: Option<u32>,
-            disk_group: Option<String>,
-            awaiting_reading: bool,
-            passengers: u32,
-            mem_available: Option<u64>,
-            gaps: u64,
+const HEADROOM_HOLD_MS: u64 = 600_000;
+
+struct Bus {
+    id: String,
+    name: String,
+    info: BusInfo,
+    exclusive: Vec<String>,
+    gpus: u32,
+    gpus_free: u32,
+    gpu_fault: Option<String>,
+    platform: Platform,
+    total: ResourceRequest,
+    free: ResourceRequest,
+    disk_free: Option<u64>,
+    load: Option<BusLoad>,
+    disk_key: String,
+    disk_slots: Option<u32>,
+    disk_group: Option<String>,
+    awaiting_reading: bool,
+    passengers: u32,
+    mem_available: Option<u64>,
+    gaps: u64,
+    parked: bool,
+    capacity: Vec<u64>,
+}
+
+#[derive(Clone)]
+struct Pin {
+    passenger: TicketId,
+    set_at: u64,
+    first_start: Option<i64>,
+    start: Option<i64>,
+    slipped: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Pins {
+    by_bus: BTreeMap<String, Pin>,
+    gone_since: HashMap<String, u64>,
+}
+
+impl Pins {
+    pub(super) fn bounded(&self, passenger: TicketId) -> bool {
+        self.by_bus
+            .values()
+            .any(|p| p.passenger == passenger && p.start.is_some())
+    }
+}
+
+#[derive(Clone)]
+struct Load {
+    cpu: u64,
+    memory: u64,
+    gpus: u64,
+    disk: u64,
+    heavy: u64,
+}
+
+impl Load {
+    fn new(request: &PassengerRequest, want: ResourceRequest, heavy: bool) -> Self {
+        Self {
+            cpu: want.nano_cpus,
+            memory: want.memory_bytes,
+            gpus: u64::from(request.gpus),
+            disk: request.disk_bytes.unwrap_or(0),
+            heavy: u64::from(heavy),
         }
+    }
+
+    fn vector(&self, here: bool, group: bool) -> Vec<u64> {
+        match (here, group) {
+            (true, _) => vec![self.cpu, self.memory, self.gpus, self.disk, self.heavy, 1],
+            (false, true) => vec![0, 0, 0, 0, self.heavy, 1],
+            (false, false) => vec![0, 0, 0, 0, 0, 1],
+        }
+    }
+}
+
+struct Occupant {
+    load: Load,
+    bus: Option<String>,
+    disk_key: Option<String>,
+    hard_end: i64,
+}
+
+struct Starved {
+    id: TicketId,
+    created: u64,
+    load: Load,
+    can_hold: Vec<usize>,
+}
+
+struct Pinned {
+    seat: usize,
+    passenger: TicketId,
+    short: String,
+    start: Option<Start>,
+    spare: Vec<u64>,
+    drained: bool,
+}
+
+type Events = Vec<(&'static str, String, serde_json::Value)>;
+
+fn ms(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX / 4)
+}
+
+fn hhmm(at_ms: i64) -> String {
+    audit::utc(u64::try_from(at_ms).unwrap_or(0))[11..16].to_string()
+}
+
+fn start_on(
+    slots: &[Bus],
+    occupants: &[Occupant],
+    seat: usize,
+    want: &[u64],
+    now: i64,
+) -> Option<Start> {
+    let holders: Vec<Holder> = occupants
+        .iter()
+        .map(|o| Holder {
+            want: o.load.vector(
+                o.bus.as_deref() == Some(slots[seat].id.as_str()),
+                o.disk_key.as_deref() == Some(slots[seat].disk_key.as_str()),
+            ),
+            hard_end: Some(o.hard_end),
+            expected_end: None,
+        })
+        .collect();
+    pin::guaranteed_start(&slots[seat].capacity, &holders, want, now)
+}
+
+fn boarding_spares(
+    pinned: &[Pinned],
+    slots: &[Bus],
+    seat: usize,
+    load: &Load,
+    own: TicketId,
+    hard_end: i64,
+) -> Result<Vec<(usize, Vec<u64>)>, usize> {
+    let mut changed = Vec::new();
+    let own_bus = pinned
+        .iter()
+        .any(|held| held.passenger == own && held.seat == seat);
+    for (q, held) in pinned.iter().enumerate() {
+        if held.passenger == own || (own_bus && held.passenger > own) {
+            continue;
+        }
+        let want = load.vector(
+            seat == held.seat,
+            slots[seat].disk_key == slots[held.seat].disk_key,
+        );
+        let mut spare = held.spare.clone();
+        match &held.start {
+            Some(start) => {
+                pin::boarding(start.at, &mut spare, &want, hard_end, None, 0).ok_or(q)?;
+            }
+            None if held.drained => {
+                if want.iter().zip(&spare).any(|(w, s)| w > s) {
+                    return Err(q);
+                }
+                for (s, w) in spare.iter_mut().zip(&want) {
+                    *s -= w;
+                }
+            }
+            None => continue,
+        }
+        if spare != held.spare {
+            changed.push((q, spare));
+        }
+    }
+    Ok(changed)
+}
+
+fn pinned_of(
+    pins: &Pins,
+    slots: &[Bus],
+    occupants: &[Occupant],
+    loads: &[(TicketId, Load)],
+    now_ms: u64,
+    drain_ms: u64,
+) -> Vec<Pinned> {
+    pins.by_bus
+        .iter()
+        .filter_map(|(bus, pin)| {
+            let seat = slots.iter().position(|n| n.id == *bus)?;
+            let load = &loads.iter().find(|(id, _)| *id == pin.passenger)?.1;
+            let want = load.vector(true, true);
+            let start = start_on(slots, occupants, seat, &want, ms(now_ms));
+            let spare = match &start {
+                Some(s) => s.spare.clone(),
+                None => slots[seat]
+                    .capacity
+                    .iter()
+                    .zip(&want)
+                    .map(|(c, w)| c.saturating_sub(*w))
+                    .collect(),
+            };
+            Some(Pinned {
+                seat,
+                passenger: pin.passenger,
+                short: pin.passenger.to_string()[..8].to_string(),
+                drained: start.is_none() && now_ms.saturating_sub(pin.set_at) >= drain_ms,
+                start,
+                spare,
+            })
+        })
+        .collect()
+}
+
+fn assign(
+    pins: &mut Pins,
+    starved: &[Starved],
+    slots: &[Bus],
+    occupants: &[Occupant],
+    now_ms: u64,
+    after_ms: u64,
+    gain: i64,
+) -> Events {
+    let mut events = Vec::new();
+    let mut order: Vec<&Starved> = starved
+        .iter()
+        .filter(|s| now_ms.saturating_sub(s.created) >= after_ms)
+        .collect();
+    order.sort_by_key(|s| s.created);
+    for s in order {
+        if pins.by_bus.values().any(|p| p.passenger == s.id) {
+            continue;
+        }
+        let free: Vec<usize> = s
+            .can_hold
+            .iter()
+            .copied()
+            .filter(|b| !pins.by_bus.contains_key(&slots[*b].id))
+            .collect();
+        let want = s.load.vector(true, true);
+        let options: Vec<(usize, Start)> = free
+            .iter()
+            .filter_map(|&b| {
+                start_on(slots, occupants, b, &want, ms(now_ms)).map(|start| (b, start))
+            })
+            .collect();
+        let chosen = pin::choose_bus(&options, None, gain)
+            .map(|b| {
+                let at = options.iter().find(|(o, _)| *o == b).map(|(_, st)| st.at);
+                (b, at)
+            })
+            .or_else(|| free.first().map(|&b| (b, None)));
+        let Some((seat, at)) = chosen else {
+            continue;
+        };
+        let bus = slots[seat].id.clone();
+        pins.by_bus.insert(
+            bus.clone(),
+            Pin {
+                passenger: s.id,
+                set_at: now_ms,
+                first_start: at,
+                start: at,
+                slipped: false,
+            },
+        );
+        events.push((
+            "pin_set",
+            bus.clone(),
+            serde_json::json!({"passenger": s.id.to_string(), "bus": bus, "start_at_ms": at}),
+        ));
+    }
+    events
+}
+
+fn rebalance(
+    pins: &mut Pins,
+    starved: &[Starved],
+    slots: &[Bus],
+    occupants: &[Occupant],
+    now_ms: u64,
+    gain: i64,
+) -> Events {
+    let mut events = Vec::new();
+    let held: Vec<(String, TicketId)> = pins
+        .by_bus
+        .iter()
+        .map(|(bus, pin)| (bus.clone(), pin.passenger))
+        .collect();
+    for (bus, id) in held {
+        let Some(s) = starved.iter().find(|s| s.id == id) else {
+            continue;
+        };
+        let Some(current) = slots.iter().position(|n| n.id == bus) else {
+            continue;
+        };
+        let want = s.load.vector(true, true);
+        let options: Vec<(usize, Start)> = s
+            .can_hold
+            .iter()
+            .copied()
+            .filter(|b| *b == current || !pins.by_bus.contains_key(&slots[*b].id))
+            .filter_map(|b| {
+                start_on(slots, occupants, b, &want, ms(now_ms)).map(|start| (b, start))
+            })
+            .collect();
+        let staying = options
+            .iter()
+            .any(|(b, _)| *b == current)
+            .then_some(current);
+        let Some(better) = pin::choose_bus(&options, staying, gain).filter(|b| *b != current)
+        else {
+            continue;
+        };
+        let at = options
+            .iter()
+            .find(|(b, _)| *b == better)
+            .map(|(_, st)| st.at);
+        let Some(mut moved) = pins.by_bus.remove(&bus) else {
+            continue;
+        };
+        moved.start = at;
+        moved.first_start = moved.first_start.zip(at).map(|(a, b)| a.min(b)).or(at);
+        let to = slots[better].id.clone();
+        pins.by_bus.insert(to.clone(), moved);
+        events.push((
+            "pin_moved",
+            to.clone(),
+            serde_json::json!({"passenger": id.to_string(), "from": bus, "to": to, "start_at_ms": at}),
+        ));
+    }
+    events
+}
+
+fn refresh(
+    pins: &mut Pins,
+    starved: &[Starved],
+    slots: &[Bus],
+    occupants: &[Occupant],
+    now_ms: u64,
+    slack: i64,
+) -> Events {
+    let mut events = Vec::new();
+    for (bus, pin) in pins.by_bus.iter_mut() {
+        let (Some(s), Some(seat)) = (
+            starved.iter().find(|s| s.id == pin.passenger),
+            slots.iter().position(|n| n.id == *bus),
+        ) else {
+            continue;
+        };
+        let start = start_on(
+            slots,
+            occupants,
+            seat,
+            &s.load.vector(true, true),
+            ms(now_ms),
+        );
+        pin.start = start.as_ref().map(|st| st.at);
+        match (pin.first_start, pin.start) {
+            (None, Some(at)) => pin.first_start = Some(at),
+            (Some(first), Some(at)) if at > first + slack && !pin.slipped => {
+                pin.slipped = true;
+                events.push((
+                    "pin_slip",
+                    bus.clone(),
+                    serde_json::json!({"passenger": pin.passenger.to_string(), "bus": bus, "first_start_at_ms": first, "start_at_ms": at}),
+                ));
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+impl Coordinator {
+    fn pin_load(&self, passenger: &PassengerStatus, heavy: bool, now: u64) -> Load {
+        let gap = busfactory_depot_core::headroom::gap(&passenger.request);
+        let held_too_long =
+            gap > 0 && now.saturating_sub(passenger.created_at_ms) >= HEADROOM_HOLD_MS;
+        let want = if held_too_long {
+            passenger.request.resources
+        } else {
+            passenger.request.seat_reservation()
+        };
+        Load::new(&passenger.request, want, heavy)
+    }
+
+    fn can_hold(
+        &self,
+        slots: &[Bus],
+        queues: &BTreeMap<String, Queue>,
+        passenger: &PassengerStatus,
+    ) -> Vec<usize> {
+        let asked = asked_labels(queues, passenger.queue_name(), &passenger.request.requires);
+        let arches = passenger.request.arches();
+        let want = passenger.request.seat_reservation();
+        slots
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| {
+                n.info.serves(queues, passenger.queue_name())
+                    && arches.contains(&n.platform.arch)
+                    && asked.iter().all(|r| n.info.carries(r))
+                    && n.exclusive.iter().all(|e| asked.contains(e))
+                    && self.bus_lacks(&n.id, &passenger.request).is_none()
+                    && passenger.request.gpus <= n.gpus
+                    && want.fits(&n.total)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub(super) async fn dispatch(&self, buses: &[BusInfo]) -> Result<(), DepotError> {
         const DISK_SETTLE_MS: u64 = 10_000;
-        const HEADROOM_HOLD_MS: u64 = 600_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
             nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
             memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
@@ -47,8 +432,10 @@ impl Coordinator {
             )
         };
         if queued.is_empty() {
+            lock(&self.pins).by_bus.clear();
             return Ok(());
         }
+        let queued_ids: HashSet<TicketId> = queued.iter().map(|r| r.passenger.id).collect();
         if let Some(why) = self.degraded() {
             tracing::debug!("{why}");
             return Ok(());
@@ -70,6 +457,7 @@ impl Coordinator {
         });
         self.release_backed_off(&mut queued)?;
         if queued.is_empty() {
+            lock(&self.pins).by_bus.clear();
             return Ok(());
         }
         let queues = self.config().queues();
@@ -152,18 +540,6 @@ impl Coordinator {
             }
         }
         let mut lent: Vec<(TicketId, String, String)> = Vec::new();
-        let grace = self.runner_grace_seconds();
-        let ends = |passenger: &PassengerStatus| {
-            let limit = passenger
-                .request
-                .execution_timeout_seconds
-                .saturating_add(grace);
-            passenger
-                .trip
-                .started_at_ms
-                .unwrap_or(now)
-                .saturating_add(limit.saturating_mul(1000))
-        };
         let held_back: Vec<String> = buses
             .iter()
             .filter(|w| w.eligible)
@@ -189,34 +565,18 @@ impl Coordinator {
         let mut heavy_used = self.heavy_in_use(&placed, buses);
         let mut slots: Vec<Bus> = buses
             .iter()
-            .filter(|w| {
-                w.eligible
-                    && w.availability == Availability::Ready
-                    && self
-                        .pressure_held(
-                            w.load.as_ref(),
-                            w.hardware.as_ref().and_then(Hardware::threads),
-                        )
-                        .is_none()
-            })
-            .filter(|w| {
-                lock(&self.cooling)
-                    .get(&w.id)
-                    .is_none_or(|until| *until <= now)
-            })
+            .filter(|w| w.eligible && w.availability == Availability::Ready)
             .map(|w| {
                 let here: Vec<&PassengerStatus> = placed
                     .iter()
                     .map(|r| &r.passenger)
                     .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
                     .collect();
-                let held: Vec<(ResourceRequest, u64)> = here
+                let journalled = here
                     .iter()
-                    .map(|passenger| (passenger.request.seat_reservation(), ends(passenger)))
-                    .collect();
-                let journalled = held
-                    .iter()
-                    .fold(ResourceRequest::default(), |sum, (r, _)| plus(sum, *r));
+                    .fold(ResourceRequest::default(), |sum, passenger| {
+                        plus(sum, passenger.request.seat_reservation())
+                    });
                 let seen_by_swarm = here
                     .iter()
                     .filter(|passenger| {
@@ -236,7 +596,31 @@ impl Coordinator {
                             .get(&w.id)
                             .is_some_and(|(_, at)| *at <= placed_at.saturating_add(DISK_SETTLE_MS))
                     });
+                let parked = self
+                    .pressure_held(
+                        w.load.as_ref(),
+                        w.hardware.as_ref().and_then(Hardware::threads),
+                    )
+                    .is_some()
+                    || lock(&self.cooling)
+                        .get(&w.id)
+                        .is_some_and(|until| *until > now);
+                let unbounded = 1u64 << 60;
+                let capacity = vec![
+                    w.total.nano_cpus.saturating_sub(outside.nano_cpus),
+                    w.total.memory_bytes.saturating_sub(outside.memory_bytes),
+                    if w.gpus.unhealthy.is_some() {
+                        0
+                    } else {
+                        u64::from(w.gpus.total)
+                    },
+                    w.disk.and_then(|d| d.budget).unwrap_or(unbounded),
+                    disk_slots.map_or(unbounded, u64::from),
+                    u64::from(self.config().fleet.max_outstanding_services),
+                ];
                 Bus {
+                    parked,
+                    capacity,
                     passengers: here.len() as u32,
                     mem_available: self.memory_available(&w.id),
                     gaps: here
@@ -265,12 +649,10 @@ impl Coordinator {
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
-                    held,
                     disk_free: w
                         .disk
                         .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
                     load: w.load,
-                    barrier: None,
                 }
             })
             .collect();
@@ -286,7 +668,6 @@ impl Coordinator {
         };
         let mut outstanding = placed.len();
         let mut waiting = 0;
-        let mut barrier_open = true;
         let keys_of = |passenger: &PassengerStatus| -> Vec<(String, &'static str, String)> {
             passenger
                 .request
@@ -324,6 +705,171 @@ impl Coordinator {
             arch_share::Tally::default()
         };
         let mut made_whole: Vec<TicketId> = Vec::new();
+        let config = self.config();
+        let pins_on = config.fleet.pins;
+        let after_ms = config.fleet.pin_after_seconds.saturating_mul(1000);
+        let drain_ms = config.fleet.pin_drain_after_seconds.saturating_mul(1000);
+        let gone_ms = config.fleet.pin_bus_gone_seconds.saturating_mul(1000);
+        let gain = ms(config.fleet.pin_move_gain_seconds.saturating_mul(1000));
+        let margin_ms = ms(config.fleet.pin_stop_margin_seconds.saturating_mul(1000));
+        let start_ms = ms(config.limits.start_timeout_seconds.saturating_mul(1000));
+        let hard_end = |passenger: &PassengerStatus, started: Option<u64>, placed_at: u64| {
+            pin::hard_end(
+                started.map(ms),
+                ms(placed_at),
+                start_ms,
+                ms(passenger
+                    .request
+                    .execution_timeout_seconds
+                    .saturating_mul(1000)),
+                margin_ms,
+            )
+        };
+        let mut occupants: Vec<Occupant> = placed
+            .iter()
+            .map(|Record { passenger, .. }| {
+                let bus = passenger.trip.bus_id.clone();
+                let disk_key = bus
+                    .as_deref()
+                    .and_then(|id| buses.iter().find(|w| w.id == id))
+                    .map(|w| self.disk_seat(w).0);
+                Occupant {
+                    load: Load::new(
+                        &passenger.request,
+                        passenger.request.seat_reservation(),
+                        self.is_heavy(&passenger.request),
+                    ),
+                    bus,
+                    disk_key,
+                    hard_end: hard_end(
+                        passenger,
+                        passenger.trip.started_at_ms,
+                        passenger.updated_at_ms,
+                    ),
+                }
+            })
+            .collect();
+        let mut pinning = lock(&self.pins).clone();
+        let mut events: Events = Vec::new();
+        let mut starved: Vec<Starved> = Vec::new();
+        if !pins_on {
+            pinning.by_bus.clear();
+        }
+        if pins_on {
+            let placed_ids: HashSet<TicketId> = placed.iter().map(|r| r.passenger.id).collect();
+            let present: HashSet<&str> = buses.iter().map(|w| w.id.as_str()).collect();
+            pinning
+                .gone_since
+                .retain(|bus, _| !present.contains(bus.as_str()));
+            for bus in pinning.by_bus.keys() {
+                if !present.contains(bus.as_str()) {
+                    pinning.gone_since.entry(bus.clone()).or_insert(now);
+                }
+            }
+            let dropped: Vec<(String, TicketId, &'static str)> = pinning
+                .by_bus
+                .iter()
+                .filter_map(|(bus, pin)| {
+                    let why = if placed_ids.contains(&pin.passenger) {
+                        ""
+                    } else if !queued_ids.contains(&pin.passenger) {
+                        "no longer queued"
+                    } else if slots.iter().any(|n| n.id == *bus) {
+                        return None;
+                    } else if present.contains(bus.as_str()) {
+                        "its bus is not ready"
+                    } else if pinning
+                        .gone_since
+                        .get(bus)
+                        .is_some_and(|since| now.saturating_sub(*since) >= gone_ms)
+                    {
+                        "its bus is gone"
+                    } else {
+                        return None;
+                    };
+                    Some((bus.clone(), pin.passenger, why))
+                })
+                .collect();
+            for (bus, passenger, why) in dropped {
+                pinning.by_bus.remove(&bus);
+                if !why.is_empty() {
+                    events.push((
+                        "pin_released",
+                        bus.clone(),
+                        serde_json::json!({"passenger": passenger.to_string(), "bus": bus, "why": why}),
+                    ));
+                }
+            }
+            let waiting: Vec<Starved> = queued
+                .iter()
+                .filter(|r| {
+                    now.saturating_sub(r.passenger.created_at_ms) >= after_ms
+                        && r.passenger
+                            .reason
+                            .as_deref()
+                            .is_none_or(|why| why.starts_with("number "))
+                        && !pinning
+                            .by_bus
+                            .values()
+                            .any(|p| p.passenger == r.passenger.id)
+                })
+                .filter_map(|r| {
+                    let can_hold: Vec<usize> = self
+                        .can_hold(&slots, &queues, &r.passenger)
+                        .into_iter()
+                        .filter(|b| {
+                            borrowers.get(&slots[*b].id).copied().unwrap_or(0) == 0
+                                && clear_at
+                                    .get(&slots[*b].id)
+                                    .is_none_or(|until| *until <= now)
+                        })
+                        .collect();
+                    let load =
+                        self.pin_load(&r.passenger, self.is_heavy(&r.passenger.request), now);
+                    let want = ResourceRequest {
+                        nano_cpus: load.cpu,
+                        memory_bytes: load.memory,
+                    };
+                    let fits_now = can_hold.iter().any(|b| {
+                        let n = &slots[*b];
+                        !n.parked && want.fits(&n.free) && r.passenger.request.gpus <= n.gpus_free
+                    });
+                    (!can_hold.is_empty() && !fits_now).then_some(Starved {
+                        id: r.passenger.id,
+                        created: r.passenger.created_at_ms,
+                        load,
+                        can_hold,
+                    })
+                })
+                .collect();
+            events.extend(assign(
+                &mut pinning,
+                &waiting,
+                &slots,
+                &occupants,
+                now,
+                after_ms,
+                gain,
+            ));
+        }
+        let loads: Vec<(TicketId, Load)> = queued
+            .iter()
+            .filter(|r| {
+                pinning
+                    .by_bus
+                    .values()
+                    .any(|p| p.passenger == r.passenger.id)
+            })
+            .map(|r| {
+                (
+                    r.passenger.id,
+                    self.pin_load(&r.passenger, self.is_heavy(&r.passenger.request), now),
+                )
+            })
+            .collect();
+        let mut pinned = pinned_of(&pinning, &slots, &occupants, &loads, now, drain_ms);
+        let pinned_ids: HashSet<TicketId> = pinned.iter().map(|p| p.passenger).collect();
+        queued.sort_by_key(|r| !pinned_ids.contains(&r.passenger.id));
         for Record { mut passenger, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self
                 .readers
@@ -478,7 +1024,7 @@ impl Coordinator {
             };
             let bus_full =
                 |n: &Bus| queue.max_running_per_bus > 0 && on_bus(n) >= queue.max_running_per_bus;
-            let ends_at = ends(&passenger);
+            let boarder_end = hard_end(&passenger, None, now);
             let disk = passenger.request.disk_bytes;
             let disk_short = |n: &Bus| disk.zip(n.disk_free).filter(|(d, free)| d > free);
             let heavy = self.is_heavy(&passenger.request);
@@ -528,12 +1074,16 @@ impl Coordinator {
             }
             holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
             holders.retain(|holder| {
-                slots.iter().find(|n| n.id == *holder).is_none_or(|n| {
-                    arches.contains(&n.platform.arch)
-                        && carries(n)
-                        && gpus <= n.gpus
-                        && want.fits(&n.total)
-                })
+                slots
+                    .iter()
+                    .filter(|n| !n.parked)
+                    .find(|n| n.id == *holder)
+                    .is_none_or(|n| {
+                        arches.contains(&n.platform.arch)
+                            && carries(n)
+                            && gpus <= n.gpus
+                            && want.fits(&n.total)
+                    })
             });
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
@@ -542,7 +1092,9 @@ impl Coordinator {
                 slots
                     .iter()
                     .enumerate()
-                    .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
+                    .filter(|(_, n)| {
+                        !n.parked && outstanding < ceiling && arches.contains(&n.platform.arch)
+                    })
                     .filter(|(_, n)| {
                         if borrowing {
                             lendable(n)
@@ -557,9 +1109,16 @@ impl Coordinator {
                     .filter(|(_, n)| disk_wait(n).is_none())
                     .filter(|(_, n)| unreported_wait(n).is_none())
                     .filter(|(_, n)| overcommit_wait(n, gap).is_none())
-                    .filter(|(_, n)| {
-                        n.barrier
-                            .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
+                    .filter(|(i, _)| {
+                        boarding_spares(
+                            &pinned,
+                            &slots,
+                            *i,
+                            &Load::new(&passenger.request, want, heavy),
+                            passenger.id,
+                            boarder_end,
+                        )
+                        .is_ok()
                     })
                     .min_by_key(|(_, n)| {
                         (
@@ -589,7 +1148,7 @@ impl Coordinator {
             };
             let holder_waited_for = holders
                 .iter()
-                .find(|h| slots.iter().any(|n| n.id == **h))
+                .find(|h| slots.iter().any(|n| !n.parked && n.id == **h))
                 .filter(|_| {
                     let young = now.saturating_sub(passenger.created_at_ms)
                         < self.config().cache.affinity_wait_seconds * 1000;
@@ -603,45 +1162,32 @@ impl Coordinator {
                 let held_by_cap = queue.max_running_per_bus > 0
                     && (pick(want, gap, false, false).is_some()
                         || held_too_long && pick(whole, 0, false, false).is_some());
-                if barrier_open && !held_by_cap {
-                    barrier_open = false;
-                    let shadows: Vec<Option<(u64, ResourceRequest)>> = slots
-                        .iter()
-                        .map(|n| {
-                            if !arches.contains(&n.platform.arch)
-                                || !carries(n)
-                                || gpus > n.gpus
-                                || !want.fits(&n.total)
-                            {
-                                return None;
-                            }
-                            let want = if held_too_long && whole.fits(&n.total) {
-                                whole
-                            } else {
-                                want
-                            };
-                            let mut held = n.held.clone();
-                            held.sort_by_key(|(_, end)| *end);
-                            let mut free = n.free;
-                            held.into_iter().find_map(|(r, end)| {
-                                free = plus(free, r);
-                                want.fits(&free).then(|| (end, minus(free, want)))
-                            })
-                        })
-                        .collect();
-                    let soonest = shadows
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, s)| s.map(|s| (i, s)))
-                        .min_by_key(|(_, (end, _))| *end);
-                    if let Some((i, barrier)) = soonest {
-                        slots[i].barrier = Some(barrier);
-                    }
+                let can_hold: Vec<usize> = if pins_on {
+                    self.can_hold(&slots, &queues, &passenger)
+                        .into_iter()
+                        .filter(|b| clearing(&slots[*b]).is_none())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let waits_for_room =
+                    !held_by_cap && holder_waited_for.is_none() && !can_hold.is_empty();
+                if waits_for_room {
+                    starved.push(Starved {
+                        id: passenger.id,
+                        created: passenger.created_at_ms,
+                        load: self.pin_load(&passenger, heavy, now),
+                        can_hold,
+                    });
                 }
                 waiting += 1;
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a bus");
-                for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
+                for (ni, n) in slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| !n.parked && arches.contains(&n.platform.arch))
+                {
                     let missing: Vec<&str> = requires
                         .iter()
                         .filter(|r| !n.info.carries(r))
@@ -718,6 +1264,31 @@ impl Coordinator {
                     if !short.is_empty() {
                         reason.push_str(&format!("; {}: {}", n.name, short.join(", ")));
                     }
+                    if let Err(q) = boarding_spares(
+                        &pinned,
+                        &slots,
+                        ni,
+                        &Load::new(&passenger.request, want, heavy),
+                        passenger.id,
+                        boarder_end,
+                    ) {
+                        let head = &pinned[q];
+                        let phrase = match &head.start {
+                            Some(start) => format!(
+                                "; would still be on {} when {} starts at {}",
+                                slots[head.seat].name,
+                                head.short,
+                                hhmm(start.at)
+                            ),
+                            None => format!(
+                                "; leaves room on {} for {}, which has no start time yet",
+                                slots[head.seat].name, head.short
+                            ),
+                        };
+                        if !reason.contains(&phrase) {
+                            reason.push_str(&phrase);
+                        }
+                    }
                     if !passenger.request.alternatives.is_empty() && !want.fits(&n.total) {
                         reason.push_str(&format!(
                             "; {} can never hold it (it has {} cpu and {} in total)",
@@ -762,6 +1333,16 @@ impl Coordinator {
                         passenger.request.cache_key.as_deref().unwrap_or_default()
                     ));
                 }
+                if pins_on
+                    && waits_for_room
+                    && !pinned.iter().any(|p| p.passenger == passenger.id)
+                    && now.saturating_sub(passenger.created_at_ms) < after_ms
+                {
+                    reason.push_str(&format!(
+                        "; gets a pin at {} if it still waits",
+                        hhmm(ms(passenger.created_at_ms.saturating_add(after_ms)))
+                    ));
+                }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
@@ -794,6 +1375,35 @@ impl Coordinator {
             if let Some((_, lender)) = lenders.iter().find(|(id, _)| *id == slots[i].id) {
                 lent.push((passenger.id, slots[i].id.clone(), (*lender).to_string()));
             }
+            let boarded = Load::new(&passenger.request, want, heavy);
+            if let Ok(changed) =
+                boarding_spares(&pinned, &slots, i, &boarded, passenger.id, boarder_end)
+            {
+                for (q, spare) in changed {
+                    pinned[q].spare = spare;
+                }
+            }
+            if let Some(head) = pinned
+                .iter()
+                .find(|p| p.seat == i && p.passenger != passenger.id)
+            {
+                let how = match &head.start {
+                    Some(start) if boarder_end <= start.at => "ends before",
+                    Some(_) => "fits beside",
+                    None => "no start time yet",
+                };
+                events.push((
+                    "boarded_ahead",
+                    slots[i].id.clone(),
+                    serde_json::json!({"passenger": passenger.id.to_string(), "bus": slots[i].id, "pinned": head.passenger.to_string(), "how": how}),
+                ));
+            }
+            occupants.push(Occupant {
+                load: boarded,
+                bus: Some(slots[i].id.clone()),
+                disk_key: Some(slots[i].disk_key.clone()),
+                hard_end: boarder_end,
+            });
             let bus = &mut slots[i];
             bus.free = minus(bus.free, want);
             bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
@@ -809,12 +1419,6 @@ impl Coordinator {
                 bus.awaiting_reading = bus.load.is_some();
                 lock(&self.disk_placed).insert(bus.id.clone(), now);
             }
-            if let Some((shadow, spare)) = &mut bus.barrier {
-                if ends_at > *shadow {
-                    *spare = minus(*spare, want);
-                }
-            }
-            bus.held.push((want, ends_at));
             outstanding += 1;
             for key in keys_of(&passenger) {
                 key_holder.insert(key, passenger.id);
@@ -832,7 +1436,63 @@ impl Coordinator {
             }
             places.push((passenger, bus.id.clone()));
         }
+        if pins_on {
+            let placed_now: HashSet<TicketId> = places.iter().map(|(p, _)| p.id).collect();
+            let waiting_now: HashSet<TicketId> = starved.iter().map(|s| s.id).collect();
+            let dropped: Vec<(String, TicketId, bool)> = pinning
+                .by_bus
+                .iter()
+                .filter_map(|(bus, pin)| {
+                    if placed_now.contains(&pin.passenger) {
+                        Some((bus.clone(), pin.passenger, false))
+                    } else if !waiting_now.contains(&pin.passenger) {
+                        Some((bus.clone(), pin.passenger, true))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (bus, passenger, waited) in dropped {
+                pinning.by_bus.remove(&bus);
+                if waited {
+                    events.push((
+                        "pin_released",
+                        bus.clone(),
+                        serde_json::json!({"passenger": passenger.to_string(), "bus": bus, "why": "no longer waiting for room"}),
+                    ));
+                }
+            }
+            events.extend(rebalance(
+                &mut pinning,
+                &starved,
+                &slots,
+                &occupants,
+                now,
+                gain,
+            ));
+            events.extend(assign(
+                &mut pinning,
+                &starved,
+                &slots,
+                &occupants,
+                now,
+                after_ms,
+                gain,
+            ));
+            events.extend(refresh(
+                &mut pinning,
+                &starved,
+                &slots,
+                &occupants,
+                now,
+                margin_ms,
+            ));
+        }
+        *lock(&self.pins) = pinning;
         let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
+        for (kind, subject, detail) in events {
+            self.audit("coordinator", kind, &subject, detail);
+        }
         for ((passenger, _), moved) in places.iter().zip(&moved) {
             let ride = lent.iter().find(|(id, _, _)| *id == passenger.id);
             if let (true, Some((_, bus, lender))) = (*moved, ride) {

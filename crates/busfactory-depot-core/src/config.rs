@@ -1125,6 +1125,18 @@ impl DepotConfig {
                 )));
             }
         }
+        if self.fleet.pin_after_seconds >= self.limits.queue_timeout_seconds {
+            return Err(invalid(format!(
+                "fleet.pin_after_seconds must be below limits.queue_timeout_seconds ({}), got {}",
+                self.limits.queue_timeout_seconds, self.fleet.pin_after_seconds
+            )));
+        }
+        if self.fleet.pin_stop_margin_seconds < self.limits.report_settle_seconds {
+            return Err(invalid(format!(
+                "fleet.pin_stop_margin_seconds must be at least limits.report_settle_seconds ({}), got {}",
+                self.limits.report_settle_seconds, self.fleet.pin_stop_margin_seconds
+            )));
+        }
         if let Some(reference) = &self.fleet.smartctl_image {
             let pinned = reference
                 .split_once("@sha256:")

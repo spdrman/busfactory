@@ -124,6 +124,7 @@ pub struct Coordinator {
     gpu_reports: Mutex<HashMap<String, (GpuProbe, u64)>>,
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
+    pins: Mutex<dispatch::Pins>,
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
@@ -566,6 +567,7 @@ impl Coordinator {
             gpu_reports: Mutex::default(),
             warned: Mutex::default(),
             cooling: Mutex::new(cooling),
+            pins: Mutex::default(),
             disk_placed: Mutex::default(),
             holding: Mutex::default(),
             pulls: Mutex::default(),
@@ -3831,10 +3833,11 @@ impl Coordinator {
     }
 
     fn queue_expired(&self, passenger: &PassengerStatus) -> bool {
-        let limit = passenger
-            .request
-            .queue_timeout_seconds
-            .unwrap_or(self.config().limits.queue_timeout_seconds);
+        let explicit = passenger.request.queue_timeout_seconds;
+        if explicit.is_none() && lock(&self.pins).bounded(passenger.id) {
+            return false;
+        }
+        let limit = explicit.unwrap_or(self.config().limits.queue_timeout_seconds);
         self.clock
             .now_ms()
             .saturating_sub(passenger.trip.created_at_ms)
