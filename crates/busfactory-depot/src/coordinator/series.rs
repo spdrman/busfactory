@@ -574,4 +574,83 @@ mod tests {
         ));
         assert!(!by_rule("number 2 in the queue; n1 has 0 of 2 GPUs free"));
     }
+
+    fn hours_of_one_passenger(ticks: u64) -> (Vec<Bucket>, Vec<Bucket>) {
+        use busfactory_depot_core::clock::FakeClock;
+        use busfactory_depot_core::config::{DepotConfig, Image};
+        use busfactory_depot_core::fake::FakeDriver;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("state")).unwrap();
+        let hour_start: u64 = 1_800_000_000_000 / HOUR_MS * HOUR_MS;
+        let created = hour_start + 10 * MINUTE_MS;
+        {
+            let db = rusqlite::Connection::open(dir.path().join("state/journal.sqlite")).unwrap();
+            db.execute_batch(include_str!("../../tests/data/journal_100.sql"))
+                .unwrap();
+            db.execute(
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES ('p', 'ci', 'p', '{}', 'p', ?1)",
+                [created as i64],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms, started_ms, finished_ms) VALUES ('p', 'p', 1, 'succeeded', ?1, ?2, ?3, ?2)",
+                [created as i64, (created + 5 * MINUTE_MS) as i64, (created + MINUTE_MS) as i64],
+            )
+            .unwrap();
+        }
+        let open = |at: u64| {
+            let clock = Arc::new(FakeClock::at(at));
+            let backend = Arc::new(FakeDriver::new(clock.clone()));
+            let mut config = DepotConfig::default();
+            config.fleet.name = "home".into();
+            config.server.state_dir = dir.path().join("state");
+            config.images.insert(
+                "rust".into(),
+                Image {
+                    reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+                    platform: Default::default(),
+                    toolchains: Vec::new(),
+                },
+            );
+            (
+                Coordinator::open(config, None, backend, clock.clone()).unwrap(),
+                clock,
+            )
+        };
+        let start = created - 5 * MINUTE_MS;
+        let (live, clock) = open(start);
+        live.sample().unwrap();
+        for _ in 0..ticks {
+            clock.advance(MINUTE_MS);
+            live.sample().unwrap();
+        }
+        let live_hours: Vec<Bucket> = lock(&live.sampler).fleet.hours.iter().cloned().collect();
+        drop(live);
+        let (replay, _) = open(start + ticks * MINUTE_MS);
+        replay.sample().unwrap();
+        let replay_hours: Vec<Bucket> = lock(&replay.sampler).fleet.hours.iter().cloned().collect();
+        (live_hours, replay_hours)
+    }
+
+    fn assert_live_hours_equal_a_replay(ticks: u64) {
+        let (live, replay) = hours_of_one_passenger(ticks);
+        let counted = |hours: &[Bucket]| hours.iter().map(|h| h.accepted + h.finished).sum::<u32>();
+        assert_eq!(counted(&live), 2);
+        assert_eq!(counted(&replay), 2);
+        for hour in &replay {
+            let same = live.iter().find(|h| h.at_ms == hour.at_ms);
+            assert_eq!(same, Some(hour), "hour {}", hour.at_ms);
+        }
+    }
+
+    #[test]
+    fn the_hour_ring_of_a_day_and_two_hours_of_ticks_equals_a_replay_993() {
+        assert_live_hours_equal_a_replay(26 * 60);
+    }
+
+    #[test]
+    fn the_hour_ring_of_six_days_of_ticks_equals_a_replay_993() {
+        assert_live_hours_equal_a_replay(6 * 24 * 60);
+    }
 }
