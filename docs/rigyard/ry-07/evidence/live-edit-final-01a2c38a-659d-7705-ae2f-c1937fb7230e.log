@@ -1,0 +1,162 @@
+depot: packed 3492 files, 24846970 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3492 files, luggage f0ea26594eddfa0948de8f20c4eb30ed00472ee94c92d6fdb8a912ee2785e7d7
+depot: passenger 01a2c38a-659d-7705-ae2f-c1937fb7230e
+depot: queued: number 11 in the queue, waiting for room on a bus; MARS: memory (wants 5GiB, free 3GiB); waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 87% busy, pressure 8%)
+depot: queued: number 9 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 85% busy, pressure 9%)
+depot: queued: number 8 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 4%); docker-desktop: cpu (wants 4, free 0)
+depot: queued: number 5 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 4%); docker-desktop: cpu (wants 4, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 88% busy, pressure 8%)
+depot: queued: number 4 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 4, free 3) (held back: colima cpu 85% busy, pressure 9%)
+depot: queued: number 3 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 84% busy, pressure 9%)
+depot: queued: number 4 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 87% busy, pressure 8%)
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+depot: running on mars (amd64)
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+info: syncing channel updates for 1.99.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-10-15 for version 1.99.1 (58cf8f9c3 2026-10-13)
+info: downloading 3 components
+warn: the missing active toolchain `1.99.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded anstream v1.0.0
+  Downloaded anstyle-query v1.1.5
+  Downloaded anstyle v1.0.14
+  Downloaded anstyle-parse v1.0.0
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded clap v4.6.7
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded proc-macro2 v1.0.107
+  Downloaded equivalent v1.0.3
+  Downloaded itoa v1.0.19
+  Downloaded utf8parse v0.2.2
+  Downloaded clap_lex v1.1.1
+  Downloaded serde_spanned v1.1.2
+  Downloaded strsim v0.11.1
+  Downloaded heck v0.5.0
+  Downloaded colorchoice v1.0.5
+  Downloaded quote v1.0.47
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded zmij v1.0.23
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded clap_derive v4.6.7
+  Downloaded serde_core v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded toml v1.1.8+spec-1.1.0
+  Downloaded regex-lite v0.1.9
+  Downloaded memchr v2.8.4
+  Downloaded indexmap v2.14.2
+  Downloaded serde v1.0.230
+  Downloaded hashbrown v0.17.1
+  Downloaded serde_json v1.0.157
+  Downloaded clap_builder v4.6.7
+  Downloaded winnow v1.0.5
+  Downloaded syn v3.0.10
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling unicode-ident v1.0.27
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling zmij v1.0.23
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling strsim v0.11.1
+   Compiling syn v3.0.10
+   Compiling clap_lex v1.1.1
+   Compiling libc v0.2.191
+   Compiling serde_json v1.0.157
+   Compiling serde v1.0.230
+   Compiling winnow v1.0.5
+   Compiling heck v0.5.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling clap_builder v4.6.7
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.2
+   Compiling memchr v2.8.4
+   Compiling wave-factory v0.1.0 (/tmp/ry07-work/src/crates/wave-factory)
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling serde_derive v1.0.230
+   Compiling clap_derive v4.6.7
+   Compiling clap v4.6.7
+   Compiling regex-lite v0.1.9
+    Finished `release` profile [optimized] target(s) in 12.60s
+native build: 30715543608dc3cf83e4ddd73d222cd26bae6613b204923f4231cd25f5eb1841
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded digest v0.10.7
+  Downloaded cfg-if v1.0.5
+  Downloaded block-buffer v0.10.4
+  Downloaded errno v0.3.14
+  Downloaded dyn-clone v1.0.20
+  Downloaded cpufeatures v0.2.17
+  Downloaded schemars_derive v1.2.3
+  Downloaded thiserror v2.0.21
+  Downloaded version_check v0.9.5
+  Downloaded toml_datetime v0.6.11
+  Downloaded fallible-iterator v0.3.0
+  Downloaded smallvec v1.16.5
+  Downloaded pkg-config v0.3.34
+  Downloaded serde_spanned v0.6.9
+  Downloaded generic-array v0.14.7
+  Downloaded thiserror-impl v2.0.21
+  Downloaded toml v0.8.23
+  Downloaded foldhash v0.2.0
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded fastrand v2.5.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded sha2 v0.10.9
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded toml_write v0.1.2
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded schemars v1.2.3
+  Downloaded hashlink v0.12.2
+  Downloaded shlex v2.0.1
+  Downloaded ref-cast v1.0.27
+  Downloaded itoa v1.0.18
+  Downloaded crypto-common v0.1.7
+  Downloaded bitflags v2.13.2
+  Downloaded cc v1.11.1
+  Downloaded typenum v1.20.1
+  Downloaded toml_edit v0.22.27
+  Downloaded getrandom v0.4.3
+  Downloaded uuid v1.29.2
+  Downloaded tempfile v3.27.0
+  Downloaded signal-hook v0.3.18
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded memchr v2.8.3
+  Downloaded once_cell v1.21.4
+  Downloaded rusqlite v0.41.1
+  Downloaded winnow v0.7.15
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-wf v0.4.2 (/work/src/crates/busfactory-rigyard-wf)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.00s
+     Running tests/wf_859.rs (/work/target/debug/deps/wf_859-5b044654ad3d3b33)
+
+running 4 tests
+test a_live_edit_of_memory_gb_changes_the_limit_both_status_commands_print_859 ... EVIDENCE memory_gb live edit: ["limit: 1.0 GB", "limit: 2.0 GB"]
+ok
+test a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_natively_859 ... EVIDENCE reserve_gb live edit hook=false: 30526603264 bytes available of 33483431936, reserve_gb 30 held the command back, reserve_gb 0 let it start
+ok
+test a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_through_the_hook_859 ... EVIDENCE reserve_gb live edit hook=true: 30678413312 bytes available of 33483431936, reserve_gb 30 held the command back, reserve_gb 0 let it start
+ok
+test a_live_edit_of_slots_lets_a_waiting_command_start_with_real_wave_factory_859 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 17.00s
+
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+EXIT=0

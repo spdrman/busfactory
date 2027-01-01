@@ -9,7 +9,7 @@ use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{
     Arch, Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest,
@@ -248,6 +248,7 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         host: None,
@@ -259,7 +260,7 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
 fn fleet(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     if let Some(total) = amd {
         backend.add_bus_info(bus("amd", Arch::Amd64, total));
     }

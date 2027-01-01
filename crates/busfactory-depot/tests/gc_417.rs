@@ -10,8 +10,8 @@ mod rig;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{Backend, SecretMount, ServiceSpec, TaskState};
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::{Driver, Launch, SecretMount, TaskState};
 use busfactory_depot_core::luggage::{pack, PackOptions};
 use busfactory_depot_core::{
     ErrorCode, PassengerState, Platform, ResourceRequest, TicketId, TripId,
@@ -77,7 +77,7 @@ async fn only_what_is_over_and_old_is_deleted() {
     let mut foreign = active.spec.clone();
     foreign.ticket_id = TicketId::new();
     foreign.trip_id = TripId::new();
-    rig.backend.create(&foreign).await.unwrap();
+    rig.backend.launch(&foreign).await.unwrap();
 
     let kept = |passenger| {
         let rig = &rig;
@@ -159,8 +159,8 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         ..Default::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    let spec = ServiceSpec {
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    let spec = Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -174,7 +174,13 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         },
         pids_limit: 64,
         platform: Platform::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: vec![SecretMount {
             secret: "depot-token-x".into(),
             target: "depot-token".into(),
@@ -191,7 +197,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         json!({"ID": "f2", "Spec": {"Name": "unlabelled"}}),
     ];
     api.lock().unwrap().secrets = others.to_vec();
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     {
         let api = api.lock().unwrap();
         let made = &api.secrets[2]["Spec"];
@@ -200,26 +206,26 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         assert_eq!(made["Labels"]["depot.fleet"], "local");
     }
     // A second try of the same create finds the secret there already.
-    let again = backend.create(&spec).await.unwrap_err();
+    let again = backend.launch(&spec).await.unwrap_err();
     assert_eq!(
         again.kind,
-        busfactory_depot_core::backend::BackendErrorKind::AlreadyExists
+        busfactory_depot_core::driver::DriverErrorKind::AlreadyExists
     );
-    backend.remove(&spec.name()).await.unwrap();
+    backend.stop(&spec.name()).await.unwrap();
     assert_eq!(api.lock().unwrap().secrets, others);
     // The task record can outlive the service for a while, and once the passenger is journalled as over
     // nobody asks again. The token must not stay behind for that.
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     {
         let mut api = api.lock().unwrap();
         let service = api.services[0].clone();
         api.tasks = vec![docker_api::task(&service, "running", "n1", "")];
         api.keep_tasks_on_delete = true;
     }
-    let unconfirmed = backend.remove(&spec.name()).await.unwrap_err();
+    let unconfirmed = backend.stop(&spec.name()).await.unwrap_err();
     assert_eq!(
         unconfirmed.kind,
-        busfactory_depot_core::backend::BackendErrorKind::Ambiguous
+        busfactory_depot_core::driver::DriverErrorKind::Ambiguous
     );
     assert_eq!(api.lock().unwrap().secrets, others);
 }

@@ -127,8 +127,9 @@ pub struct LogPage {
     pub next_cursor: u64,
     /// The trip is over and nothing follows.
     pub eof: bool,
-    /// Output was dropped to stay inside the log limit.
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purged_by: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -165,8 +166,17 @@ pub struct ParcelInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParcelCount {
+    pub glob: String,
+    pub matched: u64,
+    pub kept: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ParcelList {
     pub parcels: Vec<ParcelInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts: Vec<ParcelCount>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -452,6 +462,25 @@ fn span(ms: u64) -> String {
     }
 }
 
+fn wait_line(
+    name: &str,
+    hour: (&crate::stats::Spread, bool),
+    day: (&crate::stats::Spread, bool),
+) -> String {
+    let window = |(spread, at_least): (&crate::stats::Spread, bool)| {
+        let value = |ms: Option<u64>, prefix: &str| {
+            ms.map_or_else(|| "n/a".to_string(), |ms| format!("{prefix}{}", span(ms)))
+        };
+        format!(
+            "p50 {} p95 {} (n={})",
+            value(spread.p50, ""),
+            value(spread.p95, if at_least { "at least " } else { "" }),
+            spread.count
+        )
+    };
+    format!("{name:<15} 1h {}, 24h {}", window(hour), window(day))
+}
+
 pub(crate) fn label(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('"', "\\\"")
@@ -472,6 +501,8 @@ pub struct BusUse {
     pub capacity: ResourceRequest,
     pub reserved: Option<ResourceRequest>,
     pub binds_first: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -481,6 +512,26 @@ pub struct FleetStatus {
     pub oldest_pending_age_ms: Option<u64>,
     pub queue_wait_ms_hour: Spread,
     pub queue_wait_ms_day: Spread,
+    #[serde(default)]
+    pub queue_wait_spread_hour: crate::stats::Spread,
+    #[serde(default)]
+    pub queue_wait_spread_day: crate::stats::Spread,
+    #[serde(default)]
+    pub queue_wait_p95_at_least_hour: bool,
+    #[serde(default)]
+    pub queue_wait_p95_at_least_day: bool,
+    #[serde(default)]
+    pub queue_wait_by_profile_hour: BTreeMap<String, crate::stats::Spread>,
+    #[serde(default)]
+    pub queue_wait_by_profile_day: BTreeMap<String, crate::stats::Spread>,
+    #[serde(default)]
+    pub requeue_wait_ms_hour: crate::stats::Spread,
+    #[serde(default)]
+    pub requeue_wait_ms_day: crate::stats::Spread,
+    #[serde(default)]
+    pub still_waiting: u32,
+    #[serde(default)]
+    pub expired_day: u32,
     pub run_time_ms_hour: Spread,
     pub run_time_ms_day: Spread,
     pub cancelled_before_start_day: u32,
@@ -494,6 +545,8 @@ pub struct FleetStatus {
     pub stale_reads: Vec<String>,
     #[serde(default)]
     pub placement_wait: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_over_ceiling: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
@@ -530,10 +583,20 @@ impl FleetStatus {
                 self.oldest_pending_age_ms
                     .map_or_else(|| "none".to_string(), span)
             ),
-            timed(
+            wait_line(
                 "queue wait",
-                &self.queue_wait_ms_hour,
-                &self.queue_wait_ms_day,
+                (
+                    &self.queue_wait_spread_hour,
+                    self.queue_wait_p95_at_least_hour,
+                ),
+                (
+                    &self.queue_wait_spread_day,
+                    self.queue_wait_p95_at_least_day,
+                ),
+            ),
+            format!(
+                "still waiting {}, expired (24h) {}",
+                self.still_waiting, self.expired_day
             ),
             timed("run time", &self.run_time_ms_hour, &self.run_time_ms_day),
             format!(
@@ -558,6 +621,34 @@ impl FleetStatus {
                 self.memory_peak_percent_of_reserved_day.count
             ),
         ];
+        if self.requeue_wait_ms_hour.count > 0 || self.requeue_wait_ms_day.count > 0 {
+            lines.push(wait_line(
+                "requeue wait",
+                (&self.requeue_wait_ms_hour, false),
+                (&self.requeue_wait_ms_day, false),
+            ));
+        }
+        let profiles: BTreeSet<&String> = self
+            .queue_wait_by_profile_hour
+            .keys()
+            .chain(self.queue_wait_by_profile_day.keys())
+            .collect();
+        let none = crate::stats::Spread::default();
+        for profile in profiles {
+            lines.push(wait_line(
+                &format!("  {profile}"),
+                (
+                    self.queue_wait_by_profile_hour
+                        .get(profile)
+                        .unwrap_or(&none),
+                    false,
+                ),
+                (
+                    self.queue_wait_by_profile_day.get(profile).unwrap_or(&none),
+                    false,
+                ),
+            ));
+        }
         if !self.stale_reads.is_empty() {
             lines.push(format!("stale reads {}", self.stale_reads.join(", ")));
         }
@@ -566,7 +657,7 @@ impl FleetStatus {
         }
         for w in &self.buses {
             lines.push(format!(
-                "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}",
+                "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}  driver {}",
                 w.hostname,
                 w.capacity.nano_cpus as f64 / 1e9,
                 w.capacity.memory_bytes as f64 / f64::from(1u32 << 30),
@@ -578,7 +669,8 @@ impl FleetStatus {
                         r.memory_bytes as f64 / f64::from(1u32 << 30)
                     )
                 ),
-                w.binds_first.as_deref().unwrap_or("nothing")
+                w.binds_first.as_deref().unwrap_or("nothing"),
+                w.driver.as_deref().unwrap_or("swarm")
             ));
         }
         lines.join("\n")
@@ -596,8 +688,37 @@ impl FleetStatus {
             out.push(format!("depot_oldest_pending_age_seconds {}", age / 1000));
         }
         for (metric, window, spread) in [
-            ("depot_queue_wait_seconds", "hour", &self.queue_wait_ms_hour),
-            ("depot_queue_wait_seconds", "day", &self.queue_wait_ms_day),
+            (
+                "depot_queue_wait_seconds",
+                "hour",
+                &self.queue_wait_spread_hour,
+            ),
+            (
+                "depot_queue_wait_seconds",
+                "day",
+                &self.queue_wait_spread_day,
+            ),
+            (
+                "depot_requeue_wait_seconds",
+                "hour",
+                &self.requeue_wait_ms_hour,
+            ),
+            (
+                "depot_requeue_wait_seconds",
+                "day",
+                &self.requeue_wait_ms_day,
+            ),
+        ] {
+            for (quantile, ms) in [("0.5", spread.p50), ("0.95", spread.p95)] {
+                if let Some(ms) = ms {
+                    out.push(format!(
+                        "{metric}{{window=\"{window}\",quantile=\"{quantile}\"}} {}",
+                        ms / 1000
+                    ));
+                }
+            }
+        }
+        for (metric, window, spread) in [
             ("depot_run_seconds", "hour", &self.run_time_ms_hour),
             ("depot_run_seconds", "day", &self.run_time_ms_day),
         ] {
@@ -612,6 +733,8 @@ impl FleetStatus {
             "depot_cancelled_before_start_day {}",
             self.cancelled_before_start_day
         ));
+        out.push(format!("depot_still_waiting {}", self.still_waiting));
+        out.push(format!("depot_expired_day {}", self.expired_day));
         out.push(format!("depot_stuck_removals {}", self.stuck_removals));
         if let Some(ms) = self.pass_duration_ms {
             out.push(format!(

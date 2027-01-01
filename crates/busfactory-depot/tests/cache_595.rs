@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, Profile};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
@@ -27,14 +27,14 @@ fn principal(name: &str) -> Principal {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(bus_url: Option<&str>) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -67,6 +67,7 @@ fn fleet(bus_url: Option<&str>) -> Fleet {
             cache_key: None,
             platform: None,
             disk_use: Default::default(),
+            queue: None,
             disk: None,
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },
@@ -94,7 +95,7 @@ fn request(key: &str, profile: Option<&str>) -> PassengerRequest {
 }
 
 impl Fleet {
-    async fn handed_over(&self, who: &str, key: &str, profile: Option<&str>) -> ServiceSpec {
+    async fn handed_over(&self, who: &str, key: &str, profile: Option<&str>) -> Launch {
         let passenger = self
             .coordinator
             .submit(&principal(who), &request(key, profile))
@@ -167,8 +168,8 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    let spec = ServiceSpec {
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    let spec = Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -184,7 +185,13 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
         binds: Vec::new(),
         pids_limit: 64,
         platform: Default::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: vec![CacheMount {
@@ -193,7 +200,7 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
             options: None,
         }],
     };
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     let sent = api.lock().unwrap().created.remove(0);
     let mounts = &sent["TaskTemplate"]["ContainerSpec"]["Mounts"];
     assert_eq!(mounts.as_array().map(Vec::len), Some(1), "{mounts}");

@@ -231,3 +231,125 @@ async fn a_probe_reports_the_free_and_total_bytes_of_its_disk_771() {
     );
     assert!(total > 0 && free <= total, "{disk}");
 }
+
+async fn report_host(rig: &Rig, free: u64, total: u64) {
+    let status = report(
+        rig,
+        serde_json::json!({
+            "disk_free_bytes": 50 * GIB,
+            "disk_total_bytes": 100 * GIB,
+            "host_disk_free_bytes": free,
+            "host_disk_total_bytes": total,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_host_volume_below_the_floor_holds_the_bus_and_says_so_943() {
+    let rig = rig().await;
+    report_host(&rig, GIB, 926 * GIB).await;
+    let passenger = submit(&rig, "host-held-943");
+    settle(&rig).await;
+    assert_eq!(rig.state(passenger), PassengerState::Queued);
+    assert_eq!(rig.backend.creates(), 0);
+    let bus = rig.coordinator.buses().await.buses[0].clone();
+    assert_eq!(bus.availability, Availability::Draining);
+    let why = bus.availability_reason.unwrap_or_default();
+    assert!(
+        why.contains("host volume") && why.contains("floor"),
+        "{why}"
+    );
+
+    rig.clock.advance(5_000);
+    report_host(&rig, 400 * GIB, 926 * GIB).await;
+    settle(&rig).await;
+    assert_eq!(rig.state(passenger), PassengerState::Running);
+}
+
+#[tokio::test]
+async fn host_volume_figures_show_on_the_bus_and_in_the_table_943() {
+    let rig = rig().await;
+    report_host(&rig, 400 * GIB, 926 * GIB).await;
+    settle(&rig).await;
+    let disk = buses_json(&rig).await["buses"][0]["disk"].clone();
+    assert_eq!(disk["host_free"], 400 * GIB, "{disk}");
+    assert_eq!(disk["host_total"], 926 * GIB, "{disk}");
+    let table = bus_lines(&rig.coordinator.buses().await).join("\n");
+    assert!(table.contains("host volume"), "{table}");
+}
+
+#[tokio::test]
+async fn host_volume_figures_that_went_stale_no_longer_hold_the_bus_943() {
+    let rig = rig().await;
+    report_host(&rig, GIB, 926 * GIB).await;
+    settle(&rig).await;
+    assert_eq!(
+        rig.coordinator.buses().await.buses[0].availability,
+        Availability::Draining
+    );
+    rig.clock.advance(61_000);
+    report_disk(&rig, 50 * GIB, 100 * GIB).await;
+    settle(&rig).await;
+    let bus = rig.coordinator.buses().await.buses[0].clone();
+    assert_eq!(bus.availability, Availability::Ready);
+}
+
+#[tokio::test]
+async fn a_draining_bus_is_not_eligible_in_the_table_943() {
+    let rig = rig().await;
+    report_disk(&rig, GIB, 100 * GIB).await;
+    settle(&rig).await;
+    let table = bus_lines(&rig.coordinator.buses().await);
+    let row: Vec<&str> = table[1].split_whitespace().collect();
+    let state = row.iter().position(|word| *word == "draining").unwrap();
+    assert_eq!(row[state + 1], "no", "{}", table[1]);
+}
+
+#[tokio::test]
+async fn a_probe_with_a_host_volume_mount_reports_its_figures_943() {
+    let rig = rig().await;
+    let root = tempfile::tempdir().unwrap();
+    let proc = root.path().join("proc");
+    std::fs::create_dir_all(proc.join("pressure")).unwrap();
+    std::fs::create_dir(root.path().join("host-volume")).unwrap();
+    let calm = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+    for name in ["io", "cpu", "memory"] {
+        std::fs::write(proc.join("pressure").join(name), calm).unwrap();
+    }
+    std::fs::write(proc.join("loadavg"), "0.10 0.10 0.10 1/100 9\n").unwrap();
+    assert_eq!(
+        probe(&rig.client(), "w1", &proc, 10, true, None)
+            .await
+            .unwrap(),
+        0
+    );
+    settle(&rig).await;
+    let disk = buses_json(&rig).await["buses"][0]["disk"].clone();
+    let (free, total) = (
+        disk["host_free"].as_u64().unwrap_or(0),
+        disk["host_total"].as_u64().unwrap_or(0),
+    );
+    assert!(total > 0 && free <= total, "{disk}");
+}
+
+#[tokio::test]
+async fn a_probe_without_a_host_volume_mount_reports_no_host_figures_943() {
+    let rig = rig().await;
+    let root = tempfile::tempdir().unwrap();
+    let proc = root.path().join("proc");
+    std::fs::create_dir_all(proc.join("pressure")).unwrap();
+    let calm = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+    for name in ["io", "cpu", "memory"] {
+        std::fs::write(proc.join("pressure").join(name), calm).unwrap();
+    }
+    std::fs::write(proc.join("loadavg"), "0.10 0.10 0.10 1/100 9\n").unwrap();
+    probe(&rig.client(), "w1", &proc, 10, true, None)
+        .await
+        .unwrap();
+    settle(&rig).await;
+    let disk = buses_json(&rig).await["buses"][0]["disk"].clone();
+    assert!(disk["host_total"].is_null(), "{disk}");
+    assert!(disk["total"].as_u64().unwrap() > 0, "{disk}");
+}

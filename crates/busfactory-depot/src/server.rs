@@ -301,11 +301,11 @@ impl Api {
                 tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 let mut reply = json(status_of(error.code), &error);
-                let retry_after = match error.code {
+                let retry_after = error.retry_after_seconds.or(match error.code {
                     ErrorCode::QuotaExceeded => Some(RETRY_AFTER_SECONDS),
                     _ if reply.status() == StatusCode::SERVICE_UNAVAILABLE => Some(5),
                     _ => None,
-                };
+                });
                 if let Some(seconds) = retry_after {
                     reply
                         .headers_mut()
@@ -326,6 +326,12 @@ impl Api {
         self.coordinator.report_load(bus, report.load);
         if let Some((free, total)) = report.disk_free_bytes.zip(report.disk_total_bytes) {
             self.coordinator.report_disk(bus, free, total);
+        }
+        if let Some((free, total)) = report
+            .host_disk_free_bytes
+            .zip(report.host_disk_total_bytes)
+        {
+            self.coordinator.report_host_disk(bus, free, total);
         }
         if let Some(bytes) = report.mem_available_bytes {
             self.coordinator.report_memory_available(bus, bytes);
@@ -503,7 +509,7 @@ impl Api {
                 Ok(reply)
             }
             (&Method::PUT, ["v1", "luggage", digest]) => {
-                self.upload(digest, request.into_body()).await
+                self.upload(digest, &who.name, request.into_body()).await
             }
             (&Method::POST, ["v1", "passengers"]) => {
                 let body: PassengerRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
@@ -800,7 +806,12 @@ impl Api {
         Ok(response)
     }
 
-    async fn upload(&self, digest: &str, mut body: Incoming) -> Result<Reply, DepotError> {
+    async fn upload(
+        &self,
+        digest: &str,
+        principal: &str,
+        mut body: Incoming,
+    ) -> Result<Reply, DepotError> {
         if !is_digest(digest) {
             return Err(DepotError::new(
                 ErrorCode::LuggageInvalid,
@@ -810,27 +821,31 @@ impl Api {
         let config = self.coordinator.config();
         let limits = &config.limits;
         let busy = || {
-            DepotError::new(
+            let mut error = DepotError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
                     "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
                     limits.max_concurrent_staging
                 ),
-            )
+            );
+            error.retry_after_seconds = Some(2);
+            error
         };
         let limit = parse_bytes(&limits.max_luggage)?;
         if body.is_end_stream() {
-            let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
-            if let Some(staged) = blocking(move || coordinator.restage(&digest)).await? {
+            let (coordinator, owned) = (self.coordinator.clone(), digest.to_string());
+            if let Some(staged) = blocking(move || coordinator.restage(&owned)).await? {
                 return ok(&staged);
             }
             if self.staging.available_permits() == 0 {
                 return Err(busy());
             }
-            return Err(DepotError::new(
+            let error = DepotError::new(
                 ErrorCode::LuggageInvalid,
                 "the upload ended inside the manifest",
-            ));
+            );
+            tracing::debug!(%principal, %digest, "the coordinator does not hold this luggage");
+            return Ok(json(status_of(error.code), &error));
         }
         let Ok(_slot) = self.staging.try_acquire() else {
             if let Ok(_reading) = self.draining.try_acquire() {
@@ -904,12 +919,13 @@ impl Api {
             }
             file.write_all(&data).await.map_err(io)?;
         }
-        let manifest = manifest.ok_or_else(|| {
-            DepotError::new(
+        let Some(manifest) = manifest else {
+            tracing::info!(%principal, %digest, received_bytes = head.len(), "the upload ended inside the manifest");
+            return Err(DepotError::new(
                 ErrorCode::LuggageInvalid,
                 "the upload ended inside the manifest",
-            )
-        })?;
+            ));
+        };
         file.sync_all().await.map_err(io)?;
         let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
         let staged = tokio::task::spawn_blocking(move || {

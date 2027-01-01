@@ -19,7 +19,7 @@ use busfactory_depot::server;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerState, ResourceRequest};
 
 const TOKEN: &str = "alice-token-0123456789";
@@ -38,7 +38,7 @@ impl Drop for Kill {
 fn the_screen_shows_a_real_fleet_and_leaving_restores_the_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "kestrel",
         ResourceRequest {

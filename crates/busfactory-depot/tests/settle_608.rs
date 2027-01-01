@@ -4,11 +4,11 @@ use busfactory_depot::auth::{Principal, Tokens};
 use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::backend::{service_name, TaskState};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     ErrorCode, OutcomeKind, PassengerRequest, PassengerState, ResourceRequest, TicketId,
 };
@@ -25,14 +25,14 @@ fn alice() -> Principal {
 
 struct Fleet {
     dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -121,12 +121,12 @@ async fn a_forced_cancel_settles_a_passenger_the_manager_cannot_stop() {
         .cancel_force(&alice(), started)
         .await
         .unwrap();
-    assert_eq!(reply.state, PassengerState::OutcomeUnknown);
+    assert_eq!(reply.state, PassengerState::Cancelled);
     for _ in 0..3 {
         fleet.tick().await;
     }
     assert_eq!(fleet.state(never_started), PassengerState::Cancelled);
-    assert_eq!(fleet.state(started), PassengerState::OutcomeUnknown);
+    assert_eq!(fleet.state(started), PassengerState::Cancelled);
     let outcome = fleet
         .coordinator
         .status(&alice(), never_started)

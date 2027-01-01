@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, PendingReason, TaskState};
 use busfactory_depot_core::bus::Availability;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, PendingReason, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
@@ -21,14 +21,14 @@ struct Fleet {
     config: DepotConfig,
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Option<Arc<Coordinator>>,
 }
 
 fn fleet(buses: &[&str]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for id in buses {
         backend.add_bus(
             id,
@@ -115,8 +115,8 @@ impl Fleet {
 
     async fn restart_after_the_service_was_removed(&mut self, name: &str) {
         self.backend.unstick_removal(name);
-        use busfactory_depot_core::backend::Backend;
-        let _ = self.backend.remove(name).await;
+        use busfactory_depot_core::driver::Driver;
+        let _ = self.backend.stop(name).await;
         assert!(!self.backend.has_service(name));
         self.restart();
     }

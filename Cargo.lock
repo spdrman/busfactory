@@ -590,8 +590,10 @@ dependencies = [
  "bollard",
  "busfactory-control",
  "busfactory-core",
+ "busfactory-depot-conformance",
  "busfactory-depot-core",
  "busfactory-mcp",
+ "busfactory-rigyard-journal",
  "bytes",
  "clap",
  "futures-util",
@@ -627,10 +629,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "busfactory-depot-conformance"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "busfactory-depot-core",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "busfactory-depot-core"
 version = "0.4.2"
 dependencies = [
  "async-trait",
+ "busfactory-depot-conformance",
  "hmac 0.12.1",
  "ignore",
  "regex",
@@ -831,6 +845,148 @@ dependencies = [
  "ulid",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "busfactory-rigyard-admission"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-journal",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-cli"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "busfactory-rigyard-launch",
+ "busfactory-rigyard-offrig",
+ "busfactory-rigyard-trust",
+ "clap",
+ "crossterm",
+ "nix 0.31.3",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-compat"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-wf",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "busfactory-rigyard-journal"
+version = "0.4.2"
+dependencies = [
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-launch"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "clap",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-offrig"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "busfactory-rigyard-trust",
+ "nix 0.31.3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-trust"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "busfactory-rigyard-journal",
+ "hmac 0.12.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-verify"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "busfactory-rigyard-wf",
+ "clap",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-rigyard-wf"
+version = "0.4.2"
+dependencies = [
+ "busfactory-rigyard-admission",
+ "busfactory-rigyard-journal",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "toml",
+ "uuid",
 ]
 
 [[package]]

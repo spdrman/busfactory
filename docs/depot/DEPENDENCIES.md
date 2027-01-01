@@ -6,7 +6,7 @@ depot follows the workspace: Rust 1.89, `deny.toml` as it is, one `Cargo.lock`. 
 
 | Crate | Holds | Network and async runtime |
 |---|---|---|
-| `busfactory-depot-core` | types, lifecycle, config, `Backend` and `DepotClient` traits and their fakes, luggage and runner report shapes | none |
+| `busfactory-depot-core` | types, lifecycle, config, `Driver` and `DepotClient` traits and their fakes, luggage and runner report shapes | none |
 | `busfactory-depot` | CLI, and later the coordinator, store, Swarm backend and HTTP client | yes |
 | `busfactory-depot-runner` | the `depot-runner` binary in bus images | yes |
 

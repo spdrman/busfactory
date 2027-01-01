@@ -12,7 +12,7 @@ use busfactory_depot_core::bus::availability_reason;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, ErrorCode, Platform, ResourceRequest};
 
 const ALICE: &str = "alice-token-0123456789";
@@ -23,7 +23,7 @@ struct Fleet {
 
 async fn fleet(dir: &Path, bus: &str) -> Fleet {
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         bus,
         ResourceRequest {
@@ -196,6 +196,7 @@ fn bus(id: &str, hostname: &str, arch: Arch) -> BusInfo {
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         load: None,

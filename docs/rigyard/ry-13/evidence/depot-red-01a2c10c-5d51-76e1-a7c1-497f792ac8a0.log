@@ -1,0 +1,823 @@
+depot: packed 3149 files, 21680510 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3149 files, luggage 71ab6694c498e3c91fc3d76bed292fce69379a7cf79cedf2c5b78e68dc5e8946
+depot: passenger 01a2c10c-5d51-76e1-a7c1-497f792ac8a0
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling typenum v1.20.1
+   Compiling cc v1.11.1
+   Compiling cfg-if v1.0.5
+   Compiling vcpkg v0.2.15
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.230
+   Compiling libsqlite3-sys v0.39.1
+   Compiling ref-cast v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling getrandom v0.4.3
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive v1.0.230
+   Compiling serde_derive_internals v0.30.0
+   Compiling bitflags v2.13.2
+   Compiling utf8parse v0.2.2
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling anstyle-parse v1.0.0
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling cfg_aliases v0.2.2
+   Compiling fallible-iterator v0.3.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling smallvec v1.16.5
+   Compiling colorchoice v1.0.5
+   Compiling anstream v1.0.0
+   Compiling rusqlite v0.41.1
+   Compiling nix v0.31.3
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling errno v0.3.14
+   Compiling strsim v0.11.1
+   Compiling signal-hook v0.3.18
+   Compiling heck v0.5.0
+   Compiling clap_lex v1.1.1
+   Compiling clap_derive v4.6.7
+   Compiling clap_builder v4.6.7
+   Compiling signal-hook-registry v1.4.8
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-journal)
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-admission)
+   Compiling clap v4.6.7
+   Compiling busfactory-rigyard-launch v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-launch)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.84s
+ Downloading crates ...
+   Compiling syn v3.0.9
+   Compiling libc v0.2.191
+   Compiling bitflags v2.13.2
+   Compiling getrandom v0.4.3
+   Compiling serde_derive_internals v0.30.0
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling rustix v1.1.6
+   Compiling ref-cast v1.0.27
+   Compiling schemars_derive v1.2.3
+   Compiling thiserror-impl v2.0.21
+   Compiling serde v1.0.230
+   Compiling cpufeatures v0.2.17
+   Compiling linux-raw-sys v0.12.1
+   Compiling rusqlite v0.41.1
+   Compiling thiserror v2.0.21
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-journal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.87s
+     Running tests/jobs_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/jobs_865-86fe0cc50ed69416)
+
+running 1 test
+test jobs_come_back_newest_first_and_ties_keep_the_later_submission_first_865 ... FAILED
+
+failures:
+
+---- jobs_come_back_newest_first_and_ties_keep_the_later_submission_first_865 stdout ----
+
+thread 'jobs_come_back_newest_first_and_ties_keep_the_later_submission_first_865' panicked at crates/busfactory-rigyard-journal/tests/jobs_865.rs:22:5:
+assertion `left == right` failed
+  left: []
+ right: [01900000-0000-7000-8000-000000000003, 01900000-0000-7000-8000-000000000002, 01900000-0000-7000-8000-000000000001, 01900000-0000-7000-8000-000000000004]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    jobs_come_back_newest_first_and_ties_keep_the_later_submission_first_865
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-journal --test jobs_865`
+error: 1 target failed:
+    `-p busfactory-rigyard-journal --test jobs_865`
+ Downloading crates ...
+   Compiling syn v2.0.119
+   Compiling allocator-api2 v0.2.21
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling rustversion v1.0.23
+   Compiling fnv v1.0.7
+   Compiling ident_case v1.0.1
+   Compiling either v1.19.0
+   Compiling itertools v0.14.0
+   Compiling darling_core v0.20.11
+   Compiling strum_macros v0.28.0
+   Compiling darling_macro v0.20.11
+   Compiling castaway v0.2.4
+   Compiling rustix v1.1.6
+   Compiling parking_lot_core v0.9.12
+   Compiling static_assertions v1.1.0
+   Compiling ryu v1.0.23
+   Compiling unicode-width v0.2.0
+   Compiling compact_str v0.9.1
+   Compiling unicode-truncate v2.0.1
+   Compiling darling v0.20.11
+   Compiling strum v0.28.0
+   Compiling kasuari v0.4.13
+   Compiling convert_case v0.10.0
+   Compiling lru v0.18.5
+   Compiling log v0.4.35
+   Compiling critical-section v1.2.0
+   Compiling indoc v2.0.8
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling instability v0.3.7
+   Compiling ratatui-core v0.1.2
+   Compiling mio v1.2.4
+   Compiling derive_more-impl v2.1.1
+   Compiling hashlink v0.12.2
+   Compiling deranged v0.5.9
+   Compiling num_threads v0.1.8
+   Compiling num-conv v0.2.2
+   Compiling litrs v1.0.1
+   Compiling time-core v0.1.9
+   Compiling powerfmt v0.2.1
+   Compiling rusqlite v0.41.1
+   Compiling time v0.3.55
+   Compiling document-features v0.2.12
+   Compiling derive_more v2.1.1
+   Compiling parking_lot v0.12.5
+   Compiling signal-hook-mio v0.2.5
+   Compiling line-clipping v0.3.8
+   Compiling ratatui-widgets v0.3.2
+   Compiling crossterm v0.29.0
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-journal)
+   Compiling nix v0.31.3
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-admission)
+   Compiling ratatui-macros v0.7.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling busfactory-rigyard-launch v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-launch)
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-cli v0.4.2 (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/src/crates/busfactory-rigyard-cli)
+warning: unused import: `rigyard`
+  --> crates/busfactory-rigyard-cli/tests/common/session.rs:10:13
+   |
+10 | use super::{rigyard, Rig};
+   |             ^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `Value`
+  --> crates/busfactory-rigyard-cli/tests/cli_865.rs:13:24
+   |
+13 | use serde_json::{json, Value};
+   |                        ^^^^^
+
+warning: `busfactory-rigyard-cli` (test "tui_865") generated 1 warning (run `cargo fix --test "tui_865"` to apply 1 suggestion)
+warning: `busfactory-rigyard-cli` (test "route_865") generated 1 warning (1 duplicate)
+warning: `busfactory-rigyard-cli` (test "cli_865") generated 2 warnings (1 duplicate) (run `cargo fix --test "cli_865"` to apply 1 suggestion)
+warning: `busfactory-rigyard-cli` (test "mcp_865") generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.29s
+     Running unittests src/lib.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/busfactory_rigyard_cli-24a6a3b750ea8e3b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/rigyard-04b3a27fae3d41dd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/cli_865-6fd5370f11fafd17)
+
+running 21 tests
+test a_clean_state_passes_doctor_and_every_check_is_named_865 ... 
+thread 'a_clean_state_passes_doctor_and_every_check_is_named_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:368:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_command_ended_by_a_signal_exits_128_plus_the_signal_865 ... 
+thread 'a_command_ended_by_a_signal_exits_128_plus_the_signal_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:98:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 137
+FAILED
+test a_job_that_needs_hard_limits_is_refused_or_runs_hard_never_quietly_reduced_865 ... 
+thread 'a_job_that_needs_hard_limits_is_refused_or_runs_hard_never_quietly_reduced_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["--json", "list"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test a_job_waits_with_a_reason_that_is_printed_and_listed_865 ... 
+thread 'a_job_waits_with_a_reason_that_is_printed_and_listed_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test a_queue_timeout_cancels_a_waiting_run_with_224_865 ... 
+thread 'a_queue_timeout_cancels_a_waiting_run_with_224_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test a_request_no_host_can_meet_is_refused_with_the_constraint_named_865 ... 
+thread 'a_request_no_host_can_meet_is_refused_with_the_constraint_named_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:169:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 222
+FAILED
+test a_second_driver_never_starts_a_job_that_has_started_865 ... 
+thread 'a_second_driver_never_starts_a_job_that_has_started_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--", "true"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test an_unknown_outcome_is_never_retried_without_an_acknowledgement_865 ... 
+thread 'an_unknown_outcome_is_never_retried_without_an_acknowledgement_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--no-driver", "--", "echo", "maybe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test audit_and_report_count_what_happened_865 ... 
+thread 'audit_and_report_count_what_happened_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--", "true"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test cancel_ends_a_running_job_frees_its_slot_and_exits_the_driver_with_223_865 ... 
+thread 'cancel_ends_a_running_job_frees_its_slot_and_exits_the_driver_with_223_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["--json", "list"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test cancel_takes_a_queued_job_out_of_the_queue_865 ... 
+thread 'cancel_takes_a_queued_job_out_of_the_queue_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test doctor_reports_another_rigyard_earlier_on_path_and_stays_quiet_otherwise_865 ... 
+thread 'doctor_reports_another_rigyard_earlier_on_path_and_stays_quiet_otherwise_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:401:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 231
+FAILED
+test hosts_lists_the_local_machine_once_it_has_been_probed_865 ... 
+thread 'hosts_lists_the_local_machine_once_it_has_been_probed_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["--json", "hosts"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test ids_resolve_by_a_unique_prefix_and_say_so_when_they_do_not_865 ... 
+thread 'ids_resolve_by_a_unique_prefix_and_say_so_when_they_do_not_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--no-driver", "--", "echo", "a"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test no_model_key_is_read_or_needed_anywhere_865 ... 
+thread 'no_model_key_is_read_or_needed_anywhere_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:428:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test output_and_exit_code_of_a_run_are_the_commands_own_865 ... 
+thread 'output_and_exit_code_of_a_run_are_the_commands_own_865' panicked at crates/busfactory-rigyard-cli/tests/cli_865.rs:82:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: []
+ right: [111, 117, 116, 45, 108, 105, 110, 101, 10]
+FAILED
+test retry_is_a_new_job_with_the_same_command_865 ... 
+thread 'retry_is_a_new_job_with_the_same_command_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--", "sh", "-c", "exit 3"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test submit_prints_only_the_id_and_the_job_finishes_with_a_receipt_865 ... 
+thread 'submit_prints_only_the_id_and_the_job_finishes_with_a_receipt_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--project", "fixture", "--", "sh", "-c", "echo hi"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test the_old_depot_names_still_answer_with_one_line_of_warning_865 ... 
+thread 'the_old_depot_names_still_answer_with_one_line_of_warning_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--no-driver", "--", "echo", "a"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test the_version_names_the_product_865 ... 
+thread 'the_version_names_the_product_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["--version"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test wait_returns_the_exit_code_and_gives_up_with_232_865 ... 
+thread 'wait_returns_the_exit_code_and_gives_up_with_232_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["submit", "--", "sh", "-c", "exit 3"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+
+failures:
+
+failures:
+    a_clean_state_passes_doctor_and_every_check_is_named_865
+    a_command_ended_by_a_signal_exits_128_plus_the_signal_865
+    a_job_that_needs_hard_limits_is_refused_or_runs_hard_never_quietly_reduced_865
+    a_job_waits_with_a_reason_that_is_printed_and_listed_865
+    a_queue_timeout_cancels_a_waiting_run_with_224_865
+    a_request_no_host_can_meet_is_refused_with_the_constraint_named_865
+    a_second_driver_never_starts_a_job_that_has_started_865
+    an_unknown_outcome_is_never_retried_without_an_acknowledgement_865
+    audit_and_report_count_what_happened_865
+    cancel_ends_a_running_job_frees_its_slot_and_exits_the_driver_with_223_865
+    cancel_takes_a_queued_job_out_of_the_queue_865
+    doctor_reports_another_rigyard_earlier_on_path_and_stays_quiet_otherwise_865
+    hosts_lists_the_local_machine_once_it_has_been_probed_865
+    ids_resolve_by_a_unique_prefix_and_say_so_when_they_do_not_865
+    no_model_key_is_read_or_needed_anywhere_865
+    output_and_exit_code_of_a_run_are_the_commands_own_865
+    retry_is_a_new_job_with_the_same_command_865
+    submit_prints_only_the_id_and_the_job_finishes_with_a_receipt_865
+    the_old_depot_names_still_answer_with_one_line_of_warning_865
+    the_version_names_the_product_865
+    wait_returns_the_exit_code_and_gives_up_with_232_865
+
+test result: FAILED. 0 passed; 21 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-cli --test cli_865`
+     Running tests/exit_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/exit_865-b216bccda3b7a3ee)
+
+running 3 tests
+test a_stated_depot_equivalent_is_a_real_depot_code_865 ... ok
+test rigyards_codes_stay_clear_of_depots_and_of_ordinary_exits_865 ... ok
+test the_documented_range_is_the_table_in_the_code_865 ... 
+thread 'the_documented_range_is_the_table_in_the_code_865' panicked at crates/busfactory-rigyard-cli/tests/exit_865.rs:22:5:
+assertion `left == right` failed
+  left: 0
+ right: 14
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    the_documented_range_is_the_table_in_the_code_865
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-cli --test exit_865`
+     Running tests/mcp_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/mcp_865-0cb2646b7f6a2155)
+
+running 13 tests
+test a_bad_message_gets_the_json_rpc_error_for_it_and_the_server_goes_on_865 ... 
+thread 'a_bad_message_gets_the_json_rpc_error_for_it_and_the_server_goes_on_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_scripted_claude_code_style_session_submits_inspects_and_cancels_865 ... 
+thread 'a_scripted_claude_code_style_session_submits_inspects_and_cancels_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"claude-code","version":"2.0.0"},"protocolVersion":"2025-06-18"}}
+FAILED
+test a_scripted_codex_style_session_waits_retries_abandons_a_wait_and_cancels_865 ... 
+thread 'a_scripted_codex_style_session_waits_retries_abandons_a_wait_and_cancels_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"0.1.0"},"protocolVersion":"2025-03-26"}}
+FAILED
+test a_wait_with_no_time_left_answers_at_once_and_says_the_job_is_still_going_865 ... 
+thread 'a_wait_with_no_time_left_answers_at_once_and_says_the_job_is_still_going_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test an_unsupported_protocol_version_is_answered_with_the_newest_one_865 ... 
+thread 'an_unsupported_protocol_version_is_answered_with_the_newest_one_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2099-01-01"}}
+FAILED
+test by_default_only_inspection_tools_are_listed_and_the_rest_refuse_with_the_flag_to_use_865 ... 
+thread 'by_default_only_inspection_tools_are_listed_and_the_rest_refuse_with_the_flag_to_use_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test each_allow_word_adds_exactly_its_tools_865 ... 
+thread 'each_allow_word_adds_exactly_its_tools_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test every_carried_command_answers_help_865 ... 
+thread 'every_carried_command_answers_help_865' panicked at crates/busfactory-rigyard-cli/tests/mcp_865.rs:378:9:
+assertion `left == right` failed: run: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test every_carried_tool_is_listed_and_every_listed_tool_is_in_the_map_865 ... 
+thread 'every_carried_tool_is_listed_and_every_listed_tool_is_in_the_map_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test logs_come_in_bounded_pages_by_byte_offset_865 ... 
+thread 'logs_come_in_bounded_pages_by_byte_offset_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test the_depot_map_has_a_row_for_every_old_action_and_a_reason_for_every_gap_865 ... ok
+test the_same_work_through_the_cli_and_the_mcp_server_lands_in_one_journal_865 ... 
+thread 'the_same_work_through_the_cli_and_the_mcp_server_lands_in_one_journal_865' panicked at crates/busfactory-rigyard-cli/tests/common/session.rs:114:17:
+no answer (channel is empty and sending half is closed); transcript:
+-> {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"probe","version":"1"},"protocolVersion":"2025-06-18"}}
+FAILED
+test tune_changes_the_slot_limit_through_the_ledger_and_only_with_admin_865 ... 
+thread 'tune_changes_the_slot_limit_through_the_ledger_and_only_with_admin_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+
+failures:
+
+failures:
+    a_bad_message_gets_the_json_rpc_error_for_it_and_the_server_goes_on_865
+    a_scripted_claude_code_style_session_submits_inspects_and_cancels_865
+    a_scripted_codex_style_session_waits_retries_abandons_a_wait_and_cancels_865
+    a_wait_with_no_time_left_answers_at_once_and_says_the_job_is_still_going_865
+    an_unsupported_protocol_version_is_answered_with_the_newest_one_865
+    by_default_only_inspection_tools_are_listed_and_the_rest_refuse_with_the_flag_to_use_865
+    each_allow_word_adds_exactly_its_tools_865
+    every_carried_command_answers_help_865
+    every_carried_tool_is_listed_and_every_listed_tool_is_in_the_map_865
+    logs_come_in_bounded_pages_by_byte_offset_865
+    the_same_work_through_the_cli_and_the_mcp_server_lands_in_one_journal_865
+    tune_changes_the_slot_limit_through_the_ledger_and_only_with_admin_865
+
+test result: FAILED. 1 passed; 12 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-cli --test mcp_865`
+     Running tests/route_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/route_865-2685118fdca3e7ed)
+
+running 16 tests
+test a_command_inside_an_allocation_runs_its_nested_commands_directly_865 ... 
+thread 'a_command_inside_an_allocation_runs_its_nested_commands_directly_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_competing_offrig_shim_stops_the_install_and_doctor_names_it_865 ... 
+thread 'a_competing_offrig_shim_stops_the_install_and_doctor_names_it_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:473:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 229
+FAILED
+test a_routed_command_waits_for_a_slot_and_says_why_on_stderr_865 ... 
+thread 'a_routed_command_waits_for_a_slot_and_says_why_on_stderr_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test a_second_install_is_refused_and_names_the_way_out_865 ... 
+thread 'a_second_install_is_refused_and_names_the_way_out_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:178:5:
+assertion `left == right` failed
+  left: 208
+ right: 0
+FAILED
+test a_shell_file_edited_after_install_loses_only_the_block_865 ... 
+thread 'a_shell_file_edited_after_install_loses_only_the_block_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:211:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test a_signal_to_the_wrapper_reaches_the_command_and_the_exit_code_says_which_865 ... 
+thread 'a_signal_to_the_wrapper_reaches_the_command_and_the_exit_code_says_which_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:434:10:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+test an_agent_settings_file_edited_after_install_is_left_alone_and_reported_865 ... 
+thread 'an_agent_settings_file_edited_after_install_is_left_alone_and_reported_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:228:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 229
+FAILED
+test commands_that_are_not_a_build_or_a_test_run_directly_and_leave_no_job_865 ... 
+thread 'commands_that_are_not_a_build_or_a_test_run_directly_and_leave_no_job_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:334:55:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+test doctor_checks_the_installed_routing_and_notices_a_changed_shim_865 ... 
+thread 'doctor_checks_the_installed_routing_and_notices_a_changed_shim_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:154:33:
+["--json", "doctor"]: EOF while parsing a value at line 1 column 0: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+test install_then_uninstall_restores_every_file_byte_for_byte_865 ... 
+thread 'install_then_uninstall_restores_every_file_byte_for_byte_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:123:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test nothing_reaches_agent_settings_or_the_shell_unless_the_command_names_the_file_865 ... 
+thread 'nothing_reaches_agent_settings_or_the_shell_unless_the_command_names_the_file_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:193:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test routed_commands_pass_output_and_exit_codes_through_865 ... 
+thread 'routed_commands_pass_output_and_exit_codes_through_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:280:51:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+test the_agent_hook_rewrites_a_plain_build_or_test_and_leaves_everything_else_alone_865 ... 
+thread 'the_agent_hook_rewrites_a_plain_build_or_test_and_leaves_everything_else_alone_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:502:9:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+test the_bypass_variable_runs_the_command_directly_and_touches_no_state_865 ... 
+thread 'the_bypass_variable_runs_the_command_directly_and_touches_no_state_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:352:10:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+test the_rc_block_puts_the_shims_first_on_path_865 ... 
+thread 'the_rc_block_puts_the_shims_first_on_path_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:259:5:
+assertion `left == right` failed
+  left: "/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/tmp/.tmph85Dir/real/cargo"
+ right: "/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/tmp/.tmph85Dir/shims/cargo"
+FAILED
+test uninstall_with_nothing_installed_says_so_and_changes_nothing_865 ... 
+thread 'uninstall_with_nothing_installed_says_so_and_changes_nothing_865' panicked at crates/busfactory-rigyard-cli/tests/route_865.rs:243:5:
+assertion `left == right` failed: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+  left: 208
+ right: 0
+FAILED
+
+failures:
+
+failures:
+    a_command_inside_an_allocation_runs_its_nested_commands_directly_865
+    a_competing_offrig_shim_stops_the_install_and_doctor_names_it_865
+    a_routed_command_waits_for_a_slot_and_says_why_on_stderr_865
+    a_second_install_is_refused_and_names_the_way_out_865
+    a_shell_file_edited_after_install_loses_only_the_block_865
+    a_signal_to_the_wrapper_reaches_the_command_and_the_exit_code_says_which_865
+    an_agent_settings_file_edited_after_install_is_left_alone_and_reported_865
+    commands_that_are_not_a_build_or_a_test_run_directly_and_leave_no_job_865
+    doctor_checks_the_installed_routing_and_notices_a_changed_shim_865
+    install_then_uninstall_restores_every_file_byte_for_byte_865
+    nothing_reaches_agent_settings_or_the_shell_unless_the_command_names_the_file_865
+    routed_commands_pass_output_and_exit_codes_through_865
+    the_agent_hook_rewrites_a_plain_build_or_test_and_leaves_everything_else_alone_865
+    the_bypass_variable_runs_the_command_directly_and_touches_no_state_865
+    the_rc_block_puts_the_shims_first_on_path_865
+    uninstall_with_nothing_installed_says_so_and_changes_nothing_865
+
+test result: FAILED. 0 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-cli --test route_865`
+     Running tests/tui_865.rs (/tmp/depot/01a2c10c-5d51-76e1-a7c1-498073dd2fdc/target/debug/deps/tui_865-b84cf80d883041d5)
+
+running 10 tests
+test contrast_follows_the_wcag_formula_865 ... 
+thread 'contrast_follows_the_wcag_formula_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:255:5:
+assertion failed: (contrast([0, 0, 0], [255, 255, 255]) - 21.0).abs() < 1e-9
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test every_drawn_cell_meets_wcag_aa_in_both_themes_and_sizes_865 ... MIN_TEXT dark 80x24 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.00 over 0 cells
+
+thread 'every_drawn_cell_meets_wcag_aa_in_both_themes_and_sizes_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:245:13:
+dark 80x24: 0 text cells
+MIN_UI dark 80x24 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.00 over 0 cells
+FAILED
+test palette_pairs_meet_wcag_aa_in_both_themes_865 ... 
+thread 'palette_pairs_meet_wcag_aa_in_both_themes_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:204:13:
+dark text 1.00
+CONTRAST dark text 1.00
+FAILED
+test snapshot_at_120x40_865 ... 
+thread 'snapshot_at_120x40_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:135:5:
+assertion `left == right` failed
+  left: 0
+ right: 40
+FAILED
+test snapshot_at_80x24_865 ... 
+thread 'snapshot_at_80x24_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:128:5:
+assertion `left == right` failed
+  left: 0
+ right: 24
+FAILED
+test snapshot_of_an_empty_queue_865 ... 
+thread 'snapshot_of_an_empty_queue_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:115:14:
+snapshot empty_80x24 is missing or differs
+----- actual -----
+----- end -----
+FAILED
+test snapshot_with_the_second_row_selected_865 ... 
+thread 'snapshot_with_the_second_row_selected_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:115:14:
+snapshot queue_80x24_selected is missing or differs
+----- actual -----
+----- end -----
+FAILED
+test the_reason_for_each_wait_and_each_reservation_are_on_screen_at_both_sizes_865 ... 
+thread 'the_reason_for_each_wait_and_each_reservation_are_on_screen_at_both_sizes_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:160:9:
+80x24
+
+FAILED
+test the_selected_row_moves_and_never_runs_off_the_list_865 ... 
+thread 'the_selected_row_moves_and_never_runs_off_the_list_865' panicked at crates/busfactory-rigyard-cli/tests/tui_865.rs:183:5:
+assertion `left != right` failed
+  left: ""
+ right: ""
+FAILED
+test the_tui_command_prints_the_same_screen_as_text_for_the_real_state_865 ... 
+thread 'the_tui_command_prints_the_same_screen_as_text_for_the_real_state_865' panicked at crates/busfactory-rigyard-cli/tests/common/mod.rs:138:9:
+["hosts", "probe"]: status ExitStatus(unix_wait_status(53248))
+--- stdout
+
+--- stderr
+rigyard: not built yet
+
+FAILED
+
+failures:
+
+failures:
+    contrast_follows_the_wcag_formula_865
+    every_drawn_cell_meets_wcag_aa_in_both_themes_and_sizes_865
+    palette_pairs_meet_wcag_aa_in_both_themes_865
+    snapshot_at_120x40_865
+    snapshot_at_80x24_865
+    snapshot_of_an_empty_queue_865
+    snapshot_with_the_second_row_selected_865
+    the_reason_for_each_wait_and_each_reservation_are_on_screen_at_both_sizes_865
+    the_selected_row_moves_and_never_runs_off_the_list_865
+    the_tui_command_prints_the_same_screen_as_text_for_the_real_state_865
+
+test result: FAILED. 0 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-cli --test tui_865`
+   Doc-tests busfactory_rigyard_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 5 targets failed:
+    `-p busfactory-rigyard-cli --test cli_865`
+    `-p busfactory-rigyard-cli --test exit_865`
+    `-p busfactory-rigyard-cli --test mcp_865`
+    `-p busfactory-rigyard-cli --test route_865`
+    `-p busfactory-rigyard-cli --test tui_865`
+depot: collecting: the command ended; waiting for its container to stop
+depot: failed
+depot: passenger 01a2c10c-5d51-76e1-a7c1-497f792ac8a0 ended failed 

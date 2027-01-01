@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, TaskState, MAX_TRIPS};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, Limits};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, TaskState, MAX_TRIPS};
+use busfactory_depot_core::fake::FakeDriver;
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -25,7 +25,7 @@ fn alice() -> Principal {
 struct Fleet {
     config: DepotConfig,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
     _dir: tempfile::TempDir,
 }
@@ -33,7 +33,7 @@ struct Fleet {
 fn fleet(limits: serde_json::Value) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     for id in ["w1", "w2"] {
         backend.add_bus(
             id,

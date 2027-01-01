@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::api::{ParcelInfo, ParcelList};
-use busfactory_depot_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
+use busfactory_depot_core::driver::{Launch, Observation, SecretMount, TaskState};
 use busfactory_depot_core::luggage::is_digest;
 use busfactory_depot_core::report::{
     parcel_matcher, FinalReport, LogAck, LogChunk, PassengerManifest, MAX_PARCEL_FILES,
@@ -63,7 +63,7 @@ impl Coordinator {
 
     /// Turns a service spec into one that starts the runner: the argv and the passenger's environment
     /// travel in the manifest, the token and CA as secrets.
-    pub(super) fn for_runner(&self, spec: &mut ServiceSpec, url: &str) {
+    pub(super) fn for_runner(&self, spec: &mut Launch, url: &str) {
         let trip = spec.trip_id;
         spec.command = vec![RUNNER_PATH.into()];
         spec.env = BTreeMap::from([
@@ -330,6 +330,20 @@ impl Coordinator {
                 && ids.insert(a.id.clone())
                 && names.insert(a.name.clone())
         });
+        report.parcel_counts.retain_mut(|count| {
+            let Some(asked) = passenger
+                .request
+                .parcels
+                .iter()
+                .find(|a| a.glob == count.glob)
+            else {
+                return false;
+            };
+            count.kept = parcel_matcher(&asked.glob).map_or(0, |matches| {
+                report.parcels.iter().filter(|a| matches(&a.name)).count() as u64
+            });
+            true
+        });
         if report.parcels.len() < claimed && report.collection_error.is_none() {
             report.collection_error = Some(format!(
                 "{} of the reported parcels did not arrive whole",
@@ -397,7 +411,7 @@ impl Coordinator {
         &self,
         db: &Connection,
         passenger: &PassengerStatus,
-        seen: Option<&ServiceObservation>,
+        seen: Option<&Observation>,
     ) -> Result<(PassengerState, PassengerOutcome), DepotError> {
         let id = passenger.trip.id.to_string();
         let engine_code = seen.and_then(|s| s.exit_code);
@@ -479,9 +493,10 @@ impl Coordinator {
 
     pub fn parcels(&self, who: &Principal, passenger: TicketId) -> Result<ParcelList, DepotError> {
         let db = self.readers.get()?;
-        let record = owned(&db, who, passenger)?;
+        let trip = owned(&db, who, passenger)?.passenger.trip.id.to_string();
         Ok(ParcelList {
-            parcels: store::parcels(&db, &record.passenger.trip.id.to_string())?,
+            parcels: store::parcels(&db, &trip)?,
+            counts: store::report(&db, &trip)?.map_or_else(Vec::new, |r| r.parcel_counts),
         })
     }
 

@@ -15,6 +15,8 @@ fn slow() -> SlowPass {
         slowest_call: Some("docker info".into()),
         slowest_call_ms: Some(5_290),
         io_pressure_hundredths: Some(1_750),
+        driver: None,
+        backend_calls: 0,
     }
 }
 

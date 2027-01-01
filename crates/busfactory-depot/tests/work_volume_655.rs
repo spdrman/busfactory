@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, Launch};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::json;
@@ -19,14 +19,14 @@ const ENGINE: &str = "[fleet]\nbus_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
 }
 
 fn fleet(bus_url: Option<&str>, buses: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -53,7 +53,7 @@ fn fleet(bus_url: Option<&str>, buses: &str) -> Fleet {
     }
 }
 
-async fn handed_over(fleet: &Fleet) -> ServiceSpec {
+async fn handed_over(fleet: &Fleet) -> Launch {
     let request: PassengerRequest = serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -164,13 +164,13 @@ async fn a_bus_with_no_declaration_gets_a_plain_volume() {
     assert!(serde_json::to_value(work).unwrap()["options"].is_null());
 }
 
-fn work_spec(trip: TripId) -> ServiceSpec {
+fn work_spec(trip: TripId) -> Launch {
     let mount = json!({
         "volume": format!("depot-work-{trip}"),
         "target": "/work",
         "options": {"type": "tmpfs", "device": "tmpfs", "o": "size=2g"},
     });
-    ServiceSpec {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: trip,
@@ -186,7 +186,13 @@ fn work_spec(trip: TripId) -> ServiceSpec {
         binds: Vec::new(),
         pids_limit: 64,
         platform: Default::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: vec![serde_json::from_value(mount).unwrap()],
@@ -201,9 +207,9 @@ async fn swarm_makes_the_work_volume_with_the_buses_local_driver_options() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let trip = TripId::new();
-    backend.create(&work_spec(trip)).await.unwrap();
+    backend.launch(&work_spec(trip)).await.unwrap();
     let sent = api.lock().unwrap().created.remove(0);
     let mount = &sent["TaskTemplate"]["ContainerSpec"]["Mounts"][0];
     assert_eq!(mount["Source"], format!("depot-work-{trip}"));
@@ -236,9 +242,9 @@ async fn removing_the_service_removes_its_work_volume_from_the_bus() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
-    backend.remove(name).await.unwrap();
+    backend.stop(name).await.unwrap();
     assert_eq!(
         engine.lock().unwrap().removed_volumes,
         [format!("depot-work-{trip}")]

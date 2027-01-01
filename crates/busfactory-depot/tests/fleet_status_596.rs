@@ -1,7 +1,7 @@
 #[path = "common/fleet_rig.rs"]
 mod fleet_rig;
 
-use busfactory_depot_core::backend::service_name;
+use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::report::{FinalReport, Termination};
 use busfactory_depot_core::PassengerState;
 use fleet_rig::{alice, fleet, size, GIB};
@@ -27,13 +27,14 @@ async fn the_fleet_status_counts_the_queue_and_times_the_waits_596() {
     assert_eq!(status.oldest_pending_age_ms, Some(120_000));
     assert_eq!(
         (
-            status.queue_wait_ms_hour.count,
-            status.queue_wait_ms_hour.p50,
-            status.queue_wait_ms_hour.p95
+            status.queue_wait_spread_hour.count,
+            status.queue_wait_spread_hour.p50,
+            status.queue_wait_spread_hour.p95
         ),
-        (3, 0, 300_000)
+        (4, None, None)
     );
     assert_eq!(status.queue_wait_ms_day, status.queue_wait_ms_hour);
+    assert_eq!(status.queue_wait_spread_day, status.queue_wait_spread_hour);
     assert_eq!(
         (
             status.run_time_ms_hour.count,
@@ -138,6 +139,7 @@ async fn the_peak_memory_a_passenger_reached_is_set_against_what_it_reserved_596
         last_log_seq: 0,
         logs_truncated: false,
         parcels: Vec::new(),
+        parcel_counts: Vec::new(),
         missing_parcels: Vec::new(),
         oom_killed: false,
         peak_memory_bytes: Some(GIB / 2),

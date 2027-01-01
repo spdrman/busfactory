@@ -1,0 +1,58 @@
+{
+  "artifacts": {
+    "files": [],
+    "left_out": [],
+    "missing": [],
+    "write_back": "not_applicable"
+  },
+  "attempt_id": "01900000-0000-7000-8000-000000000065",
+  "created_ms": 9500,
+  "digest": "sha256:f37fcbfd1417765d2ae87b35f17d4c1f91f5112f4e88f3b45e1ada7af5303881",
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "launch": {
+    "applied_limits": {
+      "cpu_period_us": 100000,
+      "cpu_quota_us": 300000,
+      "memory_max_bytes": 6442450944,
+      "memory_swap_max_bytes": 0,
+      "pids_max": 4096
+    },
+    "handle": "wrapper-4242",
+    "image_digest": "sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d",
+    "launched_ms": 2500
+  },
+  "logs": [],
+  "outcome": {
+    "class": "succeeded",
+    "command_exit_code": 0,
+    "end_evidence": "runtime_report",
+    "error_code": null,
+    "message": null,
+    "oom": "none",
+    "raw_exit": null,
+    "signal": null,
+    "unknown_reason": null
+  },
+  "previous_digest": null,
+  "revision": 1,
+  "schema_version": "1.0",
+  "signature": null,
+  "target": {
+    "arch": "amd64",
+    "id": null,
+    "kind": "local",
+    "name": "this-host"
+  },
+  "timings": {
+    "cancel_requested_ms": null,
+    "ended_ms": 9000,
+    "intent_ms": 2000,
+    "launched_ms": 2500,
+    "started_ms": 3000,
+    "submitted_ms": 1000
+  },
+  "usage": {
+    "cpu_usec": 12000000,
+    "peak_memory_bytes": 1073741824
+  }
+}

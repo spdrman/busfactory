@@ -4,8 +4,8 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{Backend, ServiceSpec};
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::{Driver, Launch};
 use busfactory_depot_core::{Platform, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
@@ -20,8 +20,8 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    let spec = ServiceSpec {
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    let spec = Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -35,14 +35,20 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         },
         pids_limit: 64,
         platform: Platform::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
         binds: vec![("/var/lib/depot-spool".into(), "/spool".into())],
         reserve_memory_bytes: None,
     };
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
     let sent = api.lock().unwrap().created.remove(0);
     assert_eq!(
         sent["TaskTemplate"]["ContainerSpec"]["Mounts"],

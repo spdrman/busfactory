@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use busfactory_depot_core::backend::{Backend, TaskState};
+use busfactory_depot_core::driver::{Driver, TaskState};
 use busfactory_depot_core::{ErrorCode, PassengerState};
 
 use super::invariants::History;
@@ -136,7 +136,7 @@ async fn unknown_passengers_whose_service_is_gone_hold_no_dispatch_slot() {
         .collect();
     for passenger in &unknown {
         fleet.tick(2).await;
-        fleet.fake.remove(&fleet.name(*passenger)).await.unwrap();
+        fleet.fake.stop(&fleet.name(*passenger)).await.unwrap();
     }
     fleet.tick(3).await;
     let fleet = fleet.restart();
@@ -159,7 +159,7 @@ async fn unknown_passengers_with_nothing_left_do_not_fill_the_accepted_passenger
     });
     let passenger = fleet.submit("a");
     fleet.tick(2).await;
-    fleet.fake.remove(&fleet.name(passenger)).await.unwrap();
+    fleet.fake.stop(&fleet.name(passenger)).await.unwrap();
     fleet.tick(3).await;
     assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);
     fleet.submit("b");

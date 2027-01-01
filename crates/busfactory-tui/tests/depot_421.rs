@@ -68,6 +68,7 @@ fn passenger(
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
             cpu_usec: None,
             peak_memory_bytes: None,
             peak_anon_bytes: None,
@@ -78,6 +79,7 @@ fn passenger(
         updated_at_ms: created,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 
@@ -109,6 +111,7 @@ fn bus(
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         load: None,

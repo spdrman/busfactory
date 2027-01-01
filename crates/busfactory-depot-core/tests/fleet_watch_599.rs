@@ -29,6 +29,7 @@ fn bus(host: &str, availability: Availability, reasons: &[&str]) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }
@@ -140,6 +141,70 @@ fn a_bus_that_stays_out_is_repeated_slowly() {
         }]
     );
     assert!(watch.observe(1_000 + REPEAT_WARN_MS + 1, &bad).is_empty());
+}
+
+#[test]
+fn the_coordinators_bus_kept_out_on_purpose_is_not_repeated_in_five_hours_957() {
+    let mut watch = BusWatch::default();
+    watch.quiet_coordinator_bus = true;
+    let mut host = bus(
+        "HIGARA",
+        Availability::Ready,
+        &["manager is not taking passengers"],
+    );
+    host.hosts_coordinator = true;
+    let first = watch.observe(0, std::slice::from_ref(&host));
+    assert_eq!(first.len(), 1);
+    assert!(!matches!(first[0], BusEvent::StillOut { .. }));
+    let hour = 3_600_000;
+    for step in 1..=10u64 {
+        let later = watch.observe(step * hour / 2, std::slice::from_ref(&host));
+        assert!(later.is_empty(), "{later:?}");
+    }
+}
+
+#[test]
+fn a_reason_change_on_the_coordinators_bus_is_said_once_957() {
+    let mut watch = BusWatch::default();
+    watch.quiet_coordinator_bus = true;
+    let mut host = bus(
+        "HIGARA",
+        Availability::Ready,
+        &["manager is not taking passengers"],
+    );
+    host.hosts_coordinator = true;
+    watch.observe(0, std::slice::from_ref(&host));
+    host.ineligible_reasons = vec!["manager is not taking passengers".into(), "disk low".into()];
+    let changed = watch.observe(60_000, std::slice::from_ref(&host));
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert!(watch
+        .observe(120_000, std::slice::from_ref(&host))
+        .is_empty());
+}
+
+#[test]
+fn a_reason_change_on_an_ordinary_bus_is_repeated_at_once_957() {
+    let mut watch = BusWatch::default();
+    watch.observe(0, &[bus("a", Availability::Ready, &[NO_LABEL])]);
+    let worse = [bus("a", Availability::Ready, &[NO_LABEL, "disk low"])];
+    assert_eq!(
+        watch.observe(60_000, &worse),
+        [BusEvent::StillOut {
+            hostname: "a".into(),
+            reasons: vec![NO_LABEL.into(), "disk low".into()]
+        }]
+    );
+    assert!(watch.observe(120_000, &worse).is_empty());
+}
+
+#[test]
+fn an_ordinary_bus_is_still_reminded_when_the_coordinator_bus_is_quiet_957() {
+    let mut watch = BusWatch::default();
+    watch.quiet_coordinator_bus = true;
+    let bad = [bus("a", Availability::Ready, &[NO_LABEL])];
+    watch.observe(0, &bad);
+    let again = watch.observe(REPEAT_WARN_MS, &bad);
+    assert!(matches!(again[..], [BusEvent::StillOut { .. }]));
 }
 
 #[test]

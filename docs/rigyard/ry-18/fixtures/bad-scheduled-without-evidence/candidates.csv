@@ -1,0 +1,2 @@
+id,candidate,origin,evidence_measures,threshold,status,evidence_ref,scheduled
+X1,a candidate,old key,M01,at least 20 percent,not_recorded,,yes

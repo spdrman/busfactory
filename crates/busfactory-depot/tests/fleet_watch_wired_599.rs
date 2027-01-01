@@ -1,37 +1,39 @@
-use std::sync::{Arc, Mutex};
-
 use async_trait::async_trait;
 use busfactory_depot::buses::remove_from_config;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{
-    Backend, BackendError, FleetObservation, ServiceObservation, ServiceSpec,
-};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::LogChunk;
+use busfactory_depot_core::driver::{
+    Capabilities, Driver, DriverError, FleetObservation, Launch, LogPage, Observation,
+};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{Arch, Availability, BusInfo, Platform, ResourceRequest};
+use std::sync::{Arc, Mutex};
 
 const NO_LABEL: &str = "no bus label depot.enabled=true";
 
 struct Scripted {
-    inner: Arc<FakeBackend>,
+    inner: Arc<FakeDriver>,
     buses: Mutex<Vec<BusInfo>>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
 }
 
 #[async_trait]
-impl Backend for Scripted {
-    async fn health(&self) -> Result<String, BackendError> {
+impl Driver for Scripted {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    async fn health(&self) -> Result<String, DriverError> {
         self.inner.health().await
     }
 
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(self.buses.lock().unwrap().clone())
     }
 
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         let buses = self.buses.lock().unwrap().clone();
         Ok(FleetObservation {
             buses,
@@ -39,33 +41,34 @@ impl Backend for Scripted {
         })
     }
 
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
+        self.inner.launch(spec).await
     }
 
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         self.inner.inspect(name).await
     }
 
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         self.inner.list_owned().await
     }
 
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        self.inner.output(name, after_seq, max_bytes).await
     }
 
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
+        self.inner.stop(name).await
     }
 
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.restored.lock().unwrap().push(hostname.to_owned());
-        Ok(())
-    }
-
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.dropped.lock().unwrap().push(hostname.to_owned());
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
+        let seen = if open { &self.restored } else { &self.dropped };
+        seen.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
 }
@@ -97,13 +100,53 @@ fn bus(host: &str, availability: Availability, reasons: &[&str]) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
     }
 }
 
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct Captured;
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        CAPTURED.with(|log| log.borrow_mut().extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture_log() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(|| Captured)
+            .init();
+    });
+    CAPTURED.with(|log| log.borrow_mut().clear());
+}
+
+fn logged(text: &str) -> Vec<String> {
+    CAPTURED.with(|log| {
+        String::from_utf8_lossy(&log.borrow())
+            .lines()
+            .filter(|line| line.contains(text))
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
 struct Rig {
     _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
     scripted: Arc<Scripted>,
     coordinator: Arc<Coordinator>,
 }
@@ -112,7 +155,7 @@ fn rig(expected: &[&str], restore: bool, buses: Vec<BusInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let scripted = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
+        inner: Arc::new(FakeDriver::new(clock.clone())),
         buses: Mutex::new(buses),
         restored: Mutex::default(),
         dropped: Mutex::default(),
@@ -122,9 +165,10 @@ fn rig(expected: &[&str], restore: bool, buses: Vec<BusInfo>) -> Rig {
     config.fleet.expected_buses = expected.iter().map(|s| (*s).to_owned()).collect();
     config.fleet.restore_label = restore;
     config.fleet.label_drift_grace_seconds = 0;
-    let coordinator = Coordinator::open(config, None, scripted.clone(), clock).unwrap();
+    let coordinator = Coordinator::open(config, None, scripted.clone(), clock.clone()).unwrap();
     Rig {
         _dir: dir,
+        clock,
         scripted,
         coordinator,
     }
@@ -185,9 +229,38 @@ async fn adding_a_control_bus_to_the_roster_is_refused_by_role_and_by_hosting_th
     let mut config = DepotConfig::parse("[buses.NAS]\nrole = \"control\"\n").unwrap();
     config.server.state_dir = dir.path().join("state");
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let by_role = Coordinator::open(config, None, backend, clock).unwrap();
     assert!(by_role.set_bus(&operator, "nas", &add).await.is_err());
+}
+
+#[tokio::test]
+async fn the_coordinators_bus_kept_out_on_purpose_logs_one_info_line_and_no_warning_957() {
+    capture_log();
+    let mut host = bus(
+        "HIGARA",
+        Availability::Ready,
+        &[
+            NO_LABEL,
+            "fleet.manager_takes_passengers is false and the coordinator runs here",
+        ],
+    );
+    host.hosts_coordinator = true;
+    let rig = rig(
+        &["MARS"],
+        false,
+        vec![host, bus("MARS", Availability::Ready, &[])],
+    );
+    for _ in 0..10 {
+        rig.coordinator.reconcile().await.unwrap();
+        rig.clock.advance(1_800_000);
+    }
+    let lines: Vec<String> = logged("fleet_watch")
+        .into_iter()
+        .filter(|line| line.contains("HIGARA"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("INFO"), "{}", lines[0]);
 }
 
 #[tokio::test]

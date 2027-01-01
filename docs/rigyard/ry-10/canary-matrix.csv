@@ -1,0 +1,244 @@
+case,what,result,rung,depot_job
+K01,the owner scope gets its entry back,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K02,another project with identical inputs gets a miss,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K03,another principal on the same project gets a miss,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K04,other inputs in the same scope get a miss,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K10,the copied entry fails its check,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K11,it is moved out of the lookup path,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K12,it is kept for inspection,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K13,the original is intact,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects a flipped byte in the body,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,a flipped byte in the body: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects a truncated body,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,a truncated body: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects a body swapped for another,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,a body swapped for another: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects a body and content digest both rewritten,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,a body and content digest both rewritten: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects a header with no body,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,a header with no body: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects garbage,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,garbage: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K20,detects an empty file,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K21,an empty file: the next lookup is a miss and not a poisoned hit,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K30,an entry sealed with another key fails,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K31,purge reports what it removed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K32,the purged scope is empty,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K33,other scopes keep their entries,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+K34,purging an empty scope is fine,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C01,submit accepted with canaries only in env and denied locations,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C02,only the allow-listed variable is forwarded,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C03,.aws/ is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C03,.ssh/ is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C03,.git/ is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C04,.env is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C04,.npmrc is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C04,.git-credentials is left out and listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C05,the rig has none of the secret files,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C06,"no canary on the rig, in logs or in the journal (scan and grep -rFl)",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,Cargo.toml: refused as URL with credentials,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,Cargo.toml: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,src/config.rs: refused as GitHub token,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,src/config.rs: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/aws.txt: refused as AWS access key,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/aws.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/npm.txt: refused as registry credential,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/npm.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/key.txt: refused as private key,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/key.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/bearer.txt: refused as bearer token,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/bearer.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/plain.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/plain.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/b64.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/b64.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/hex.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/hex.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/hex-upper.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/hex-upper.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/b64-offset-1.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/b64-offset-1.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/b64-offset-2.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/b64-offset-2.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C10,notes/b64-offset-0-inside.txt: refused as known secret value,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C11,notes/b64-offset-0-inside.txt: nothing journaled and nothing sent,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C20,canary in argv refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C21,credential-named variable on the allow-list is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C22,token-shaped value in a neutral variable is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C23,nothing was journaled by the refusals,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C30,stored log has no canary,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C31,ordinary lines survive,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C32,receipt has no canary,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C33,receipt message keeps its words,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C34,no canary in logs or journal files (scan and grep -rFl),PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C40,required denied path rejected by name,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C41,nothing journaled,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C42,required missing path rejected by name,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C50,no file is transferred by default,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C51,no variable is forwarded by default,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C52,everything is listed as left out,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.env is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.npmrc is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.aws/credentials is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.ssh/id_ed25519 is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.git/config is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C60,.git-credentials is not sent even with allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+C61,ordinary files still go,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I01,a genuine grant is accepted,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I02,rejects a grant with another project written in,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I02,rejects a grant with a longer expiry written in,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I02,rejects a grant whose principal was swapped,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I02,rejects a grant with a made-up seal,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I02,rejects a grant sealed by another coordinator,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I03,rejects an expired grant,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I04,rejects another principal using the grant,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I05,rejects a project the grant does not name,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I06,rejects a rig the grant does not name,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I07,rejects an unknown credential,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I08,rejects a credential that is one character off,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I10,a person cannot grant themselves trust,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I11,a short token is refused at enrollment,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I12,a revoked grant stops working,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I13,a revoked principal cannot authenticate,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I14,and cannot use the grant,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I15,a revoked rig is no longer covered,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I20,the right key proves the rig,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I21,the same proof cannot be replayed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I22,a worker with another key is rejected,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I23,a proof for one nonce does not pass for another,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I24,a nonce this coordinator never issued is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I25,a proof for another rig name does not pass,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I26,a revoked rig fails even with the right key,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I30,bob's credential with alice's grant is rejected,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I31,a job naming alice under bob's credential and grant is rejected,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I32,nothing was journaled,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I33,the stored trust digests come from the grant and not from the client,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I40,bob cannot read alice's log,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I41,bob cannot cancel alice's job,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I42,and the journal holds no cancel request,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I43,a job that does not exist reads the same as one that is not yours,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I44,an unknown credential cannot read,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I45,alice reads her own log,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I46,an operator reads it too,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I47,an operator may cancel,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+I48,the owner's second cancel changes nothing,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L01,lane A sees its own dirty files,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L02,lane B sees its own dirty files,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L03,"same path, different content per lane",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L04,"temp, data and work directories are all different",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L05,port blocks do not overlap,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L06,a file in A's temp and data is not in B's,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L07,the environment handed to each lane names its own directories and ports,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L08,a lane directory is private to its owner,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L10,a live lane cannot be claimed twice,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L11,a released lane can be claimed again,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L12,sixteen concurrent claims get sixteen disjoint port blocks,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L13,the seventeenth is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L14,"lane name """" is refused",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L14,"lane name ""."" is refused",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L14,"lane name "".."" is refused",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L14,"lane name ""a/b"" is refused",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L14,"lane name ""../x"" is refused",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L20,the first write-back is applied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L21,the conflicting path is named,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L22,the working file keeps the first version,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L23,the local version is preserved,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L24,the remote version is preserved,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L25,the rest of the refused batch is not applied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L27,the whole remote batch is kept so one conflict costs no re-run,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L26,no temporary file is left behind,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L30,refused as a conflict,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L31,the developer's edit stands,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L32,a remote delete of a locally edited file is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L33,a file that exists locally but was never synced is not overwritten,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L40,"writes, a delete and a link are applied",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L41,a path outside the allow-list is skipped and reported,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L42,the executable bit follows,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L43,the link exists and points inside,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L44,writing what is already there is not a conflict,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L50,a write-back is refused while another holds the workspace,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L52,a different preserve directory does not get around the lock,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L51,and goes through once it is released,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L60,nothing is written under the default policy,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L70,a lane of another project is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+L71,the lane of the job's own project is accepted,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.env is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,app/.env is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.env.local is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.ssh/id_rsa is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,home/u/.ssh/config is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.aws/credentials is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.git/config is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,sub/.git/hooks/pre-commit is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.npmrc is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,a/b/.netrc is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,certs/server.pem is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,k/tls.key is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,x/id_ed25519.pub is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.config/gh/hosts.yml is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.ENV is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.Ssh/id_rsa is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,Certs/Server.PEM is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,ID_RSA is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,infra/prod.tfvars is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,terraform.tfstate is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.VAULT-TOKEN is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,deploy/Credentials.json is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.cargo/credentials.toml is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.docker/config.json is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P01,.git-credentials is denied,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,src/lib.rs is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,.gitignore is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,.github/workflows/ci.yml is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,environment.md is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,keys.md is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,docs/ssh.md is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,envoy/main.rs is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P02,docs/tfstate.md is allowed under allow-all,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P03,a listed directory matches,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P04,a listed file matches,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P05,a star stays inside one directory,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P06,everything else is not listed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P07,the default policy lists nothing,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+P08,a directory that an allow pattern can reach is entered,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the absolute link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"absolute: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the relative link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"relative: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the chain link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"chain: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the dot-dot through a link link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"dot-dot through a link: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the directory link link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"directory link: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the dangling link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"dangling: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S01,sync refuses the absolute into the workspace link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S02,"absolute into the workspace: nothing journaled, nothing sent",PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S03,a src that is a link to the outside is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S04,inside links are carried as links,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S05,a workspace path that is itself a link works,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a new link that points outside,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a new absolute link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a write through an existing link to the outside,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a write onto an existing link,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a delete through a link to the outside,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S10,write-back refuses a write through a link made in the same batch,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S11,nothing outside the workspace changed,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S12,the workspace has no new file,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a parent directory,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a absolute path,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a current directory,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a dot segment inside,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a dot segment ahead of a denied name,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a empty segment,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a git directory in other letters,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a git hook,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a dotenv,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S20,write-back refuses a ssh key,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S21,a refused batch applies none of its files,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S22,the outside is untouched,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S30,a canary in a returned file is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S31,and not written,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S40,a link whose target runs through a link of the same batch is refused,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9
+S41,and neither link was made,PASS,simulator,01a2c0be-c613-70d2-9a5b-2273fad887a9

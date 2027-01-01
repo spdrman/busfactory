@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::{PassWaits, SwarmBackend, PASS_WAITS};
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot::pass_waits::{PassWaits, PASS_WAITS};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
+use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::{PassengerRequest, PassengerState, Platform, TicketId};
 use docker_api::{bus, task, Api, Shared};
 use serde_json::json;
@@ -30,7 +31,7 @@ fn alice() -> Principal {
 struct Rig {
     c: Arc<Coordinator>,
     api: Shared,
-    swarm: Arc<SwarmBackend>,
+    swarm: Arc<SwarmDriver>,
 }
 
 async fn rig(cpus: u64, tweak: impl FnOnce(&mut DepotConfig)) -> Rig {
@@ -63,7 +64,7 @@ async fn rig_with_limits(
         },
     );
     let swarm = Arc::new(
-        SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+        SwarmDriver::new(Some(address), "local", "depot.enabled=true")
             .with_call_timeout(ms(call_ms))
             .with_stale_limit(ms(stale_ms)),
     );
@@ -348,7 +349,7 @@ async fn the_wait_counted_for_a_pass_is_its_own_wall_time_793() {
     PASS_WAITS
         .scope(waits.clone(), async {
             r.swarm.health().await.unwrap();
-            r.swarm.fleet_observation().await.unwrap();
+            r.swarm.fleet().await.unwrap();
         })
         .await;
     for one in foreign {

@@ -1,0 +1,29 @@
+id,owner,covered_by
+W01,both,C01 C05 C06
+W02,both,C07 C08 K6
+W03,scheduler,
+W04,scheduler,
+W05,both,C14 none-yet
+W06,scheduler,
+W07,scheduler,
+W08,both,C04 C14 K4
+W09,both,none-yet
+W10,scheduler,
+W11,both,gpus C10
+W12,both,none-yet
+W13,both,C12
+W14,both,secret_files C13
+W15,both,C12
+W16,both,volumes C15
+W17,driver,C15 volumes
+W18,neither,
+W19,scheduler,
+W20,scheduler,
+W21,both,none-yet
+W22,driver,none-yet
+W23,scheduler,
+W24,neither,
+W25,neither,
+W26,scheduler,
+W27,both,quiet_host C10
+W28,neither,

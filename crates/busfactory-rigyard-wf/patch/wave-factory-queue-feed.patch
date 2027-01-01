@@ -1,0 +1,50 @@
+diff --git a/crates/wave-factory/src/machine/state.rs b/crates/wave-factory/src/machine/state.rs
+index 109abae..edb408f 100644
+--- a/crates/wave-factory/src/machine/state.rs
++++ b/crates/wave-factory/src/machine/state.rs
+@@ -88,6 +88,44 @@ pub fn state() -> State {
+         available: memory::available(),
+         slots,
+         holding: works(line.holding),
+-        waiting: works(line.waiting),
++        waiting: works(line.waiting).into_iter().chain(rigyard_waiting()).collect(),
+     }
+ }
++
++fn rigyard_waiting() -> Vec<Work> {
++    let Ok(home) = crate::project::state_home() else {
++        return Vec::new();
++    };
++    let Ok(entries) = std::fs::read_dir(home.join("rigyard/holders")) else {
++        return Vec::new();
++    };
++    let mut found: Vec<Work> = entries
++        .filter_map(|entry| {
++            let text = std::fs::read_to_string(entry.ok()?.path()).ok()?;
++            let held: serde_json::Value = serde_json::from_str(&text).ok()?;
++            if held["granted"].as_bool().unwrap_or(false) {
++                return None;
++            }
++            let pid = u32::try_from(held["pid"].as_u64()?).ok()?;
++            if started(pid)? != held["start"].as_u64()? {
++                return None;
++            }
++            let agent = held["agent"].as_str().unwrap_or_default();
++            Some(Work {
++                project: Some(Owner::of(std::path::Path::new(held["project"].as_str()?))),
++                agent: Some(agent.to_string()).filter(|agent| !agent.is_empty()),
++                what: held["what"].as_str()?.to_string(),
++                pid,
++                since: held["since"].as_u64().unwrap_or(0),
++            })
++        })
++        .collect();
++    found.sort_by_key(|work| (work.since, work.pid));
++    found
++}
++
++fn started(pid: u32) -> Option<u64> {
++    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
++    let (_, after) = text.rsplit_once(") ")?;
++    after.split_whitespace().nth(19)?.parse().ok()
++}

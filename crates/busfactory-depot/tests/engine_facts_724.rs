@@ -4,8 +4,8 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot::swarm::SwarmDriver;
+use busfactory_depot_core::driver::Driver;
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
@@ -25,7 +25,7 @@ async fn issue_724_buses_carry_what_the_engine_says_about_the_bus() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let buses = backend.buses().await.unwrap();
     let engine = |id: &str| {
         let w = buses.iter().find(|w| w.id == id).unwrap();

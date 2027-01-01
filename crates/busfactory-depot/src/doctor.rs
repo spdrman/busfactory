@@ -5,9 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use busfactory_depot_core::api::ListQuery;
-use busfactory_depot_core::backend::{Backend, BackendError};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
+#[cfg(feature = "driver-swarm")]
+use busfactory_depot_core::driver::Driver;
+use busfactory_depot_core::driver::{Capabilities, DriverError};
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
@@ -16,7 +18,7 @@ use busfactory_depot_core::{
 use serde::Serialize;
 
 use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
-use crate::swarm::{FleetService, SwarmBackend};
+use crate::drivers::FleetService;
 
 const PROBE: Duration = Duration::from_secs(15);
 
@@ -54,6 +56,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("stuck", "a passenger sits in submitted, starting or collecting", "busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger>"),
     ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
     ("fleet-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
+    ("driver", "a driver does not answer, or declares less than the passengers need", "busfactory doctor --depot names what it can and cannot do; fix the manager it talks to, see docs/depot/DRIVER-CONTRACT.md"),
     ("gpu", "a bus lists fewer cards than it should or a card probe fails", "busfactory depot buses, then check nvidia-smi on the bus and the probe's gpu_image"),
     ("gone-buses", "a bus left the fleet and nobody removed it", "busfactory depot bus check-out <name> if the bus left on purpose, else bring it back and relabel it"),
     ("expected-buses", "a bus in the expected list is not taking passengers", "busfactory depot buses for the reason per bus; busfactory depot bus check-out <name> to take one out on purpose"),
@@ -77,6 +80,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
+    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload; otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
     ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first"),
@@ -133,6 +137,41 @@ pub struct Report {
     ok: bool,
     checks: Vec<Check>,
     buses: Vec<Bus>,
+}
+
+pub fn driver_detail(capabilities: &Capabilities, health: &Result<String, String>) -> String {
+    let (can, cannot): (Vec<_>, Vec<_>) = [
+        ("own_queue", capabilities.own_queue),
+        ("bus_gate", capabilities.bus_gate),
+        ("reports_reservations", capabilities.reports_reservations),
+        ("gpus", capabilities.gpus),
+        ("sidecars", capabilities.sidecars),
+        ("volumes", capabilities.volumes),
+        ("secret_files", capabilities.secret_files),
+        ("hard_limits", capabilities.hard_limits),
+        ("nested_engine", capabilities.nested_engine),
+        ("quiet_host", capabilities.quiet_host),
+        ("outlives_driver", capabilities.outlives_driver),
+    ]
+    .into_iter()
+    .partition(|(_, declared)| *declared);
+    let names = |list: Vec<(&str, bool)>| {
+        list.into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let health = match health {
+        Ok(what) => format!("answers: {what}"),
+        Err(why) => format!("does not answer: {why}"),
+    };
+    format!(
+        "contract {}; delivery {:?}; can {}; cannot {}; {health}",
+        capabilities.contract,
+        capabilities.delivery,
+        names(can),
+        names(cannot)
+    )
 }
 
 fn gpu_checks(buses: &[BusInfo]) -> Vec<Check> {
@@ -309,6 +348,12 @@ fn disk_floor_checks(config: &DepotConfig, buses: &[BusInfo]) -> Vec<Check> {
                         limits.disk_floor_percent,
                         limits.floor_bytes(disk.total.unwrap_or(0)),
                     )
+                    .or_else(|| {
+                        disk.host_below_floor(
+                            limits.disk_floor_percent,
+                            limits.floor_bytes(disk.host_total.unwrap_or(0)),
+                        )
+                    })
                     .map(|why| check("disk floor", Verdict::Warn, format!("{} is held: {why}", w.hostname))),
                 None => Some(check(
                     "disk floor",
@@ -825,7 +870,7 @@ fn with_fix(mut c: Check, fix: String) -> Check {
     c
 }
 
-async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<T, String> {
+async fn timed<T>(ask: impl Future<Output = Result<T, DriverError>>) -> Result<T, String> {
     match tokio::time::timeout(PROBE, ask).await {
         Ok(answer) => answer.map_err(|e| e.message),
         Err(_) => Err(format!("no answer in {}s", PROBE.as_secs())),
@@ -1034,6 +1079,14 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
                     }
+                    if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
+                    {
+                        checks.extend(
+                            fleet
+                                .state_over_ceiling
+                                .map(|why| check("state ceiling", Verdict::Warn, why)),
+                        );
+                    }
                     if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
                         checks.extend(unapplied_check(&answer));
                     }
@@ -1092,10 +1145,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
         }
     }
 
-    let swarm = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
-        .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
-        .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
-        .with_bus_roles(config.bus_roles());
+    let swarm = crate::drivers::local(config);
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {
@@ -1115,9 +1165,21 @@ pub async fn examine(config: &DepotConfig) -> Report {
         ),
         (None, Err(e)) => check("manager", Verdict::Fail, e.clone()),
     });
+    #[cfg(feature = "driver-swarm")]
+    if local.is_ok() || !managed_elsewhere {
+        checks.push(check(
+            format!("driver {}", swarm.capabilities().name),
+            if local.is_ok() {
+                Verdict::Ok
+            } else {
+                Verdict::Warn
+            },
+            driver_detail(&swarm.capabilities(), &local),
+        ));
+    }
 
     if local.is_ok() {
-        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.leftovers()).await {
+        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.sweep()).await {
             for l in left {
                 checks.push(with_fix(
                     check(
@@ -1624,6 +1686,7 @@ mod tests {
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            driver: None,
             disk_note: None,
             disk_cache_bytes: None,
             host: None,
@@ -1937,6 +2000,7 @@ mod tests {
                 leftover_note: None,
                 cache_start: None,
                 reserved_memory_bytes: None,
+                last_borrower_at_ms: None,
             },
             request,
             principal: "alice".into(),
@@ -1944,6 +2008,7 @@ mod tests {
             updated_at_ms,
             hint: None,
             placement: None,
+            queue: None,
         }
     }
 
@@ -2833,6 +2898,28 @@ mod tests {
             checks[0].detail.contains("free-space floor"),
             "{}",
             checks[0].detail
+        );
+    }
+
+    #[test]
+    fn a_host_volume_under_the_floor_is_a_warning_with_the_numbers_943() {
+        let disk = serde_json::json!({
+            "reserved": 0,
+            "free": 400u64 << 30,
+            "total": 1000u64 << 30,
+            "host_free": 2u64 << 30,
+            "host_total": 926u64 << 30,
+        });
+        let held = BusInfo {
+            disk: Some(serde_json::from_value(disk).unwrap()),
+            ..bus(true, &[])
+        };
+        let checks = disk_floor_checks(&DepotConfig::default(), &[held]);
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.verdict == Verdict::Warn && c.detail.contains("host volume")),
+            "{checks:?}"
         );
     }
 

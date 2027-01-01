@@ -16,10 +16,10 @@ use busfactory_depot::auth::Tokens;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ParcelInfo;
-use busfactory_depot_core::backend::{service_name, Backend};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, TRIP_ENV};
 use busfactory_depot_core::{PassengerStatus, ResourceRequest, TicketId};
@@ -30,7 +30,7 @@ const TOKEN: &str = "alice-token-0123456789";
 
 struct Fleet {
     dir: tempfile::TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
     /// The client's home: its token and config.
     home: PathBuf,
@@ -40,7 +40,7 @@ struct Fleet {
 fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -260,6 +260,7 @@ impl Fleet {
                     last_log_seq,
                     logs_truncated: false,
                     parcels,
+                    parcel_counts: Vec::new(),
                     missing_parcels: Vec::new(),
                     oom_killed: false,
                     peak_memory_bytes: None,
@@ -482,7 +483,7 @@ fn retry_is_a_linked_trip_and_an_unknown_outcome_has_to_be_acknowledged() {
     until("running", || {
         (fleet.state(&passenger) == "running").then_some(())
     });
-    fleet.runtime.block_on(fleet.backend.remove(&name)).unwrap();
+    fleet.runtime.block_on(fleet.backend.stop(&name)).unwrap();
     until("unknown", || {
         (fleet.state(&passenger) == "outcome_unknown").then_some(())
     });

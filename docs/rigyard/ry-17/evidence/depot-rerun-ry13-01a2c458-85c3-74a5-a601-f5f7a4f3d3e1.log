@@ -1,0 +1,435 @@
+depot: packed 3594 files, 25956618 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3594 files, luggage 5bfd64021534622485fa2219395f1b43890cbbce89b8147431464daf0442905e
+depot: passenger 01a2c458-85c3-74a5-a601-f5f7a4f3d3e1
+depot: queued: number 29 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 25 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 24 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 24 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded version_check v0.9.5
+  Downloaded utf8parse v0.2.2
+  Downloaded errno v0.3.14
+  Downloaded generic-array v0.14.7
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded ref-cast v1.0.27
+  Downloaded heck v0.5.0
+  Downloaded anstyle-query v1.1.5
+  Downloaded block-buffer v0.10.4
+  Downloaded crypto-common v0.1.7
+  Downloaded strsim v0.11.1
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded colorchoice v1.0.5
+  Downloaded dyn-clone v1.0.20
+  Downloaded pkg-config v0.3.34
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded itoa v1.0.18
+  Downloaded cpufeatures v0.2.17
+  Downloaded thiserror-impl v2.0.21
+  Downloaded sha2 v0.10.9
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded schemars_derive v1.2.3
+  Downloaded thiserror v2.0.21
+  Downloaded zmij v1.0.23
+  Downloaded signal-hook v0.3.18
+  Downloaded unicode-ident v1.0.27
+  Downloaded hashlink v0.12.2
+  Downloaded bitflags v2.13.2
+  Downloaded getrandom v0.4.3
+  Downloaded anstream v1.0.0
+  Downloaded proc-macro2 v1.0.107
+  Downloaded quote v1.0.47
+  Downloaded fallible-iterator v0.3.0
+  Downloaded digest v0.10.7
+  Downloaded anstyle v1.0.14
+  Downloaded smallvec v1.16.5
+  Downloaded shlex v2.0.1
+  Downloaded serde_core v1.0.230
+  Downloaded foldhash v0.2.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded anstyle-parse v1.0.0
+  Downloaded clap_lex v1.1.1
+  Downloaded cfg-if v1.0.5
+  Downloaded cfg_aliases v0.2.2
+  Downloaded uuid v1.29.2
+  Downloaded serde_derive v1.0.230
+  Downloaded serde v1.0.230
+  Downloaded clap_derive v4.6.7
+  Downloaded typenum v1.20.1
+  Downloaded schemars v1.2.3
+  Downloaded cc v1.11.1
+  Downloaded rusqlite v0.41.1
+  Downloaded serde_json v1.0.157
+  Downloaded clap_builder v4.6.7
+  Downloaded hashbrown v0.17.1
+  Downloaded vcpkg v0.2.15
+  Downloaded memchr v2.8.3
+  Downloaded clap v4.6.7
+  Downloaded syn v3.0.9
+  Downloaded nix v0.31.3
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling cc v1.11.1
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling cfg-if v1.0.5
+   Compiling zmij v1.0.23
+   Compiling libsqlite3-sys v0.39.1
+   Compiling ref-cast v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling getrandom v0.4.3
+   Compiling serde v1.0.230
+   Compiling hashbrown v0.17.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling utf8parse v0.2.2
+   Compiling bitflags v2.13.2
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling anstyle-parse v1.0.0
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling colorchoice v1.0.5
+   Compiling cfg_aliases v0.2.2
+   Compiling anstyle-query v1.1.5
+   Compiling fallible-iterator v0.3.0
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling smallvec v1.16.5
+   Compiling anstyle v1.0.14
+   Compiling anstream v1.0.0
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling nix v0.31.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling errno v0.3.14
+   Compiling strsim v0.11.1
+   Compiling clap_lex v1.1.1
+   Compiling signal-hook v0.3.18
+   Compiling heck v0.5.0
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-journal)
+   Compiling signal-hook-registry v1.4.8
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-admission)
+   Compiling clap v4.6.7
+   Compiling busfactory-rigyard-launch v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-launch)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.46s
+ Downloading crates ...
+  Downloaded autocfg v1.5.1
+  Downloaded approx v0.5.1
+  Downloaded ar_archive_writer v0.5.5
+  Downloaded anyhow v1.0.104
+  Downloaded ident_case v1.0.1
+  Downloaded by_address v1.2.1
+  Downloaded bitflags v1.3.2
+  Downloaded rustversion v1.0.23
+  Downloaded fastrand v2.5.0
+  Downloaded atomic v0.6.1
+  Downloaded equivalent v1.0.3
+  Downloaded num-conv v0.2.2
+  Downloaded fixedbitset v0.4.2
+  Downloaded filedescriptor v0.8.3
+  Downloaded allocator-api2 v0.2.21
+  Downloaded bit-vec v0.6.3
+  Downloaded bit-set v0.5.3
+  Downloaded strum_macros v0.28.0
+  Downloaded document-features v0.2.12
+  Downloaded castaway v0.2.4
+  Downloaded siphasher v1.0.4
+  Downloaded strum v0.28.0
+  Downloaded once_cell v1.21.4
+  Downloaded phf_generator v0.11.3
+  Downloaded pest_stack_guard v1.0.1
+  Downloaded palette_math v0.7.7
+  Downloaded wezterm-dynamic v0.2.1
+  Downloaded mac_address v1.2.1
+  Downloaded powerfmt v0.2.1
+  Downloaded hex v0.4.3
+  Downloaded ratatui-termina v0.1.0
+  Downloaded wezterm-blob-leases v0.1.1
+  Downloaded rustc_version v0.4.1
+  Downloaded phf_shared v0.11.3
+  Downloaded darling_macro v0.20.11
+  Downloaded memmem v0.1.1
+  Downloaded finl_unicode v1.5.1
+  Downloaded scopeguard v1.2.0
+  Downloaded phf_codegen v0.11.3
+  Downloaded phf v0.11.3
+  Downloaded either v1.19.0
+  Downloaded num-derive v0.4.2
+  Downloaded lazy_static v1.5.1
+  Downloaded num_threads v0.1.8
+  Downloaded lab v0.11.0
+  Downloaded instability v0.3.7
+  Downloaded wezterm-color-types v0.3.0
+  Downloaded psm v0.1.32
+  Downloaded darling v0.20.11
+  Downloaded time-core v0.1.9
+  Downloaded bytemuck v1.25.2
+  Downloaded ratatui-macros v0.7.2
+  Downloaded memoffset v0.9.1
+  Downloaded csscolorparser v0.6.2
+  Downloaded vtparse v0.6.2
+  Downloaded signal-hook-mio v0.2.5
+  Downloaded wezterm-dynamic-derive v0.1.1
+  Downloaded static_assertions v1.1.0
+  Downloaded stacker v0.1.25
+  Downloaded unicode-truncate v2.0.1
+  Downloaded convert_case v0.10.0
+  Downloaded ratatui-termwiz v0.1.2
+  Downloaded indoc v2.0.8
+  Downloaded mio v1.2.4
+  Downloaded base64 v0.22.1
+  Downloaded ucd-trie v0.1.7
+  Downloaded tempfile v3.27.0
+  Downloaded semver v1.0.28
+  Downloaded wezterm-input-types v0.1.0
+  Downloaded ryu v1.0.23
+  Downloaded num-traits v0.2.19
+  Downloaded terminfo v0.9.0
+  Downloaded derive_more v2.1.1
+  Downloaded ratatui v0.30.2
+  Downloaded libm v0.2.16
+  Downloaded compact_str v0.9.1
+  Downloaded euclid v0.22.14
+  Downloaded minimal-lexical v0.2.1
+  Downloaded wezterm-bidi v0.2.3
+  Downloaded termina v0.3.3
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded aho-corasick v1.1.5
+  Downloaded regex v1.13.1
+  Downloaded pest v2.9.6
+  Downloaded crossterm v0.29.0
+  Downloaded itertools v0.14.0
+  Downloaded nom v7.1.3
+  Downloaded derive_more-impl v2.1.1
+  Downloaded parking_lot v0.12.5
+  Downloaded ratatui-core v0.1.2
+  Downloaded portable-atomic v1.15.0
+  Downloaded ratatui-widgets v0.3.2
+  Downloaded darling_core v0.20.11
+  Downloaded palette v0.7.7
+  Downloaded syn v1.0.109
+  Downloaded time v0.3.55
+  Downloaded unicode-width v0.2.0
+  Downloaded syn v2.0.119
+  Downloaded regex-syntax v0.8.11
+  Downloaded nix v0.29.0
+  Downloaded object v0.39.1
+  Downloaded rand v0.8.8
+  Downloaded termwiz v0.23.3
+  Downloaded rustix v1.1.6
+  Downloaded getrandom v0.3.4
+  Downloaded log v0.4.35
+  Downloaded kasuari v0.4.13
+  Downloaded fancy-regex v0.11.0
+  Downloaded phf_macros v0.11.3
+  Downloaded pest_meta v2.9.6
+  Downloaded parking_lot_core v0.9.12
+  Downloaded regex-automata v0.4.18
+  Downloaded litrs v1.0.1
+  Downloaded deranged v0.5.9
+  Downloaded critical-section v1.2.0
+  Downloaded ratatui-crossterm v0.1.2
+  Downloaded ordered-float v4.6.0
+  Downloaded lru v0.18.5
+  Downloaded lock_api v0.4.14
+  Downloaded fnv v1.0.7
+  Downloaded thiserror-impl v1.0.69
+  Downloaded termios v0.3.3
+  Downloaded rand_core v0.6.4
+  Downloaded pest_generator v2.9.6
+  Downloaded pest_derive v2.9.6
+  Downloaded palette_derive v0.7.7
+  Downloaded line-clipping v0.3.8
+  Downloaded thiserror v1.0.69
+  Downloaded deltae v0.3.2
+  Downloaded linux-raw-sys v0.12.1
+   Compiling syn v2.0.119
+   Compiling bitflags v2.13.2
+   Compiling allocator-api2 v0.2.21
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling rustversion v1.0.23
+   Compiling ident_case v1.0.1
+   Compiling fnv v1.0.7
+   Compiling darling_core v0.20.11
+   Compiling either v1.19.0
+   Compiling itertools v0.14.0
+   Compiling darling_macro v0.20.11
+   Compiling strum_macros v0.28.0
+   Compiling castaway v0.2.4
+   Compiling static_assertions v1.1.0
+   Compiling rustix v1.1.6
+   Compiling unicode-width v0.2.0
+   Compiling parking_lot_core v0.9.12
+   Compiling ryu v1.0.23
+   Compiling compact_str v0.9.1
+   Compiling unicode-truncate v2.0.1
+   Compiling darling v0.20.11
+   Compiling kasuari v0.4.13
+   Compiling strum v0.28.0
+   Compiling convert_case v0.10.0
+   Compiling lru v0.18.5
+   Compiling linux-raw-sys v0.12.1
+   Compiling scopeguard v1.2.0
+   Compiling indoc v2.0.8
+   Compiling log v0.4.35
+   Compiling critical-section v1.2.0
+   Compiling ratatui-core v0.1.2
+   Compiling instability v0.3.7
+   Compiling mio v1.2.4
+   Compiling lock_api v0.4.14
+   Compiling derive_more-impl v2.1.1
+   Compiling hashlink v0.12.2
+   Compiling num-conv v0.2.2
+   Compiling num_threads v0.1.8
+   Compiling litrs v1.0.1
+   Compiling time-core v0.1.9
+   Compiling powerfmt v0.2.1
+   Compiling deranged v0.5.9
+   Compiling rusqlite v0.41.1
+   Compiling time v0.3.55
+   Compiling document-features v0.2.12
+   Compiling parking_lot v0.12.5
+   Compiling derive_more v2.1.1
+   Compiling signal-hook-mio v0.2.5
+   Compiling line-clipping v0.3.8
+   Compiling crossterm v0.29.0
+   Compiling ratatui-widgets v0.3.2
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-journal)
+   Compiling nix v0.31.3
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-admission)
+   Compiling ratatui-macros v0.7.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling busfactory-rigyard-launch v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-launch)
+   Compiling busfactory-rigyard-cli v0.4.2 (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/src/crates/busfactory-rigyard-cli)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.55s
+     Running tests/cli_865.rs (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/target/debug/deps/cli_865-6fd5370f11fafd17)
+
+running 22 tests
+test a_clean_state_passes_doctor_and_every_check_is_named_865 ... ok
+test a_command_ended_by_a_signal_exits_128_plus_the_signal_865 ... ok
+test a_job_that_needs_hard_limits_is_refused_or_runs_hard_never_quietly_reduced_865 ... ok
+test a_job_waits_with_a_reason_that_is_printed_and_listed_865 ... ok
+test a_queue_timeout_cancels_a_waiting_run_with_224_865 ... ok
+test a_request_no_host_can_meet_is_refused_with_the_constraint_named_865 ... ok
+test a_second_driver_never_starts_a_job_that_has_started_865 ... ok
+test an_unknown_outcome_is_never_retried_without_an_acknowledgement_865 ... ok
+test audit_and_report_count_what_happened_865 ... ok
+test cancel_ends_a_running_job_frees_its_slot_and_exits_the_driver_with_223_865 ... ok
+test cancel_takes_a_queued_job_out_of_the_queue_865 ... ok
+test doctor_reports_another_rigyard_earlier_on_path_and_stays_quiet_otherwise_865 ... ok
+test hosts_lists_the_local_machine_once_it_has_been_probed_865 ... ok
+test ids_resolve_by_a_unique_prefix_and_say_so_when_they_do_not_865 ... ok
+test no_model_key_is_read_or_needed_anywhere_865 ... ok
+test output_and_exit_code_of_a_run_are_the_commands_own_865 ... ok
+test retry_is_a_new_job_with_the_same_command_865 ... ok
+test submit_prints_only_the_id_and_the_job_finishes_with_a_receipt_865 ... ok
+test the_host_id_is_the_first_machine_id_that_is_not_empty_865 ... ok
+test the_old_depot_names_still_answer_with_one_line_of_warning_865 ... ok
+test the_version_names_the_product_865 ... ok
+test wait_returns_the_exit_code_and_gives_up_with_232_865 ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.06s
+
+     Running tests/exit_865.rs (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/target/debug/deps/exit_865-b216bccda3b7a3ee)
+
+running 3 tests
+test a_stated_depot_equivalent_is_a_real_depot_code_865 ... ok
+test rigyards_codes_stay_clear_of_depots_and_of_ordinary_exits_865 ... ok
+test the_documented_range_is_the_table_in_the_code_865 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/mcp_865.rs (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/target/debug/deps/mcp_865-0cb2646b7f6a2155)
+
+running 13 tests
+test a_bad_message_gets_the_json_rpc_error_for_it_and_the_server_goes_on_865 ... ok
+test a_scripted_claude_code_style_session_submits_inspects_and_cancels_865 ... ok
+test a_scripted_codex_style_session_waits_retries_abandons_a_wait_and_cancels_865 ... ok
+test a_wait_with_no_time_left_answers_at_once_and_says_the_job_is_still_going_865 ... ok
+test an_unsupported_protocol_version_is_answered_with_the_newest_one_865 ... ok
+test by_default_only_inspection_tools_are_listed_and_the_rest_refuse_with_the_flag_to_use_865 ... ok
+test each_allow_word_adds_exactly_its_tools_865 ... ok
+test every_carried_command_answers_help_865 ... ok
+test every_carried_tool_is_listed_and_every_listed_tool_is_in_the_map_865 ... ok
+test logs_come_in_bounded_pages_by_byte_offset_865 ... ok
+test the_depot_map_has_a_row_for_every_old_action_and_a_reason_for_every_gap_865 ... ok
+test the_same_work_through_the_cli_and_the_mcp_server_lands_in_one_journal_865 ... ok
+test tune_changes_the_slot_limit_through_the_ledger_and_only_with_admin_865 ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+
+     Running tests/route_865.rs (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/target/debug/deps/route_865-2685118fdca3e7ed)
+
+running 16 tests
+test a_command_inside_an_allocation_runs_its_nested_commands_directly_865 ... ok
+test a_competing_offrig_shim_stops_the_install_and_doctor_names_it_865 ... ok
+test a_routed_command_waits_for_a_slot_and_says_why_on_stderr_865 ... ok
+test a_second_install_is_refused_and_names_the_way_out_865 ... ok
+test a_shell_file_edited_after_install_loses_only_the_block_865 ... ok
+test a_signal_to_the_wrapper_reaches_the_command_and_the_exit_code_says_which_865 ... ok
+test an_agent_settings_file_edited_after_install_is_left_alone_and_reported_865 ... ok
+test commands_that_are_not_a_build_or_a_test_run_directly_and_leave_no_job_865 ... ok
+test doctor_checks_the_installed_routing_and_notices_a_changed_shim_865 ... ok
+test install_then_uninstall_restores_every_file_byte_for_byte_865 ... ok
+test nothing_reaches_agent_settings_or_the_shell_unless_the_command_names_the_file_865 ... ok
+test routed_commands_pass_output_and_exit_codes_through_865 ... ok
+test the_agent_hook_rewrites_a_plain_build_or_test_and_leaves_everything_else_alone_865 ... ok
+test the_bypass_variable_runs_the_command_directly_and_touches_no_state_865 ... ok
+test the_rc_block_puts_the_shims_first_on_path_865 ... ok
+test uninstall_with_nothing_installed_says_so_and_changes_nothing_865 ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+
+     Running tests/tui_865.rs (/tmp/depot/01a2c458-85c3-74a5-a601-f5f88e44e310/target/debug/deps/tui_865-b84cf80d883041d5)
+
+running 10 tests
+test contrast_follows_the_wcag_formula_865 ... ok
+test every_drawn_cell_meets_wcag_aa_in_both_themes_and_sizes_865 ... ok
+test palette_pairs_meet_wcag_aa_in_both_themes_865 ... ok
+test snapshot_at_120x40_865 ... ok
+test snapshot_at_80x24_865 ... ok
+test snapshot_of_an_empty_queue_865 ... ok
+test snapshot_with_the_second_row_selected_865 ... ok
+test the_reason_for_each_wait_and_each_reservation_are_on_screen_at_both_sizes_865 ... ok
+test the_selected_row_moves_and_never_runs_off_the_list_865 ... ok
+test the_tui_command_prints_the_same_screen_as_text_for_the_real_state_865 ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+EXITS ry13=0
+depot: succeeded
+depot exit 0

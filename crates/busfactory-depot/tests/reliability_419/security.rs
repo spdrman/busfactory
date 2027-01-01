@@ -1,18 +1,14 @@
-//! Callers who should get nothing: no token, somebody else's, a forged runner credential, paths
-//! that climb, and services that are not the journal's to delete.
-
 use std::net::SocketAddr;
 
-use busfactory_depot_core::backend::{Backend, LABEL_TRIP};
 use busfactory_depot_core::client::DepotClient;
+use busfactory_depot_core::driver::{Driver, LABEL_TRIP};
 use busfactory_depot_core::report::{RUNNER_API, TRIP_ENV};
 use busfactory_depot_core::{PassengerState, TicketId, TripId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::chaos::Call;
 use super::{fleet, fleet_with, request, service, size, token, Fleet};
+use busfactory_depot_conformance::chaos::Call;
 
-/// One request with the target exactly as written, so no client library tidies the path first.
 async fn raw(
     address: SocketAddr,
     method: &str,
@@ -27,7 +23,6 @@ async fn raw(
         body.len()
     );
     stream.write_all(head.as_bytes()).await.unwrap();
-    // The server may answer and hang up before a refused body is all sent.
     let _ = stream.write_all(body).await;
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer).await;
@@ -40,7 +35,6 @@ async fn raw(
     (status, answer)
 }
 
-/// Every route that names a passenger, and the two that do not.
 fn routes(passenger: TicketId) -> Vec<(&'static str, String)> {
     let digest = "0".repeat(64);
     vec![
@@ -127,7 +121,6 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
     };
     let (trip, own) = runner(&fleet, first);
     let (_, neighbours) = runner(&fleet, second);
-    // sha256 of "x"
     let digest = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
     let upload = format!("{RUNNER_API}/{trip}/parcels/{digest}");
     let invented = format!("{RUNNER_API}/{}/parcels/{digest}", TripId::new());
@@ -142,7 +135,6 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
         let (status, _) = raw(address, "PUT", target, Some(bearer), b"x").await;
         assert_eq!(status, 401, "{target}");
     }
-    // The runner's token opens nothing of the client API.
     let (status, _) = raw(address, "GET", "/v1/passengers", Some(&own), b"").await;
     assert_eq!(status, 401);
     let climbing = format!("{RUNNER_API}/{trip}/parcels/..%2F..%2Frunner.key");
@@ -153,14 +145,12 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
     let kept = std::fs::read_dir(state.join("parcels")).unwrap().count();
     assert_eq!(kept, 0);
 
-    // Once the trip is over its own token is no good either.
     fleet.fake.finish(&fleet.name(first), 0);
     fleet.tick(2).await;
     fleet.clock.advance(21_600_000 + 1_000);
     fleet.tick(1).await;
     let (status, _) = raw(address, "PUT", &upload, Some(&own), b"x").await;
     assert_eq!(status, 409);
-    // Nothing of the upload that came too late either.
     assert_eq!(std::fs::read_dir(state.join("parcels")).unwrap().count(), 0);
 }
 
@@ -251,9 +241,8 @@ async fn paths_that_climb_get_nothing_and_leave_nothing() {
 #[tokio::test]
 async fn services_the_journal_does_not_know_are_never_removed() {
     let fleet = fleet_with(&[("a", size(4, 8))], |_| {});
-    // Same fleet labels, but no passenger here: say, another state directory's.
     let stranger = service();
-    fleet.fake.create(&stranger).await.unwrap();
+    fleet.fake.launch(&stranger).await.unwrap();
     let passenger = fleet.submit("a");
     let name = fleet.name(passenger);
     fleet.tick(2).await;
@@ -268,8 +257,6 @@ async fn services_the_journal_does_not_know_are_never_removed() {
         .contains(&Call::Removed(stranger.name())));
 }
 
-/// A service sitting on a passenger's own name, with a trip id this journal never made. The passenger
-/// fails; the service is not depot's to delete, not at once and not when the passenger expires.
 #[tokio::test]
 async fn a_service_with_a_trip_nobody_made_is_left_alone() {
     let fleet = fleet();
@@ -277,7 +264,7 @@ async fn a_service_with_a_trip_nobody_made_is_left_alone() {
     let mut squatter = service();
     squatter.ticket_id = passenger;
     assert_eq!(squatter.name(), fleet.name(passenger));
-    fleet.fake.create(&squatter).await.unwrap();
+    fleet.fake.launch(&squatter).await.unwrap();
     fleet.tick(4).await;
     assert_eq!(fleet.state(passenger), PassengerState::InfrastructureFailed);
     assert!(fleet

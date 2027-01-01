@@ -1,6 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use crate::config::Queue;
 use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
@@ -70,6 +73,10 @@ pub struct LoadReport {
     pub disk_free_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_disk_free_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_disk_total_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<GpuProbe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +173,8 @@ pub struct BusInfo {
     pub guard: Option<ResourceRequest>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosts_coordinator: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,9 +296,26 @@ pub struct DiskInfo {
     pub reserved: u64,
     pub free: Option<u64>,
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_free: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_total: Option<u64>,
 }
 
 impl DiskInfo {
+    pub fn host_below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
+        let (free, total) = (self.host_free?, self.host_total?);
+        let low = free < bytes || u128::from(free) * 100 < u128::from(total) * u128::from(percent);
+        low.then(|| {
+            format!(
+                "host volume below the free-space floor: {} free of {} (floor {percent}% or {})",
+                format_bytes(free),
+                format_bytes(total),
+                format_bytes(bytes)
+            )
+        })
+    }
+
     pub fn shortfall(&self, percent: u8, bytes: u64) -> u64 {
         let (Some(free), Some(total)) = (self.free, self.total) else {
             return 0;
@@ -395,6 +421,24 @@ impl BusInfo {
         self.host.as_deref().unwrap_or(&self.hostname)
     }
 
+    pub fn serves(&self, queues: &BTreeMap<String, Queue>, name: &str) -> bool {
+        let named = |queue: &Queue| {
+            let names = [
+                self.hostname.as_str(),
+                self.id.as_str(),
+                self.display_name(),
+            ];
+            queue
+                .buses
+                .iter()
+                .any(|bus| names.iter().any(|n| n.eq_ignore_ascii_case(bus)))
+        };
+        match queues.get(name) {
+            Some(queue) if named(queue) => true,
+            _ => name == "default" && !queues.values().any(named),
+        }
+    }
+
     pub fn bound(&self) -> Option<String> {
         let held = self.reserved?;
         let percent = |held: u64, total: u64| {
@@ -438,6 +482,13 @@ impl BusInfo {
     }
 
     pub fn missing<'a>(&'a self, requires: &'a [String]) -> impl Iterator<Item = &'a String> {
-        requires.iter().filter(|r| !self.labels.contains(r))
+        requires.iter().filter(|r| !self.carries(r))
+    }
+
+    pub fn carries(&self, label: &str) -> bool {
+        self.labels.iter().any(|l| l == label)
+            || label
+                .strip_prefix(crate::request::DRIVER_LABEL)
+                .is_some_and(|driver| self.driver.as_deref() == Some(driver))
     }
 }

@@ -1,0 +1,495 @@
+depot: packed 3174 files, 21957466 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3174 files, luggage 9be53b73c3732f9c4ce7d14db5279be7730baefa1168ddfe5da05b9be0d76a9a
+depot: passenger 01a2c171-8904-763a-93c9-a949ab182f47
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+depot: running on mars (amd64)
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+info: syncing channel updates for 1.99.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-10-15 for version 1.99.1 (58cf8f9c3 2026-10-13)
+info: downloading 3 components
+warn: the missing active toolchain `1.99.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded anstream v1.0.0
+  Downloaded anstyle v1.0.14
+  Downloaded atomic-waker v1.1.2
+  Downloaded anstyle-parse v1.0.0
+  Downloaded anstyle-query v1.1.5
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded itoa v1.0.19
+  Downloaded futures-task v0.3.34
+  Downloaded http-body-util v0.1.5
+  Downloaded indexmap v2.14.2
+  Downloaded smallvec v1.16.5
+  Downloaded clap_derive v4.6.7
+  Downloaded http-body v1.1.0
+  Downloaded mime v0.3.18
+  Downloaded toml v1.1.8+spec-1.1.0
+  Downloaded axum-core v0.5.6
+  Downloaded tokio-macros v2.7.2
+  Downloaded form_urlencoded v1.2.2
+  Downloaded utf8parse v0.2.2
+  Downloaded clap_lex v1.1.1
+  Downloaded colorchoice v1.0.5
+  Downloaded futures-core v0.3.34
+  Downloaded tower-layer v0.3.3
+  Downloaded strsim v0.11.1
+  Downloaded sync_wrapper v1.0.2
+  Downloaded heck v0.5.0
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded equivalent v1.0.3
+  Downloaded slab v0.4.12
+  Downloaded zmij v1.0.23
+  Downloaded tower-service v0.3.3
+  Downloaded httpdate v1.0.3
+  Downloaded percent-encoding v2.3.2
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded pin-project-lite v0.2.19
+  Downloaded serde_spanned v1.1.2
+  Downloaded httparse v1.10.1
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded matchit v0.8.4
+  Downloaded quote v1.0.47
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded serde_derive v1.0.230
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_core v1.0.230
+  Downloaded unicode-ident v1.0.27
+  Downloaded ryu v1.0.23
+  Downloaded socket2 v0.6.5
+  Downloaded clap v4.6.7
+  Downloaded serde v1.0.230
+  Downloaded toml_edit v0.25.22+spec-1.1.0
+  Downloaded regex-lite v0.1.9
+  Downloaded bytes v1.12.1
+  Downloaded memchr v2.8.4
+  Downloaded mio v1.2.4
+  Downloaded http v1.5.0
+  Downloaded tower v0.5.3
+  Downloaded hyper-util v0.1.21
+  Downloaded axum v0.8.9
+  Downloaded hashbrown v0.17.1
+  Downloaded hyper v1.12.0
+  Downloaded serde_json v1.0.157
+  Downloaded futures-util v0.3.34
+  Downloaded winnow v1.0.5
+  Downloaded clap_builder v4.6.7
+  Downloaded syn v3.0.10
+  Downloaded libc v0.2.191
+  Downloaded tokio v1.54.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.19
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling pin-project-lite v0.2.19
+   Compiling bytes v1.12.1
+   Compiling futures-core v0.3.34
+   Compiling serde v1.0.230
+   Compiling http v1.5.0
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling socket2 v0.6.5
+   Compiling http-body v1.1.0
+   Compiling mio v1.2.4
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.230
+   Compiling anstyle v1.0.14
+   Compiling winnow v1.0.5
+   Compiling zmij v1.0.23
+   Compiling httparse v1.10.1
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling tokio v1.54.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling strsim v0.11.1
+   Compiling serde_json v1.0.157
+   Compiling tower-service v0.3.3
+   Compiling memchr v2.8.4
+   Compiling clap_lex v1.1.1
+   Compiling heck v0.5.0
+   Compiling clap_derive v4.6.7
+   Compiling clap_builder v4.6.7
+   Compiling serde_spanned v1.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling smallvec v1.16.5
+   Compiling slab v0.4.12
+   Compiling tower-layer v0.3.3
+   Compiling futures-task v0.3.34
+   Compiling sync_wrapper v1.0.2
+   Compiling wave-factory v0.1.0 (/tmp/ry12-work/src/crates/wave-factory)
+   Compiling futures-util v0.3.34
+   Compiling hyper v1.12.0
+   Compiling form_urlencoded v1.2.2
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling http-body-util v0.1.5
+   Compiling mime v0.3.18
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.3
+   Compiling ryu v1.0.23
+   Compiling regex-lite v0.1.9
+   Compiling serde_urlencoded v0.7.1
+   Compiling indexmap v2.14.2
+   Compiling axum-core v0.5.6
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling axum v0.8.9
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling wave-viewer v0.1.0 (/tmp/ry12-work/src/crates/wave-viewer)
+    Finished `release` profile [optimized] target(s) in 56.70s
+native wave-factory: 7eee7309027771e36aa7ec602530e4d6b9350faf844328788403d653fb7bc378
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.19
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.1
+   Compiling http v1.5.0
+   Compiling utf8parse v0.2.2
+   Compiling serde v1.0.230
+   Compiling anstyle-parse v1.0.0
+   Compiling mio v1.2.4
+   Compiling http-body v1.1.0
+   Compiling socket2 v0.6.5
+   Compiling serde_derive v1.0.230
+   Compiling tokio-macros v2.7.2
+   Compiling winnow v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling httparse v1.10.1
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling zmij v1.0.23
+   Compiling anstream v1.0.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling tokio v1.54.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling memchr v2.8.4
+   Compiling tower-service v0.3.3
+   Compiling heck v0.5.0
+   Compiling serde_json v1.0.157
+   Compiling strsim v0.11.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling clap_lex v1.1.1
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling serde_spanned v1.1.2
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling tower-layer v0.3.3
+   Compiling smallvec v1.16.5
+   Compiling wave-factory v0.1.0 (/tmp/ry12-work/tree-feed/crates/wave-factory)
+   Compiling sync_wrapper v1.0.2
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling percent-encoding v2.3.2
+   Compiling form_urlencoded v1.2.2
+   Compiling futures-util v0.3.34
+   Compiling hyper v1.12.0
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling http-body-util v0.1.5
+   Compiling mime v0.3.18
+   Compiling ryu v1.0.23
+   Compiling hashbrown v0.17.1
+   Compiling regex-lite v0.1.9
+   Compiling equivalent v1.0.3
+   Compiling indexmap v2.14.2
+   Compiling serde_urlencoded v0.7.1
+   Compiling axum-core v0.5.6
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling axum v0.8.9
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling wave-viewer v0.1.0 (/tmp/ry12-work/tree-feed/crates/wave-viewer)
+    Finished `release` profile [optimized] target(s) in 46.70s
+patched wave-factory: ed62f792e31ffd5a865f2f500b40e54fb8ed715f655dbf0b1343750529b0109d
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded crypto-common v0.1.7
+  Downloaded cpufeatures v0.2.17
+  Downloaded errno v0.3.14
+  Downloaded digest v0.10.7
+  Downloaded cfg-if v1.0.5
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded bitflags v2.13.2
+  Downloaded block-buffer v0.10.4
+  Downloaded dyn-clone v1.0.20
+  Downloaded ref-cast v1.0.27
+  Downloaded itoa v1.0.18
+  Downloaded generic-array v0.14.7
+  Downloaded version_check v0.9.5
+  Downloaded serde_spanned v0.6.9
+  Downloaded toml_write v0.1.2
+  Downloaded toml_datetime v0.6.11
+  Downloaded thiserror-impl v2.0.21
+  Downloaded foldhash v0.2.0
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded sha2 v0.10.9
+  Downloaded thiserror v2.0.21
+  Downloaded toml v0.8.23
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded fallible-iterator v0.3.0
+  Downloaded schemars_derive v1.2.3
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded signal-hook v0.3.18
+  Downloaded hashlink v0.12.2
+  Downloaded shlex v2.0.1
+  Downloaded pkg-config v0.3.34
+  Downloaded uuid v1.29.2
+  Downloaded toml_edit v0.22.27
+  Downloaded getrandom v0.4.3
+  Downloaded schemars v1.2.3
+  Downloaded memchr v2.8.3
+  Downloaded typenum v1.20.1
+  Downloaded cc v1.11.1
+  Downloaded rusqlite v0.41.1
+  Downloaded winnow v0.7.15
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded libsqlite3-sys v0.39.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling syn v3.0.9
+   Compiling serde v1.0.230
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling serde_derive v1.0.230
+   Compiling find-msvc-tools v0.1.15
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.1
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling vcpkg v0.2.15
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling libsqlite3-sys v0.39.1
+   Compiling getrandom v0.4.3
+   Compiling cfg-if v1.0.5
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling utf8parse v0.2.2
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling thiserror v2.0.21
+   Compiling anstyle-parse v1.0.0
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling thiserror-impl v2.0.21
+   Compiling hashlink v0.12.2
+   Compiling dyn-clone v1.0.20
+   Compiling colorchoice v1.0.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling bitflags v2.13.2
+   Compiling anstyle v1.0.14
+   Compiling cpufeatures v0.2.17
+   Compiling anstyle-query v1.1.5
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.5
+   Compiling equivalent v1.0.3
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling indexmap v2.14.2
+   Compiling anstream v1.0.0
+   Compiling rusqlite v0.41.1
+   Compiling sha2 v0.10.9
+   Compiling schemars v1.2.3
+   Compiling uuid v1.29.2
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling clap_lex v1.1.1
+   Compiling winnow v0.7.15
+   Compiling toml_write v0.1.2
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling clap_builder v4.6.7
+   Compiling toml_edit v0.22.27
+   Compiling clap_derive v4.6.7
+   Compiling busfactory-rigyard-journal v0.4.2 (/work/src/crates/busfactory-rigyard-journal)
+   Compiling clap v4.6.7
+   Compiling toml v0.8.23
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling busfactory-rigyard-admission v0.4.2 (/work/src/crates/busfactory-rigyard-admission)
+   Compiling busfactory-rigyard-wf v0.4.2 (/work/src/crates/busfactory-rigyard-wf)
+   Compiling busfactory-rigyard-verify v0.4.2 (/work/src/crates/busfactory-rigyard-verify)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.39s
+ Downloading crates ...
+  Downloaded fastrand v2.5.0
+  Downloaded once_cell v1.21.4
+  Downloaded tempfile v3.27.0
+  Downloaded rustix v1.1.6
+  Downloaded linux-raw-sys v0.12.1
+   Compiling bitflags v2.13.2
+   Compiling rustix v1.1.6
+   Compiling rusqlite v0.41.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/work/src/crates/busfactory-rigyard-journal)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/work/src/crates/busfactory-rigyard-admission)
+   Compiling busfactory-rigyard-wf v0.4.2 (/work/src/crates/busfactory-rigyard-wf)
+   Compiling busfactory-rigyard-verify v0.4.2 (/work/src/crates/busfactory-rigyard-verify)
+error: couldn't read `crates/busfactory-rigyard-verify/tests/../../busfactory-rigyard-wf/patch/wave-factory-queue-feed.patch`: No such file or directory (os error 2)
+   --> crates/busfactory-rigyard-verify/tests/replay_864.rs:969:9
+    |
+969 |         include_str!("../../busfactory-rigyard-wf/patch/wave-factory-queue-feed.patch"),
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `busfactory-rigyard-verify` (test "replay_864") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+   Compiling busfactory-rigyard-wf v0.4.2 (/work/src/crates/busfactory-rigyard-wf)
+warning: variable does not need to be mutable
+   --> crates/busfactory-rigyard-wf/tests/device_864.rs:159:9
+    |
+159 |     let mut second = hold(&rig, &alpha, "lane B", "phone");
+    |         ----^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` on by default
+
+warning: `busfactory-rigyard-wf` (test "device_864") generated 1 warning (run `cargo fix --test "device_864"` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.02s
+     Running tests/admit_859.rs (/work/target/debug/deps/admit_859-426327df75b42855)
+
+running 15 tests
+test a_holder_killed_for_good_frees_its_place_for_the_next_job_859 ... ok
+test a_job_whose_slot_goes_away_while_it_waits_is_cancelled_859 ... ok
+test a_job_with_room_is_granted_at_once_and_says_nothing_else_859 ... ok
+test a_ledger_that_cannot_be_opened_leaves_the_job_to_native_admission_and_says_so_859 ... ok
+test a_project_that_is_not_switched_on_is_granted_at_once_and_leaves_no_file_859 ... ok
+test a_term_signal_releases_what_the_job_holds_and_cancels_what_it_waits_for_859 ... ok
+test a_waiter_killed_for_good_does_not_block_those_behind_it_859 ... ok
+test a_waiting_job_says_why_once_and_the_ledger_shows_it_queued_859 ... ok
+test jobs_of_one_project_and_agent_are_granted_in_the_order_they_came_859 ... ok
+test lowering_slots_touches_nothing_running_and_holds_new_jobs_back_859 ... ok
+test raising_slots_while_a_job_waits_lets_it_in_without_anybody_leaving_859 ... ok
+test status_names_who_holds_and_who_waits_859 ... ok
+test the_registry_names_who_waits_and_who_holds_and_forgets_them_859 ... ok
+test two_projects_share_one_limit_and_are_granted_in_the_order_they_came_859 ... ok
+test zero_slots_means_one_slot_for_each_core_as_it_does_natively_859 ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.80s
+
+     Running tests/device_864.rs (/work/target/debug/deps/device_864-d054c609a034ea59)
+
+running 9 tests
+test a_device_hold_takes_no_slot_so_the_command_inside_it_can_still_be_admitted_864 ... 
+thread 'a_device_hold_takes_no_slot_so_the_command_inside_it_can_still_be_admitted_864' panicked at crates/busfactory-rigyard-wf/tests/common/mod.rs:186:9:
+never granted, said ["note rigyard: waiting for a slot, 1 of 1 in use"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_device_holder_killed_for_good_frees_the_device_for_the_next_one_864 ... ok
+test a_device_the_project_does_not_list_is_named_and_left_to_wave_factorys_own_hold_864 ... 
+thread 'a_device_the_project_does_not_list_is_named_and_left_to_wave_factorys_own_hold_864' panicked at crates/busfactory-rigyard-wf/tests/device_864.rs:182:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+FAILED
+test a_held_device_blocks_a_second_hold_and_the_note_names_the_device_and_the_holder_864 ... 
+thread 'a_held_device_blocks_a_second_hold_and_the_note_names_the_device_and_the_holder_864' panicked at crates/busfactory-rigyard-wf/tests/device_864.rs:33:5:
+assertion failed: second.still_waiting()
+FAILED
+test a_job_without_a_device_never_waits_for_a_held_device_864 ... ok
+test a_project_that_is_not_switched_on_reserves_nothing_864 ... ok
+test the_registry_tells_a_waiting_hold_from_a_granted_one_864 ... 
+thread 'the_registry_tells_a_waiting_hold_from_a_granted_one_864' panicked at crates/busfactory-rigyard-wf/tests/common/mod.rs:231:5:
+gave up waiting for the second hold to be queued
+FAILED
+test the_same_device_name_in_two_projects_is_two_devices_864 ... ok
+test two_different_devices_are_held_at_the_same_time_864 ... 
+thread 'two_different_devices_are_held_at_the_same_time_864' panicked at crates/busfactory-rigyard-wf/tests/device_864.rs:84:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+FAILED
+
+failures:
+
+failures:
+    a_device_hold_takes_no_slot_so_the_command_inside_it_can_still_be_admitted_864
+    a_device_the_project_does_not_list_is_named_and_left_to_wave_factorys_own_hold_864
+    a_held_device_blocks_a_second_hold_and_the_note_names_the_device_and_the_holder_864
+    the_registry_tells_a_waiting_hold_from_a_granted_one_864
+    two_different_devices_are_held_at_the_same_time_864
+
+test result: FAILED. 4 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.31s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-wf --test device_864`
+     Running tests/install_859.rs (/work/target/debug/deps/install_859-51335f388793114a)
+
+running 4 tests
+test a_folder_that_is_no_checkout_is_refused_859 ... ok
+test another_commit_is_refused_before_anything_is_built_or_written_859 ... ok
+test the_patch_carried_here_is_the_file_written_for_the_pin_859 ... ok
+test uninstall_with_nothing_installed_says_so_and_changes_nothing_859 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/settings_859.rs (/work/target/debug/deps/settings_859-2637516c18c7f456)
+
+running 6 tests
+test a_broken_file_means_the_defaults_and_a_reason_and_a_missing_one_means_the_defaults_859 ... ok
+test a_missing_reserve_is_two_gb_or_a_quarter_and_zero_is_zero_859 ... ok
+test the_protected_projects_are_read_as_wave_factory_reads_them_859 ... ok
+test what_wave_factory_refuses_is_refused_here_too_859 ... ok
+test zero_memory_is_seventy_percent_of_the_computer_and_a_number_is_that_many_gb_859 ... ok
+test zero_slots_is_the_number_of_cores_and_any_other_number_is_itself_859 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/switch_859.rs (/work/target/debug/deps/switch_859-ce8d5ccc8f4dd470)
+
+running 12 tests
+test a_change_made_in_between_survives_and_is_reported_859 ... ok
+test a_file_of_other_settings_keeps_them_and_loses_the_env_it_never_had_859 ... ok
+test a_line_that_was_edited_by_hand_is_not_guessed_at_859 ... ok
+test a_missing_file_is_made_and_taken_away_again_with_its_folder_859 ... ok
+test a_project_that_is_not_protected_is_refused_with_the_way_to_protect_it_859 ... ok
+test a_protected_file_gains_exactly_one_line_and_gets_its_bytes_back_859 ... ok
+test a_second_enable_is_refused_and_a_disable_without_enable_is_too_859 ... ok
+test an_empty_object_and_a_one_line_file_both_come_back_byte_for_byte_859 ... ok
+test tabs_are_used_where_the_file_uses_them_859 ... ok
+test the_copies_taken_when_switching_on_are_kept_until_switching_off_859 ... ok
+test two_projects_switch_on_and_off_on_their_own_859 ... ok
+test what_cannot_be_changed_safely_is_refused_and_nothing_is_written_859 ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: 1 target failed:
+    `-p busfactory-rigyard-wf --test device_864`
+depot: failed
+depot: passenger 01a2c171-8904-763a-93c9-a949ab182f47 ended failed 

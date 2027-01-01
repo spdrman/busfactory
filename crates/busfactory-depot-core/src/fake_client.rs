@@ -238,6 +238,7 @@ impl FakeClient {
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
             cpu_usec: None,
             peak_memory_bytes: None,
             peak_anon_bytes: None,
@@ -328,6 +329,7 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    queue: None,
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),
@@ -455,6 +457,7 @@ impl DepotClient for FakeClient {
             chunks,
             next_cursor,
             truncated: false,
+            purged_by: None,
         })
     }
 
@@ -614,6 +617,7 @@ impl DepotClient for FakeClient {
             .ok_or_else(|| not_found(passenger))?;
         Ok(ParcelList {
             parcels: j.parcels.iter().map(|a| a.0.clone()).collect(),
+            counts: Vec::new(),
         })
     }
 

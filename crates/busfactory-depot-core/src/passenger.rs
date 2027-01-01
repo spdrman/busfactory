@@ -32,6 +32,9 @@ pub enum Blocker {
     NotReady {
         availability: Availability,
     },
+    Capability {
+        missing: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -87,6 +90,8 @@ pub struct TripStatus {
     pub cache_start: Option<crate::report::KeepStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved_memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_borrower_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -105,9 +110,15 @@ pub struct PassengerStatus {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
 }
 
 impl PassengerStatus {
+    pub fn queue_name(&self) -> &str {
+        self.queue.as_deref().unwrap_or("default")
+    }
+
     pub fn waits_on_cache_key(&self) -> bool {
         self.request.cache_key.is_some()
             && self

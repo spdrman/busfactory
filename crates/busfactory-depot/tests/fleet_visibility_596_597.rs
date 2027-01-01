@@ -4,9 +4,9 @@ mod docker_api;
 use std::sync::{Arc, Mutex};
 
 use busfactory_depot::cli::DepotCli;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::api::{BusUse, FleetStatus, GoneBus, Spread};
-use busfactory_depot_core::backend::Backend;
+use busfactory_depot_core::driver::Driver;
 use busfactory_depot_core::{
     Availability, ErrorCode, OomEvidence, OutcomeKind, PassengerOutcome, Platform, ResourceRequest,
 };
@@ -42,7 +42,7 @@ async fn a_bus_that_cannot_take_passengers_says_why_to_clients_596_597() {
         api.buses = vec![bus("n1", 4, 8), old, unlabelled, foreign];
     }
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let buses = backend.buses().await.unwrap();
     let by = |id: &str| buses.iter().find(|w| w.id == id).unwrap();
 
@@ -100,18 +100,19 @@ fn a_finished_passenger_gets_a_one_line_outcome_596() {
 fn busy_fleet() -> FleetStatus {
     FleetStatus {
         placement_wait: None,
+        state_over_ceiling: None,
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),
-        queue_wait_ms_hour: Spread {
+        queue_wait_spread_hour: busfactory_depot_core::stats::Spread {
             count: 3,
-            p50: 60_000,
-            p95: 600_000,
+            p50: Some(60_000),
+            p95: Some(600_000),
         },
-        queue_wait_ms_day: Spread {
+        queue_wait_spread_day: busfactory_depot_core::stats::Spread {
             count: 9,
-            p50: 30_000,
-            p95: 900_000,
+            p50: Some(30_000),
+            p95: Some(900_000),
         },
         run_time_ms_hour: Spread {
             count: 2,
@@ -146,8 +147,10 @@ fn busy_fleet() -> FleetStatus {
                 memory_bytes: 1 << 30,
             }),
             binds_first: Some("cpu".into()),
+            driver: None,
         }],
         report_fields: Vec::new(),
+        ..FleetStatus::default()
     }
 }
 
@@ -245,7 +248,7 @@ async fn the_fleets_own_services_are_listed_with_their_failed_tasks_596() {
         api.services = vec![guard, registry, passenger];
     }
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     let found = backend.fleet_services().await.unwrap();
     let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["depot-guard-n1", "depot-registry"]);

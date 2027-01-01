@@ -8,7 +8,6 @@ use busfactory_depot_core::{DepotError, ErrorCode};
 use crate::auth::Tokens;
 use crate::coordinator::Coordinator;
 use crate::server;
-use crate::swarm::SwarmBackend;
 
 pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
     let config = DepotConfig::load(discover(config_flag).as_deref())?;
@@ -25,25 +24,15 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
         .map(|dir| PathBuf::from(dir).join(".depot-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
-        let backend = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
-            .with_reserve(config.server_reserve()?.unwrap_or_default())
-            .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
-            .with_bus_roles(config.bus_roles())
-            .with_bus_engines(config.fleet.bus_engines.clone())
-            .with_call_timeout(std::time::Duration::from_millis(
-                config.limits.docker_call_timeout_ms,
-            ))
-            .with_stale_limit(std::time::Duration::from_secs(
-                config.limits.manager_stale_seconds,
-            ));
-        let coordinator = Coordinator::open(
+        let drivers = crate::drivers::registry(&config)?;
+        let coordinator = Coordinator::open_drivers(
             config,
             fleet_locks.as_deref(),
-            Arc::new(backend),
+            drivers,
             Arc::new(SystemClock),
         )?;
         coordinator.refuse_another_coordinator().await?;
-        if let Some(janitor) = crate::cleanup_docker::janitor(&coordinator.config())? {
+        if let Some(janitor) = crate::drivers::janitor(&coordinator.config())? {
             coordinator.set_janitor(janitor);
         }
         coordinator.set_config_path(discover(config_flag));

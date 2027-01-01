@@ -194,10 +194,9 @@ fn graph_has_no_workspace_deps() {
 
 #[test]
 fn every_crate_forbids_unsafe_code() {
-    let (mut checked, mut crates) = (0, 0);
     for entry in std::fs::read_dir(root().join("crates")).unwrap() {
         let dir = entry.unwrap().path();
-        crates += 1;
+        let mut checked = 0;
         for file in ["src/lib.rs", "src/main.rs"] {
             let path = dir.join(file);
             if path.exists() {
@@ -210,9 +209,8 @@ fn every_crate_forbids_unsafe_code() {
                 checked += 1;
             }
         }
+        assert!(checked >= 1, "{} has no lib.rs or main.rs", dir.display());
     }
-    // Every directory under crates/ is a crate, busfactory-graph-causl (outside the workspace) included.
-    assert_eq!(checked, crates, "expected one root file per crate");
 }
 
 #[test]

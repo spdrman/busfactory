@@ -82,7 +82,11 @@ impl Coordinator {
             if !still_held || riders.get(&bus.id).copied().unwrap_or(0) > 0 {
                 continue;
             }
-            match self.backend.drop_node_label(&bus.hostname).await {
+            match self
+                .bus_driver(&bus.hostname)
+                .gate_bus(&bus.hostname, false)
+                .await
+            {
                 Ok(()) => {
                     self.settled(&key);
                     tracing::info!(bus = %bus.hostname, "the last passenger has left, the bus is in maintenance");
@@ -102,7 +106,7 @@ impl Coordinator {
     }
 
     pub(super) async fn riding_on(&self, name: &str) -> Result<usize, DepotError> {
-        let buses = self.backend.buses().await.map_err(|e| {
+        let buses = self.live_buses(Some(name)).await.map_err(|e| {
             DepotError::new(
                 ErrorCode::ManagerUnavailable,
                 format!("cannot tell who rides on {name}: {}", e.message),
@@ -123,7 +127,7 @@ mod tests {
 
     use busfactory_depot_core::clock::FakeClock;
     use busfactory_depot_core::config::{DepotConfig, Image};
-    use busfactory_depot_core::fake::FakeBackend;
+    use busfactory_depot_core::fake::FakeDriver;
     use busfactory_depot_core::{PassengerRequest, ResourceRequest};
 
     use super::*;
@@ -149,7 +153,7 @@ mod tests {
     async fn a_check_in_after_the_bus_list_was_taken_keeps_the_label_765() {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::at(1_000_000));
-        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let backend = Arc::new(FakeDriver::new(clock.clone()));
         backend.add_bus(
             "w1",
             ResourceRequest {
@@ -195,7 +199,7 @@ mod tests {
             .iter()
             .any(|reason| reason.starts_with(DRAINING)));
         backend.finish(
-            &busfactory_depot_core::backend::service_name("local", ticket, 1),
+            &busfactory_depot_core::driver::service_name("local", ticket, 1),
             0,
         );
         c.reconcile().await.unwrap();

@@ -25,6 +25,10 @@ pub enum BusEvent {
         hostname: String,
         reasons: Vec<String>,
     },
+    OutByDesign {
+        hostname: String,
+        reasons: Vec<String>,
+    },
     Back {
         hostname: String,
     },
@@ -32,7 +36,8 @@ pub enum BusEvent {
 
 #[derive(Debug, Default)]
 pub struct BusWatch {
-    seen: BTreeMap<String, (bool, u64)>,
+    pub quiet_coordinator_bus: bool,
+    seen: BTreeMap<String, (bool, u64, Vec<String>)>,
 }
 
 fn reasons_of(bus: &BusInfo) -> Vec<String> {
@@ -48,29 +53,39 @@ impl BusWatch {
         let mut events = Vec::new();
         for bus in buses {
             let hostname = bus.hostname.clone();
-            match self.seen.get(&hostname).copied() {
+            let by_design = self.quiet_coordinator_bus
+                && bus.hosts_coordinator
+                && bus.availability == Availability::Ready;
+            match self.seen.get(&hostname).cloned() {
                 None if bus.eligible => {
-                    self.seen.insert(hostname, (true, now_ms));
+                    self.seen.insert(hostname, (true, now_ms, Vec::new()));
                 }
-                Some((true, _)) if bus.eligible => {}
-                None | Some((true, _)) => {
-                    self.seen.insert(hostname.clone(), (false, now_ms));
-                    events.push(BusEvent::Out {
-                        hostname,
-                        reasons: reasons_of(bus),
+                Some((true, ..)) if bus.eligible => {}
+                None | Some((true, ..)) => {
+                    let reasons = reasons_of(bus);
+                    self.seen
+                        .insert(hostname.clone(), (false, now_ms, reasons.clone()));
+                    events.push(if by_design {
+                        BusEvent::OutByDesign { hostname, reasons }
+                    } else {
+                        BusEvent::Out { hostname, reasons }
                     });
                 }
-                Some((false, said)) if bus.eligible => {
-                    let _ = said;
-                    self.seen.insert(hostname.clone(), (true, now_ms));
+                Some((false, ..)) if bus.eligible => {
+                    self.seen
+                        .insert(hostname.clone(), (true, now_ms, Vec::new()));
                     events.push(BusEvent::Back { hostname });
                 }
-                Some((false, said)) => {
-                    if now_ms.saturating_sub(said) >= REPEAT_WARN_MS {
-                        self.seen.insert(hostname.clone(), (false, now_ms));
-                        events.push(BusEvent::StillOut {
-                            hostname,
-                            reasons: reasons_of(bus),
+                Some((false, said, last)) => {
+                    let reasons = reasons_of(bus);
+                    let changed = reasons != last;
+                    if changed || (!by_design && now_ms.saturating_sub(said) >= REPEAT_WARN_MS) {
+                        self.seen
+                            .insert(hostname.clone(), (false, now_ms, reasons.clone()));
+                        events.push(if by_design {
+                            BusEvent::OutByDesign { hostname, reasons }
+                        } else {
+                            BusEvent::StillOut { hostname, reasons }
                         });
                     }
                 }

@@ -9,11 +9,11 @@ use busfactory_depot::auth::{Principal, Tokens};
 use busfactory_depot::client::{download_parcel, HttpClient};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::luggage::{pack, PackOptions};
 use busfactory_depot_core::{
     ErrorCode, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest, TicketId,
@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 struct Fleet {
     dir: TempDir,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
     client: HttpClient,
 }
@@ -37,7 +37,7 @@ fn operator() -> Principal {
 async fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(busfactory_depot_core::clock::FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock));
+    let backend = Arc::new(FakeDriver::new(clock));
     backend.add_bus(
         "w1",
         ResourceRequest {
@@ -132,6 +132,7 @@ async fn source_goes_up_output_and_parcels_come_back() {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

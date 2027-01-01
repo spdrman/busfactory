@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
-use busfactory_depot_core::backend::{
-    Backend, BackendErrorKind, PendingReason, SecretMount, ServiceSpec, TaskState,
-};
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::clock::{Clock, FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
+use busfactory_depot_core::driver::{
+    Driver, DriverErrorKind, Launch, PendingReason, SecretMount, TaskState,
+};
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::{
     Availability, ErrorCode, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId,
@@ -21,14 +21,14 @@ use serde_json::{json, Value};
 
 const GIB: u64 = 1 << 30;
 
-async fn rig() -> (SwarmBackend, Shared) {
+async fn rig() -> (SwarmDriver, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
         buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
     (backend, api)
 }
 
@@ -36,8 +36,8 @@ fn lock(api: &Shared) -> MutexGuard<'_, Api> {
     api.lock().unwrap()
 }
 
-fn spec() -> ServiceSpec {
-    ServiceSpec {
+fn spec() -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -51,7 +51,13 @@ fn spec() -> ServiceSpec {
         },
         pids_limit: 512,
         platform: Platform::default(),
-        constraints: vec!["node.labels.depot.enabled==true".into()],
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
@@ -95,7 +101,7 @@ async fn create_sends_one_capped_passenger_with_no_restart_and_no_swap() {
         json!({"ID": "wrong", "Spec": {"Name": "depot-token-10"}}),
         json!({"ID": "right", "Spec": {"Name": "depot-token-1"}}),
     ];
-    backend.create(&spec).await.unwrap();
+    backend.launch(&spec).await.unwrap();
 
     let sent = lock(&api).created.remove(0);
     assert_eq!(sent["Name"], spec.name());
@@ -141,6 +147,23 @@ async fn create_sends_one_capped_passenger_with_no_restart_and_no_swap() {
 }
 
 #[tokio::test]
+async fn a_launch_pinned_to_a_bus_adds_the_node_id_after_the_bus_label_920() {
+    for gpus in [0, 1] {
+        let (backend, api) = rig().await;
+        let mut pinned = spec();
+        pinned.bus = Some("bus-7".into());
+        pinned.gpus = gpus;
+        backend.launch(&pinned).await.unwrap();
+        let sent = lock(&api).created.remove(0);
+        assert_eq!(
+            sent["TaskTemplate"]["Placement"]["Constraints"],
+            json!(["node.labels.depot.enabled==true", "node.id==bus-7"]),
+            "gpus {gpus}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn create_refuses_what_it_should_not_send() {
     let (backend, api) = rig().await;
     let mut unpinned = spec();
@@ -154,8 +177,8 @@ async fn create_refuses_what_it_should_not_send() {
         data: None,
     }];
     for refused in [unpinned, other_fleet, no_secret] {
-        let error = backend.create(&refused).await.unwrap_err();
-        assert_eq!(error.kind, BackendErrorKind::Rejected, "{error}");
+        let error = backend.launch(&refused).await.unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Rejected, "{error}");
     }
     assert!(lock(&api).created.is_empty());
 }
@@ -165,22 +188,22 @@ async fn a_failed_create_is_unknown_unless_the_engine_says_otherwise() {
     let (backend, api) = rig().await;
     let spec = spec();
     lock(&api).fail_create = Some((500, "rpc error: code = DeadlineExceeded", true));
-    let error = backend.create(&spec).await.unwrap_err();
-    assert_eq!(error.kind, BackendErrorKind::Ambiguous);
+    let error = backend.launch(&spec).await.unwrap_err();
+    assert_eq!(error.kind, DriverErrorKind::Ambiguous);
     assert!(backend.inspect(&spec.name()).await.unwrap().is_some());
 
-    let again = backend.create(&spec).await.unwrap_err();
-    assert_eq!(again.kind, BackendErrorKind::AlreadyExists);
+    let again = backend.launch(&spec).await.unwrap_err();
+    assert_eq!(again.kind, DriverErrorKind::AlreadyExists);
     assert_eq!(lock(&api).services.len(), 1);
 
     lock(&api).services = vec![foreign(&spec.name())];
-    let taken = backend.create(&spec).await.unwrap_err();
-    assert_eq!(taken.kind, BackendErrorKind::NotOwned);
+    let taken = backend.launch(&spec).await.unwrap_err();
+    assert_eq!(taken.kind, DriverErrorKind::NotOwned);
 
     lock(&api).services.clear();
     lock(&api).fail_create = Some((400, "invalid mount", false));
-    let invalid = backend.create(&spec).await.unwrap_err();
-    assert_eq!(invalid.kind, BackendErrorKind::Rejected);
+    let invalid = backend.launch(&spec).await.unwrap_err();
+    assert_eq!(invalid.kind, DriverErrorKind::Rejected);
 }
 
 #[tokio::test]
@@ -279,10 +302,15 @@ async fn other_peoples_services_are_never_read_or_removed() {
     }
     assert!(backend.inspect(name).await.unwrap().is_none());
     assert!(backend.inspect("web").await.unwrap().is_none());
-    assert!(backend.logs(name, 1024).await.unwrap().is_empty());
+    assert!(backend
+        .output(name, 0, 1024)
+        .await
+        .unwrap()
+        .chunks
+        .is_empty());
     for other in [name, "web"] {
-        let error = backend.remove(other).await.unwrap_err();
-        assert_eq!(error.kind, BackendErrorKind::NotOwned);
+        let error = backend.stop(other).await.unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::NotOwned);
     }
     let owned: Vec<String> = backend
         .list_owned()
@@ -304,17 +332,17 @@ async fn removal_is_not_confirmed_while_the_task_record_is_there() {
     running(&api, name, "running", "n1", "");
     lock(&api).keep_tasks_on_delete = true;
 
-    let error = backend.remove(name).await.unwrap_err();
-    assert_eq!(error.kind, BackendErrorKind::Ambiguous, "{error}");
+    let error = backend.stop(name).await.unwrap_err();
+    assert_eq!(error.kind, DriverErrorKind::Ambiguous, "{error}");
     lock(&api).tasks[0]["Status"] = json!({"State": "failed", "Err": "task: non-zero exit (143)"});
     let seen = backend.inspect(name).await.unwrap().unwrap();
     assert_eq!((seen.task, seen.exit_code), (TaskState::Running, None));
     assert!(backend.list_owned().await.unwrap().is_empty());
 
     lock(&api).tasks.clear();
-    backend.remove(name).await.unwrap();
+    backend.stop(name).await.unwrap();
     assert!(backend.inspect(name).await.unwrap().is_none());
-    backend.remove(name).await.unwrap();
+    backend.stop(name).await.unwrap();
 }
 
 #[tokio::test]
@@ -325,11 +353,11 @@ async fn a_stop_on_a_silent_bus_stays_unconfirmed_until_it_answers() {
     lock(&api).buses[0]["Status"]["State"] = json!("down");
 
     for _ in 0..2 {
-        let error = backend.remove(name).await.unwrap_err();
-        assert_eq!(error.kind, BackendErrorKind::Ambiguous, "{error}");
+        let error = backend.stop(name).await.unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Ambiguous, "{error}");
     }
     lock(&api).buses[0]["Status"]["State"] = json!("ready");
-    backend.remove(name).await.unwrap();
+    backend.stop(name).await.unwrap();
 }
 
 #[tokio::test]
@@ -390,7 +418,11 @@ async fn logs_keep_their_stream_and_stop_at_the_limit() {
         (2, "two\n".into()),
         (1, "three\n".into()),
     ];
-    let all = backend.logs("depot-local-x-a1", 1024).await.unwrap();
+    let all = backend
+        .output("depot-local-x-a1", 0, 1024)
+        .await
+        .unwrap()
+        .chunks;
     let got: Vec<(u64, LogStream, &str)> = all
         .iter()
         .map(|c| (c.seq, c.stream, c.data.as_str()))
@@ -403,7 +435,9 @@ async fn logs_keep_their_stream_and_stop_at_the_limit() {
             (3, LogStream::Stdout, "three\n"),
         ]
     );
-    assert_eq!(backend.logs("depot-local-x-a1", 8).await.unwrap().len(), 2);
+    let cut = backend.output("depot-local-x-a1", 0, 8).await.unwrap();
+    assert_eq!(cut.chunks.len(), 2);
+    assert!(cut.truncated);
 }
 
 #[tokio::test]
@@ -417,7 +451,11 @@ async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_re
             "Error grabbing logs: rpc error: code = Unknown desc = warning: incomplete log stream. some logs could not be retrieved for the following reasons: bus n1 is not available".into(),
         ),
     ];
-    let all = backend.logs("depot-local-x-a1", 1024).await.unwrap();
+    let all = backend
+        .output("depot-local-x-a1", 0, 1024)
+        .await
+        .unwrap()
+        .chunks;
     let got: Vec<(LogStream, &str)> = all.iter().map(|c| (c.stream, c.data.as_str())).collect();
     assert_eq!(
         got,
@@ -429,7 +467,7 @@ async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_re
             ),
         ]
     );
-    let last = backend.last_lines("depot-local-x-a1", 64).await.unwrap();
+    let last = backend.tail("depot-local-x-a1", 64).await.unwrap();
     assert_eq!(last.len(), 2);
 }
 
@@ -439,19 +477,19 @@ async fn health_needs_a_reachable_swarm_manager() {
     assert!(backend.health().await.unwrap().contains("29.10.1"));
     lock(&api).swarm_active = false;
     let error = backend.health().await.unwrap_err();
-    assert_eq!(error.kind, BackendErrorKind::Unavailable);
+    assert_eq!(error.kind, DriverErrorKind::Unavailable);
 
-    let gone = SwarmBackend::new(
+    let gone = SwarmDriver::new(
         Some("tcp://127.0.0.1:1".into()),
         "local",
         "depot.enabled=true",
     );
     for kind in [
         gone.health().await.unwrap_err().kind,
-        gone.create(&spec()).await.unwrap_err().kind,
-        gone.remove("depot-local-x-a1").await.unwrap_err().kind,
+        gone.launch(&spec()).await.unwrap_err().kind,
+        gone.stop("depot-local-x-a1").await.unwrap_err().kind,
     ] {
-        assert_eq!(kind, BackendErrorKind::Unavailable);
+        assert_eq!(kind, DriverErrorKind::Unavailable);
     }
 }
 
@@ -471,7 +509,7 @@ async fn coordinated(
             toolchains: Vec::new(),
         },
     );
-    let backend = SwarmBackend::new(Some(address.to_string()), "local", "depot.enabled=true");
+    let backend = SwarmDriver::new(Some(address.to_string()), "local", "depot.enabled=true");
     Coordinator::open(config, None, Arc::new(backend), clock).unwrap()
 }
 

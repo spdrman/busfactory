@@ -12,7 +12,7 @@ use busfactory_depot::auth::Tokens;
 use busfactory_depot::client::{download_parcel, HttpClient};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
@@ -115,7 +115,7 @@ async fn logs_results_and_parcels_through_a_real_swarm() {
             toolchains: Vec::new(),
         },
     );
-    let backend = SwarmBackend::new(
+    let backend = SwarmDriver::new(
         Some(DOCKER.into()),
         &config.fleet.name,
         &config.fleet.node_label,
@@ -152,6 +152,7 @@ async fn logs_results_and_parcels_through_a_real_swarm() {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

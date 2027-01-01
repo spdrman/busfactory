@@ -79,10 +79,7 @@ impl Coordinator {
         }
         let config = self.config();
         let url = config.fleet.bus_engines.get(hostname)?;
-        let urls = BTreeMap::from([(hostname.to_string(), url.clone())]);
-        crate::cleanup_docker::connect(&urls, &config.fleet.name)
-            .ok()?
-            .remove(hostname)
+        crate::drivers::engine(hostname, url, &config.fleet.name)
     }
 
     pub(super) fn engine_hostnames(&self) -> Vec<String> {
@@ -96,7 +93,7 @@ impl Coordinator {
     }
 
     async fn bus_hostname(&self, bus: &str) -> String {
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -123,7 +120,7 @@ impl Coordinator {
             .flat_map(|k| &k.copies)
             .map(|c| (c.bus.as_str(), c.volume.as_str()))
             .collect();
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -306,7 +303,7 @@ impl Coordinator {
                 "only an operator forgets the cache copies of a bus",
             ));
         }
-        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+        let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
             .await
             .ok()
             .and_then(Result::ok)
@@ -505,7 +502,7 @@ impl Coordinator {
                 );
                 let mut stray = Vec::new();
                 let forgotten = store::forgotten_buses(&*self.readers.get()?)?;
-                let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
+                let buses = tokio::time::timeout(BUS_CALL, self.live_buses(None))
                     .await
                     .ok()
                     .and_then(Result::ok)
@@ -669,7 +666,7 @@ impl Coordinator {
     pub(super) async fn cache_sweep(&self) -> Result<(), DepotError> {
         let now = self.clock.now_ms();
         let last = self.cache_swept_ms.load(Ordering::Relaxed);
-        if now.saturating_sub(last) < SWEEP_EVERY_MS || self.engine_hostnames().is_empty() {
+        if now.saturating_sub(last) < SWEEP_EVERY_MS {
             return Ok(());
         }
         self.cache_swept_ms.store(now, Ordering::Relaxed);
@@ -708,6 +705,9 @@ impl Coordinator {
                 *total -= copy.bytes;
                 going.push((key, at));
             }
+        }
+        if self.engine_hostnames().is_empty() {
+            going.clear();
         }
         for (key, at) in going {
             let copy = &key.copies[at];
@@ -748,6 +748,34 @@ impl Coordinator {
                 ),
                 Err(why) => {
                     tracing::warn!(bus = %bus, volume = %volume, "cache volume with no key not removed: {why}");
+                }
+            }
+        }
+        let busy = self.busy_keys()?;
+        for key in store::cache_overview(&*self.readers.get()?)? {
+            if key.state != "destroying"
+                && key.copies.is_empty()
+                && !busy.contains(&identity(&key))
+                && now.saturating_sub(key.last_used_ms) > idle_ms
+            {
+                let forgotten = store::forget_idle_cache_key(
+                    &lock(&self.db),
+                    &key.principal,
+                    &key.platform,
+                    &key.key,
+                    now.saturating_sub(idle_ms),
+                )?;
+                if forgotten {
+                    self.audit(
+                        "coordinator",
+                        "cache_key_expired",
+                        &key.key,
+                        serde_json::json!({
+                            "principal": key.principal,
+                            "platform": key.platform,
+                            "generation": key.generation,
+                        }),
+                    );
                 }
             }
         }

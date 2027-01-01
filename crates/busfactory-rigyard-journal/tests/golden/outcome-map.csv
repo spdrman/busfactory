@@ -1,0 +1,68 @@
+source,code,context,class,unknown_reason,write_back
+depot_wrapper,201,launch_confirmed=false,rejected,-,-
+depot_wrapper,201,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,202,launch_confirmed=false,unknown,DispatchAmbiguous,-
+depot_wrapper,202,launch_confirmed=true,unknown,DispatchAmbiguous,-
+depot_wrapper,203,launch_confirmed=false,unknown,BareCodeWithoutProof,-
+depot_wrapper,203,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,204,launch_confirmed=false,unknown,BareCodeWithoutProof,-
+depot_wrapper,204,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,205,launch_confirmed=false,unknown,BareCodeWithoutProof,-
+depot_wrapper,205,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,206,launch_confirmed=false,rejected,-,-
+depot_wrapper,206,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,207,launch_confirmed=false,unknown,BareCodeWithoutProof,-
+depot_wrapper,207,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,208,launch_confirmed=false,rejected,-,-
+depot_wrapper,208,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,209,launch_confirmed=false,not_an_outcome,-,-
+depot_wrapper,209,launch_confirmed=true,not_an_outcome,-,-
+depot_wrapper,210,launch_confirmed=false,rejected,-,-
+depot_wrapper,210,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,211,launch_confirmed=false,rejected,-,-
+depot_wrapper,211,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+depot_wrapper,212,launch_confirmed=false,rejected,-,-
+depot_wrapper,212,launch_confirmed=true,unknown,BareCodeWithoutProof,-
+offrig,0,no_report evidence=None,unknown,BareCodeWithoutProof,-
+offrig,0,no_report evidence=RuntimeReport,succeeded,-,-
+offrig,1,no_report evidence=None,unknown,BareCodeWithoutProof,-
+offrig,1,no_report evidence=RuntimeReport,command_failed,-,-
+offrig,2,no_report evidence=None,unknown,BareCodeWithoutProof,-
+offrig,2,no_report evidence=RuntimeReport,command_failed,-,-
+offrig,124,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,124,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,125,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,125,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,126,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,126,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,127,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,127,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,130,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,130,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,137,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,137,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,143,no_report evidence=None,unknown,AmbiguousReservedCode,-
+offrig,143,no_report evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,0,report=clean_exit evidence=RuntimeReport,succeeded,-,-
+offrig,1,report=exit_code_1 evidence=RuntimeReport,command_failed,-,-
+offrig,124,report=write_back_conflict_command_exit_0 evidence=RuntimeReport,succeeded,-,Conflict
+offrig,124,report=write_back_conflict_command_exit_3 evidence=RuntimeReport,command_failed,-,Conflict
+offrig,124,report=write_back_conflict_no_exit evidence=RuntimeReport,unknown,ReportMissing,Conflict
+offrig,124,report=command_own_exit_124 evidence=RuntimeReport,command_failed,-,-
+offrig,125,report=offrig_error_before_launch evidence=RuntimeReport,rejected,-,-
+offrig,125,report=offrig_error_after_launch evidence=RuntimeReport,infrastructure_failed,-,-
+offrig,125,report=command_own_exit_125 evidence=RuntimeReport,command_failed,-,-
+offrig,125,report=offrig_125_unexplained evidence=RuntimeReport,unknown,AmbiguousReservedCode,-
+offrig,126,report=command_not_executable evidence=RuntimeReport,rejected,-,-
+offrig,127,report=command_not_found evidence=RuntimeReport,rejected,-,-
+offrig,126,report=command_own_exit_126 evidence=RuntimeReport,command_failed,-,-
+offrig,130,report=interrupt_after_cancel_request evidence=RuntimeReport,cancelled,-,-
+offrig,130,report=interrupt_without_cancel_request evidence=RuntimeReport,infrastructure_failed,-,-
+offrig,143,report=terminate_after_cancel_request evidence=RuntimeReport,cancelled,-,-
+offrig,143,report=terminate_without_cancel_request evidence=RuntimeReport,infrastructure_failed,-,-
+offrig,130,report=command_own_exit_130 evidence=RuntimeReport,command_failed,-,-
+offrig,137,report=kill_after_deadline evidence=RuntimeReport,timed_out,-,-
+offrig,137,report=kill_without_deadline evidence=RuntimeReport,infrastructure_failed,-,-
+offrig,137,report=command_own_exit_137 evidence=RuntimeReport,command_failed,-,-
+offrig,3,report=exit_code_disagrees_with_report evidence=RuntimeReport,unknown,BareCodeWithoutProof,-
+offrig,0,report=clean_exit evidence=LocalChildReaped,unknown,BareCodeWithoutProof,-

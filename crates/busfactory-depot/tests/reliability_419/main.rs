@@ -1,13 +1,3 @@
-//! #419: reliability and abuse tests for depot.
-//!
-//! Two pieces of harness: [`chaos::Chaos`] breaks a backend on request, and [`invariants::History`]
-//! judges what clients saw. This file proves both against the fakes, so a quiet run elsewhere means
-//! something, and holds the fleet the other modules share: a real coordinator and journal over the
-//! fake backend. `crash` kills it at every side effect, `outage` takes the manager, a bus or the
-//! status away, `security` attacks the HTTP API. The same things against a real Swarm and the real
-//! binary are `tools/depot-lab/reliability-419.sh` and `tools/depot-lab/crash-419.sh`.
-
-mod chaos;
 mod crash;
 mod invariants;
 mod outage;
@@ -22,21 +12,19 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::{ListQuery, MAX_LIST_LIMIT};
-use busfactory_depot_core::backend::{
-    service_name, Backend, BackendErrorKind, ServiceSpec, TaskState,
-};
 use busfactory_depot_core::bus::Platform;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{service_name, Driver, DriverErrorKind, Launch, TaskState};
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{
     Availability, BusInfo, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest,
     TicketId, TripId,
 };
 
-use chaos::{Call, Chaos};
+use busfactory_depot_conformance::chaos::{Call, Chaos};
 use invariants::History;
 
 const GIB: u64 = 1 << 30;
@@ -71,6 +59,7 @@ fn bus(id: &str, total: ResourceRequest) -> BusInfo {
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         load: None,
@@ -89,8 +78,8 @@ fn request(key: &str) -> PassengerRequest {
         .unwrap()
 }
 
-fn service() -> ServiceSpec {
-    ServiceSpec {
+fn service() -> Launch {
+    Launch {
         fleet: "local".into(),
         ticket_id: TicketId::new(),
         trip_id: TripId::new(),
@@ -101,7 +90,13 @@ fn service() -> ServiceSpec {
         resources: size(1, 1),
         pids_limit: 64,
         platform: Platform::default(),
-        constraints: Vec::new(),
+        bus: None,
+        manifest: None,
+        blobs: None,
+        deadline_ms: None,
+        sidecars: false,
+        nested_engine: false,
+        quiet_host: false,
         secrets: Vec::new(),
         gpus: 0,
         caches: Vec::new(),
@@ -110,9 +105,8 @@ fn service() -> ServiceSpec {
     }
 }
 
-/// A fake fleet of one 2 CPU bus, behind the fault injector.
-fn backend() -> (Arc<FakeBackend>, Chaos) {
-    let fake = Arc::new(FakeBackend::new(Arc::new(FakeClock::at(0))));
+fn backend() -> (Arc<FakeDriver>, Chaos) {
+    let fake = Arc::new(FakeDriver::new(Arc::new(FakeClock::at(0))));
     fake.add_bus("a", size(2, 8));
     let chaos = Chaos::new(fake.clone());
     (fake, chaos)
@@ -125,11 +119,10 @@ fn operator() -> Principal {
     }
 }
 
-/// A coordinator and its journal over a fake fleet.
 struct Fleet {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    fake: Arc<FakeBackend>,
+    fake: Arc<FakeDriver>,
     chaos: Arc<Chaos>,
     coordinator: Arc<Coordinator>,
 }
@@ -141,7 +134,7 @@ fn open(config: DepotConfig, chaos: &Arc<Chaos>, clock: &Arc<FakeClock>) -> Arc<
 fn fleet_with(buses: &[(&str, ResourceRequest)], change: impl FnOnce(&mut DepotConfig)) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let fake = Arc::new(FakeBackend::new(clock.clone()));
+    let fake = Arc::new(FakeDriver::new(clock.clone()));
     for (id, total) in buses {
         fake.add_bus(id, *total);
     }
@@ -193,7 +186,6 @@ impl Fleet {
 
     async fn tick(&self, times: usize) {
         for _ in 0..times {
-            // An injected failure comes back as an error; the next pass is what matters.
             let _ = self.coordinator.reconcile().await;
         }
     }
@@ -211,7 +203,6 @@ impl Fleet {
         history.observe(&passengers, &self.coordinator.buses().await.buses);
     }
 
-    /// A new coordinator on the same state and the same fleet, as after a kill.
     fn restart(self) -> Fleet {
         let config = (*self.coordinator.config()).clone();
         self.chaos.hang_at(None);
@@ -223,7 +214,6 @@ impl Fleet {
         }
     }
 
-    /// Serves the API on loopback for three principals and returns where.
     async fn serve(&self) -> SocketAddr {
         let tokens = self.dir.path().join("tokens.json");
         let entries: Vec<_> = ["alice", "bob", "op"]
@@ -261,12 +251,10 @@ impl Fleet {
     }
 }
 
-/// The test token of a principal.
 fn token(who: &str) -> String {
     format!("{who}-token-0123456789abcdef")
 }
 
-/// Twenty clients at once against a coordinator whose fleet holds six of the passengers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn twenty_concurrent_requests_queue_and_complete_within_seat_reservations() {
     let fleet = fleet_with(&[("a", size(2, 8)), ("b", size(4, 8))], |_| {});
@@ -330,11 +318,11 @@ async fn a_lost_create_answer_leaves_one_service_to_adopt() {
     let (fake, chaos) = backend();
     let spec = service();
     chaos.lose_next_create();
-    let lost = chaos.create(&spec).await.unwrap_err();
-    assert_eq!(lost.kind, BackendErrorKind::Ambiguous);
+    let lost = chaos.launch(&spec).await.unwrap_err();
+    assert_eq!(lost.kind, DriverErrorKind::Ambiguous);
     assert!(chaos.inspect(&spec.name()).await.unwrap().is_some());
-    let again = chaos.create(&spec).await.unwrap_err();
-    assert_eq!(again.kind, BackendErrorKind::AlreadyExists);
+    let again = chaos.launch(&spec).await.unwrap_err();
+    assert_eq!(again.kind, DriverErrorKind::AlreadyExists);
     assert_eq!(chaos.journal(), vec![Call::Created(spec.name())]);
     assert_eq!(fake.creates(), 1);
 }
@@ -344,22 +332,22 @@ async fn an_outage_refuses_every_call_and_changes_nothing() {
     let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
-    chaos.create(&spec).await.unwrap();
+    chaos.launch(&spec).await.unwrap();
     chaos.set_down(true);
     let kinds = [
         chaos.health().await.unwrap_err().kind,
         chaos.buses().await.unwrap_err().kind,
-        chaos.create(&service()).await.unwrap_err().kind,
+        chaos.launch(&service()).await.unwrap_err().kind,
         chaos.inspect(&name).await.unwrap_err().kind,
         chaos.list_owned().await.unwrap_err().kind,
-        chaos.logs(&name, 1024).await.unwrap_err().kind,
-        chaos.remove(&name).await.unwrap_err().kind,
+        chaos.output(&name, 0, 1024).await.unwrap_err().kind,
+        chaos.stop(&name).await.unwrap_err().kind,
     ];
-    assert_eq!(kinds, [BackendErrorKind::Unavailable; 7]);
+    assert_eq!(kinds, [DriverErrorKind::Unavailable; 7]);
     assert!(fake.inspect(&name).await.unwrap().is_some());
     assert_eq!(fake.creates(), 1);
     chaos.set_down(false);
-    chaos.remove(&name).await.unwrap();
+    chaos.stop(&name).await.unwrap();
     assert_eq!(
         chaos.journal(),
         vec![Call::Created(name.clone()), Call::Removed(name)]
@@ -371,7 +359,7 @@ async fn stale_status_keeps_the_last_look_until_it_clears() {
     let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
-    chaos.create(&spec).await.unwrap();
+    chaos.launch(&spec).await.unwrap();
     let task = || async { chaos.inspect(&name).await.unwrap().unwrap().task };
     assert_eq!(task().await, TaskState::Running);
     chaos.set_stale(true);
@@ -385,7 +373,6 @@ async fn stale_status_keeps_the_last_look_until_it_clears() {
     assert_eq!(task().await, TaskState::Complete);
 }
 
-/// Each way of lying has to be caught, or a quiet run proves nothing.
 #[tokio::test]
 async fn the_checks_catch_each_kind_of_lie() {
     let client = FakeClient::default();
@@ -424,7 +411,6 @@ async fn the_checks_catch_each_kind_of_lie() {
     over.reserved = Some(size(2, 1));
     assert!(said(&|_| {}, &[over]).contains("past its capacity"));
 
-    // A terminal state is final, and a retry that was asked for is not a duplicate.
     let mut history = History::default();
     let mut done = running.clone();
     done.state = PassengerState::Failed;

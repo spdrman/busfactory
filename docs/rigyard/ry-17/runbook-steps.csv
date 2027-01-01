@@ -1,0 +1,13 @@
+id,phase,action,check,stop_point
+R1,retire,Count the trips by state in the journal and write the numbers down,The counts are on paper before anything changes,Stop here and nothing has changed
+R2,retire,"Put every bus into maintenance without --now (busfactory depot yard maintain BUS --why ""Swarm retirement"")","Passengers that ride keep riding, queued ones stay queued, and a new submission queues and does not start","Undo with B3 alone, no restart needed"
+R3,retire,"Let the riding passengers finish, then cancel what is still queued and tell its owners","No trip is in a live state: every one is succeeded, failed, cancelled or another end state",Undo with B3 alone; the cancelled passengers have to be submitted again
+R4,retire,Stop the coordinator and take the sha256 of journal.sqlite,The process is gone and the hash is written down,Start the coordinator again (B1)
+R5,retire,Copy journal.sqlite (and its -wal and -shm files if they are there) into an archive folder,The copy has the same sha256,Delete nothing; start the coordinator again (B1)
+R6,retire,Import the copy into a separate Rigyard archive journal,"Passengers in equals jobs out, nothing is refused, nothing is held as unknown, and the check of the archive is empty",The archive is a new file; drop it and nothing else changed
+R7,retire,Take the hashes again,"The Depot journal, its copy and the Depot config file have the hashes they had",From here on new work goes to Rigyard; Swarm stays installed and stopped
+B1,rollback,"Check that the journal still says version 100, then start the coordinator on the untouched state folder",It opens the journal without a complaint,"If it refuses, restore the R5 copy next to it as described in the runbook and start again"
+B2,rollback,List the passengers,Every passenger reads back in the state it was left in at R3,A difference means the journal was written after R4: stop and compare with the R5 copy
+B3,rollback,Check every bus back in (busfactory depot bus check-in BUS),The buses are in placement again,"None, this is the undo of R2"
+B4,rollback,Submit one small passenger,It starts on a bus and succeeds,"If it queues, read the reason from busfactory depot queue"
+B5,rollback,"If Swarm is retired a second time later, run R4 to R6 again on the same archive",The import takes only the passengers it has not seen,None

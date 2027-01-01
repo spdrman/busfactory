@@ -133,6 +133,32 @@ A client without `operator` sees and cancels only its own passengers.
 
 To take clients from other machines, listen on a real address and add `server.tls_cert` and `server.tls_key`. The coordinator refuses to listen off loopback without them. Clients then use an `https://` URL, plus `client.ca_file` if the certificate is your own.
 
+### Drivers
+
+Every bus runs its jobs through a driver. `[fleet] driver` is the one a bus gets when nothing else is said, and it is `swarm` when the key is left out, so a config without it reads as it always did. `[buses.<name>] driver` gives one bus another driver:
+
+```toml
+[fleet]
+driver = "swarm"
+
+[buses.MARS]
+driver = "offrig"
+```
+
+A driver name this build has no driver for is a config error when the coordinator starts, and the message names the cargo feature it needs (`driver-offrig` for `offrig`). The only driver in this build is `swarm`. One bus has one driver at a time, and a driver only shows the buses the config gives it, so a Swarm node that the config hands to another driver is not a Swarm bus any more.
+
+Every bus carries a derived label `driver:<name>`. `--require driver:swarm` and a profile's `requires = ["driver:swarm"]` pick by it. It is matched, not stored: `depot buses --json` shows the same `labels` as before and its `driver` field.
+
+The queue is one queue over all drivers, and `depot buses` and `depot status` show one merged list. If a driver does not answer, only its buses are held back (they show as unknown, with the driver and why) and the queue reason of a job that needs that driver names it. Jobs on the other drivers keep starting. Jobs already running on the unreachable driver are left alone until it answers again.
+
+`depot reload` applies a changed `buses.<name>.driver` only when no trip is outstanding on that bus. Otherwise it is refused with the trip ids: drain the bus, wait, change the driver, check the bus in. `fleet.driver`, and a driver the coordinator was not started with, need `depot restart`.
+
+The coordinator keeps a driver generation in the journal's `meta` table (`driver_generation`), one higher on every start. No table or column is new, the journal stays at version 100.
+
+#### Going back
+
+`driver` is the first config key an older build refuses (`unknown field`). To go back: take every `driver` line out of the config, `[fleet]` and `[buses.*]`, then start the previous build. The journal needs nothing, an older build ignores the `driver_generation` row. Running jobs on Swarm carry on and the older build adopts them by name.
+
 ## Run it
 
 ```sh
@@ -171,7 +197,7 @@ The command runs without a shell. Ask for one with `-- sh -lc '...'`.
 
 ### What gets sent
 
-Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory. Outside a worktree, and without `--workspace`, nothing is sent.
+Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory (`--no-git` packs a plain one without asking git). A tracked `.npmrc` goes along only when it is clearly free of credentials: blank lines, `[sections]`, comments and `key=value` lines where the value is a `${VAR}` reference or `true`/`false`, or where neither the key nor the value looks like a credential (token, auth, password, secret, key, an `@`, or a prefix such as `npm_`, `ghp_`, `github_pat_`, `glpat-`). Anything else, a line it cannot read included, leaves the whole file out, and a `client.exclude` line for `.npmrc` always wins. `client.no_git` in a config shared with an older client makes that client refuse the config (unknown key), so set it per submit with `--no-git` there. Outside a worktree, and without `--workspace`, nothing is sent.
 
 By default only the current worktree may be sent. To allow other directories, or to leave more out:
 

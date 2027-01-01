@@ -292,7 +292,7 @@ impl BusDocker for DockerBus {
             .unwrap_or_default()
             .into_iter()
             .filter(|v| {
-                v.labels.get(busfactory_depot_core::backend::LABEL_FLEET) == Some(&self.fleet)
+                v.labels.get(busfactory_depot_core::driver::LABEL_FLEET) == Some(&self.fleet)
             })
             .map(|v| Resource {
                 id: v.name.clone(),

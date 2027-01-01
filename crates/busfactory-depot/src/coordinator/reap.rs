@@ -1,6 +1,6 @@
 use busfactory_depot_core::api::Reapable;
-use busfactory_depot_core::backend::{service_name, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP};
 use busfactory_depot_core::config::ReapMode;
+use busfactory_depot_core::driver::{service_name, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP};
 use busfactory_depot_core::{TicketId, TripId};
 
 use super::cleaning::{within, ReadLimit, BUS_CALL_TIMEOUT};
@@ -142,7 +142,7 @@ impl Coordinator {
         if now.saturating_sub(ended_ms) < min_age_ms {
             return None;
         }
-        match self.backend.inspect(service).await {
+        match self.service_driver(service).inspect(service).await {
             Ok(None) => Some(trip),
             _ => None,
         }

@@ -1,0 +1,366 @@
+{
+  "$defs": {
+    "Arch": {
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "CommandSpec": {
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argv",
+        "cwd"
+      ],
+      "type": "object"
+    },
+    "EnvEntry": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "redacted"
+      ],
+      "type": "object"
+    },
+    "InputKind": {
+      "enum": [
+        "tree",
+        "luggage",
+        "empty"
+      ],
+      "type": "string"
+    },
+    "InputRef": {
+      "properties": {
+        "base_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Limits": {
+      "properties": {
+        "execution_timeout_seconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queue_timeout_seconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "execution_timeout_seconds"
+      ],
+      "type": "object"
+    },
+    "Placement": {
+      "properties": {
+        "allow_fallback": {
+          "type": "boolean"
+        },
+        "pinned_target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "requires",
+        "allow_fallback"
+      ],
+      "type": "object"
+    },
+    "Principal": {
+      "properties": {
+        "client": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PrincipalKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PrincipalKind": {
+      "enum": [
+        "person",
+        "automation",
+        "service",
+        "unspecified"
+      ],
+      "type": "string"
+    },
+    "Priority": {
+      "enum": [
+        "low",
+        "normal",
+        "high"
+      ],
+      "type": "string"
+    },
+    "ResourceRequest": {
+      "properties": {
+        "disk_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "gpus": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nano_cpus": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pids": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "nano_cpus",
+        "memory_bytes",
+        "gpus"
+      ],
+      "type": "object"
+    },
+    "RigTrust": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "trust_digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "trust_digest"
+      ],
+      "type": "object"
+    },
+    "Toolchain": {
+      "properties": {
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image_alias": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Trust": {
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "project_trust_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rig": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RigTrust"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "command": {
+      "$ref": "#/$defs/CommandSpec"
+    },
+    "env": {
+      "items": {
+        "$ref": "#/$defs/EnvEntry"
+      },
+      "type": "array"
+    },
+    "idempotency_key": {
+      "type": "string"
+    },
+    "imported_from": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "input": {
+      "$ref": "#/$defs/InputRef"
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "lane": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "placement": {
+      "$ref": "#/$defs/Placement"
+    },
+    "principal": {
+      "$ref": "#/$defs/Principal"
+    },
+    "priority": {
+      "$ref": "#/$defs/Priority"
+    },
+    "resources": {
+      "$ref": "#/$defs/ResourceRequest"
+    },
+    "schema_version": {
+      "type": "string"
+    },
+    "submitted_ms": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "toolchain": {
+      "$ref": "#/$defs/Toolchain"
+    },
+    "trust": {
+      "$ref": "#/$defs/Trust"
+    },
+    "wave": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "job_id",
+    "idempotency_key",
+    "submitted_ms",
+    "principal",
+    "trust",
+    "command",
+    "input",
+    "env",
+    "toolchain",
+    "resources",
+    "placement",
+    "limits",
+    "priority"
+  ],
+  "title": "Job",
+  "type": "object"
+}

@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::service_name;
+use busfactory_depot_core::fake::FakeDriver;
 use busfactory_depot_core::{
     Arch, Availability, BusInfo, PassengerState, Platform, ResourceRequest, TicketId,
 };
@@ -48,6 +48,7 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        driver: None,
         disk_note: None,
         disk_cache_bytes: None,
         host: None,
@@ -59,7 +60,7 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
 struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    backend: Arc<FakeBackend>,
+    backend: Arc<FakeDriver>,
     config: DepotConfig,
     coordinator: Arc<Coordinator>,
 }
@@ -67,7 +68,7 @@ struct Fleet {
 fn fleet(fleet_table: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus_info(bus("amd-big", Arch::Amd64, size(8, 16)));
     backend.add_bus_info(bus("amd-small", Arch::Amd64, size(2, 4)));
     backend.add_bus_info(bus("arm-mid", Arch::Arm64, size(4, 8)));

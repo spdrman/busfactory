@@ -11,16 +11,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::swarm::SwarmBackend;
+use busfactory_depot::swarm::SwarmDriver;
 use busfactory_depot_core::api::FleetStatus;
-use busfactory_depot_core::backend::{Backend, BackendError};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::driver::{Driver, DriverError};
+use busfactory_depot_core::fake::FakeDriver;
 
 const LIMIT_MS: u64 = 100;
 
-async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
+async fn engine(delays: &[(&'static str, u64)]) -> SwarmDriver {
     let api: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api {
         swarm_active: true,
         buses: vec![docker_api::bus("n1", 4, 8)],
@@ -31,12 +31,12 @@ async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
         ..Default::default()
     }));
     let address = docker_api::serve(api).await;
-    SwarmBackend::new(Some(address), "local", "depot.enabled=true")
+    SwarmDriver::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(LIMIT_MS))
         .with_stale_limit(Duration::from_millis(LIMIT_MS * 2))
 }
 
-fn says_which_call_and_how_long(e: &BackendError, call: &str) {
+fn says_which_call_and_how_long(e: &DriverError, call: &str) {
     assert!(e.message.contains(call), "{}", e.message);
     assert!(e.message.contains("100 ms"), "{}", e.message);
 }
@@ -64,7 +64,7 @@ async fn every_call_of_the_fleet_observation_has_the_limit_776() {
     ] {
         let backend = engine(&[(path, 3_000)]).await;
         let began = std::time::Instant::now();
-        let e = backend.fleet_observation().await.unwrap_err();
+        let e = backend.fleet().await.unwrap_err();
         assert!(began.elapsed() < Duration::from_millis(1_500), "{name}");
         says_which_call_and_how_long(&e, name);
     }
@@ -76,7 +76,7 @@ async fn the_label_calls_and_the_leftover_scan_have_the_limit_too_776() {
     let began = std::time::Instant::now();
     let e = backend.drop_label("n1").await.unwrap_err();
     says_which_call_and_how_long(&e, "list buses");
-    let e = backend.leftovers().await.unwrap_err();
+    let e = backend.sweep().await.unwrap_err();
     says_which_call_and_how_long(&e, "list buses");
     assert!(
         began.elapsed() < Duration::from_millis(2_500),
@@ -143,7 +143,7 @@ impl BusDocker for Bus {
 fn coordinator_with(buses: Vec<(&str, Arc<Bus>)>) -> (tempfile::TempDir, Arc<Coordinator>) {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.docker_call_timeout_ms = LIMIT_MS;

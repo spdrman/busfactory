@@ -134,6 +134,8 @@ pub struct PassengerRequest {
     pub cache_reset: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
 }
@@ -165,12 +167,18 @@ pub fn is_safe_relative(path: &str) -> bool {
         && path.split('/').all(|part| part != "..")
 }
 
+pub const DRIVER_LABEL: &str = "driver:";
+
 /// Image aliases, profile names: `[a-z0-9][a-z0-9._-]{0,63}`.
 pub fn is_name(s: &str) -> bool {
     s.len() <= 64
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+pub fn is_label(s: &str) -> bool {
+    is_name(s) || s.strip_prefix(DRIVER_LABEL).is_some_and(is_name)
 }
 
 pub fn pr_key(repo: &str, pr: u64) -> String {
@@ -392,9 +400,9 @@ impl PassengerRequest {
         if self.requires.len() > MAX_REQUIRES {
             return invalid(format!("at most {MAX_REQUIRES} required labels"));
         }
-        if let Some(label) = self.requires.iter().find(|l| !is_name(l)) {
+        if let Some(label) = self.requires.iter().find(|l| !is_label(l)) {
             return invalid(format!(
-                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`), or driver: and a driver name"
             ));
         }
         if self.parcels.len() > MAX_PARCEL_PATTERNS {
@@ -441,6 +449,13 @@ impl PassengerRequest {
             if !is_name(class) {
                 return invalid(format!(
                     "class {class:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
+        if let Some(queue) = &self.queue {
+            if !is_name(queue) {
+                return invalid(format!(
+                    "queue {queue:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
                 ));
             }
         }

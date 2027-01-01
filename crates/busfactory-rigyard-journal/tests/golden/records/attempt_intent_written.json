@@ -1,0 +1,26 @@
+{
+  "attempt_id": "01900000-0000-7000-8000-000000000065",
+  "closed_ms": null,
+  "held": false,
+  "intent": {
+    "host_limit": {
+      "generation": 3,
+      "limit_in_force": 2,
+      "running_before": 1,
+      "scope": "this-host"
+    },
+    "recorded_ms": 2000,
+    "reservation_id": "slot-1",
+    "target": {
+      "arch": "amd64",
+      "id": null,
+      "kind": "local",
+      "name": "this-host"
+    }
+  },
+  "job_id": "01900000-0000-7000-8000-000000000001",
+  "launch": null,
+  "number": 1,
+  "phase": "intent_written",
+  "schema_version": "1.0"
+}

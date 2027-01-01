@@ -1,14 +1,10 @@
-//! The Docker Swarm [`Backend`] (#413): one `replicated-job` service per trip, and a task state
-//! that is only as certain as what the manager can actually see (ADR-I-001).
-//!
-//! Nothing here updates a service, since an update runs a finished passenger again. Only services
-//! carrying this fleet's labels are ever read or removed.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::drivers::FleetService;
+use crate::pass_waits::Waiting;
 use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
@@ -20,19 +16,19 @@ use bollard::models::{
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
-    ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptions,
-    ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
+    ListContainersOptionsBuilder, ListSecretsOptionsBuilder, ListServicesOptionsBuilder,
+    ListTasksOptions, ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
-use busfactory_depot_core::backend::{
-    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, FleetObservation,
-    Leftover, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState, GPU_RESOURCE,
-    LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
-};
 use busfactory_depot_core::bus::{availability_reason, disk_from_labels, EngineInfo};
 use busfactory_depot_core::clock::{Clock, SystemClock};
 use busfactory_depot_core::config::Role;
+use busfactory_depot_core::driver::{
+    looks_like_another_coordinator, Capabilities, Delivery, Driver, DriverError, DriverErrorKind,
+    FleetObservation, Health, Launch, Leftover, LogPage, Needs, Observation, PendingReason, Pull,
+    TaskState, CONTRACT, GPU_RESOURCE, LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
+};
 use busfactory_depot_core::report::{LogChunk, LogStream};
 use busfactory_depot_core::{Arch, Availability, BusInfo, Gpus, Platform, ResourceRequest};
 use futures_util::StreamExt;
@@ -47,7 +43,14 @@ const KEEP_VOLUME_PREFIX: &str = "depot-keep-";
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "depot.service";
 
-pub struct SwarmBackend {
+#[derive(Clone)]
+struct WorkVolume {
+    volume: String,
+    bus_ids: Vec<String>,
+    mounted: bool,
+}
+
+pub struct SwarmDriver {
     /// `None` takes `DOCKER_HOST`, the docker context or the local socket.
     host: Option<String>,
     fleet: String,
@@ -55,9 +58,10 @@ pub struct SwarmBackend {
     node_label: (String, String),
     docker: OnceCell<Docker>,
     doubtful: Mutex<HashMap<String, Vec<String>>>,
-    work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
+    work_volumes: Mutex<HashMap<String, WorkVolume>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
     engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
+    engineless_warned: Mutex<HashSet<String>>,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     slowest_call: Mutex<Option<(String, u64)>>,
@@ -75,51 +79,7 @@ pub struct SwarmBackend {
     not_yet_listed: Mutex<HashSet<String>>,
     pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
-}
-
-#[derive(Default)]
-pub struct PassWaits {
-    open: usize,
-    since: Option<std::time::Instant>,
-    total: Duration,
-}
-
-impl PassWaits {
-    pub fn total(&self) -> Duration {
-        self.total + self.since.map_or(Duration::ZERO, |since| since.elapsed())
-    }
-}
-
-tokio::task_local! {
-    pub static PASS_WAITS: Arc<Mutex<PassWaits>>;
-}
-
-struct Waiting(Option<Arc<Mutex<PassWaits>>>);
-
-impl Waiting {
-    fn start() -> Self {
-        let waits = PASS_WAITS.try_with(Arc::clone).ok();
-        if let Some(waits) = &waits {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open += 1;
-            waits.since.get_or_insert_with(std::time::Instant::now);
-        }
-        Self(waits)
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        if let Some(waits) = &self.0 {
-            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
-            waits.open -= 1;
-            if waits.open == 0 {
-                if let Some(since) = waits.since.take() {
-                    waits.total += since.elapsed();
-                }
-            }
-        }
-    }
+    declared: Capabilities,
 }
 
 type Writing = tokio::sync::watch::Receiver<Option<Result<(), Arc<Error>>>>;
@@ -181,20 +141,20 @@ impl Slot {
     }
 }
 
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
+const STOP_GRACE: Duration = Duration::from_secs(120);
 
 struct Stopping {
     since: tokio::time::Instant,
     containers: Vec<(String, String)>,
 }
 
-fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
-    BackendError::new(kind, format!("{what}: {e}"))
+fn failed(kind: DriverErrorKind, what: &str, e: &Error) -> DriverError {
+    DriverError::new(kind, format!("{what}: {e}"))
 }
 
 /// A read that did not work says nothing about the fleet.
-fn unavailable(what: &'static str) -> impl Fn(Error) -> BackendError {
-    move |e| failed(BackendErrorKind::Unavailable, what, &e)
+fn unavailable(what: &'static str) -> impl Fn(Error) -> DriverError {
+    move |e| failed(DriverErrorKind::Unavailable, what, &e)
 }
 
 fn status_code(e: &Error) -> Option<u16> {
@@ -202,6 +162,10 @@ fn status_code(e: &Error) -> Option<u16> {
         Error::DockerResponseServerError { status_code, .. } => Some(*status_code),
         _ => None,
     }
+}
+
+fn already_in_progress(e: &Error) -> bool {
+    status_code(e) == Some(409) && e.to_string().contains("already in progress")
 }
 
 fn labels_of(service: &Service) -> Option<&HashMap<String, String>> {
@@ -276,7 +240,7 @@ fn observation(
     labels: Option<&HashMap<String, String>>,
     task: Option<&Task>,
     ready: &HashSet<String>,
-) -> ServiceObservation {
+) -> Observation {
     // A service whose task the orchestrator has not made yet is still waiting to start.
     let (mut state, mut exit_code) =
         task.map_or((TaskState::Pending(PendingReason::Other), None), read_task);
@@ -292,7 +256,7 @@ fn observation(
         exit_code = None;
         message = Some("the bus holding the task is not ready".into());
     }
-    ServiceObservation {
+    Observation {
         name: name.to_string(),
         labels: labels
             .into_iter()
@@ -377,7 +341,7 @@ fn latest(tasks: &[Task]) -> Option<&Task> {
         .max_by_key(|t| t.version.as_ref().and_then(|v| v.index))
 }
 
-fn removed_view(name: &str, task: &Task, ready: &HashSet<String>) -> ServiceObservation {
+fn removed_view(name: &str, task: &Task, ready: &HashSet<String>) -> Observation {
     let mut seen = observation(name, container_labels(task), Some(task), ready);
     if !matches!(
         seen.task,
@@ -429,14 +393,7 @@ pub fn held_back(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FleetService {
-    pub name: String,
-    pub running: u32,
-    pub failed: Vec<String>,
-}
-
-impl SwarmBackend {
+impl SwarmDriver {
     /// Nothing is contacted until the first call, so a manager that is down at start-up only makes
     /// the fleet unhealthy.
     pub fn new(host: Option<String>, fleet: &str, node_label: &str) -> Self {
@@ -450,6 +407,7 @@ impl SwarmBackend {
             work_volumes: Mutex::default(),
             work_volumes_scanned: Mutex::default(),
             engine_backoff: Mutex::default(),
+            engineless_warned: Mutex::default(),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             slowest_call: Mutex::default(),
@@ -467,7 +425,29 @@ impl SwarmBackend {
             not_yet_listed: Mutex::default(),
             pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
+            declared: Capabilities {
+                name: "swarm",
+                contract: CONTRACT,
+                stop_grace_ms: STOP_GRACE.as_millis() as u64,
+                delivery: Delivery::Runner,
+                own_queue: true,
+                bus_gate: true,
+                reports_reservations: true,
+                gpus: true,
+                sidecars: false,
+                volumes: true,
+                secret_files: true,
+                hard_limits: true,
+                nested_engine: false,
+                quiet_host: false,
+                outlives_driver: true,
+            },
         }
+    }
+
+    pub fn with_capabilities(mut self, declared: Capabilities) -> Self {
+        self.declared = declared;
+        self
     }
 
     pub fn with_stale_limit(mut self, limit: Duration) -> Self {
@@ -522,7 +502,7 @@ impl SwarmBackend {
         self
     }
 
-    async fn docker(&self) -> Result<&Docker, BackendError> {
+    async fn docker(&self) -> Result<&Docker, DriverError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.docker
             .get_or_try_init(|| async {
@@ -890,7 +870,7 @@ impl SwarmBackend {
         })
     }
 
-    async fn service(&self, name: &str) -> Result<Option<Service>, BackendError> {
+    async fn service(&self, name: &str) -> Result<Option<Service>, DriverError> {
         // The API also takes an id (prefix) here, so check what came back is the name asked for.
         let docker = self.docker().await?;
         match self
@@ -906,7 +886,7 @@ impl SwarmBackend {
         }
     }
 
-    async fn tasks(&self, service_id: Option<&str>) -> Result<Vec<Task>, BackendError> {
+    async fn tasks(&self, service_id: Option<&str>) -> Result<Vec<Task>, DriverError> {
         let docker = self.docker().await?;
         let options = service_id.map(|id| {
             let filters = HashMap::from([("service", vec![id])]);
@@ -919,7 +899,7 @@ impl SwarmBackend {
         Ok(self.with_cards(tasks, service_id).await)
     }
 
-    async fn observed_tasks(&self) -> Result<(Vec<Task>, std::time::Instant), BackendError> {
+    async fn observed_tasks(&self) -> Result<(Vec<Task>, std::time::Instant), DriverError> {
         let docker = self.docker().await?;
         let (tasks, started) = self
             .read("tasks", "list tasks", docker, fetch_tasks, None)
@@ -989,7 +969,7 @@ impl SwarmBackend {
 
     /// This fleet's task records for a service name, which outlive the service until the
     /// container is really gone.
-    async fn lingering(&self, name: &str) -> Result<Vec<Task>, BackendError> {
+    async fn lingering(&self, name: &str) -> Result<Vec<Task>, DriverError> {
         let not_before = std::time::Instant::now();
         let docker = self.docker().await?;
         let (tasks, _) = self
@@ -1011,7 +991,7 @@ impl SwarmBackend {
     async fn running_containers(
         &self,
         tasks: &[Task],
-    ) -> Result<Vec<(String, String)>, BackendError> {
+    ) -> Result<Vec<(String, String)>, DriverError> {
         let hostnames: HashMap<String, String> = self
             .timed("list buses", self.docker().await?.list_nodes(None))
             .await
@@ -1047,7 +1027,7 @@ impl SwarmBackend {
             .collect())
     }
 
-    async fn engines_confirm(&self, name: &str) -> Result<(), BackendError> {
+    async fn engines_confirm(&self, name: &str) -> Result<(), DriverError> {
         let Some((since, containers)) = self
             .stopping
             .lock()
@@ -1067,7 +1047,7 @@ impl SwarmBackend {
             };
             let engine = Docker::connect_with_host(host).map_err(|e| {
                 failed(
-                    BackendErrorKind::Ambiguous,
+                    DriverErrorKind::Ambiguous,
                     "connect to the bus's engine",
                     &e,
                 )
@@ -1088,8 +1068,8 @@ impl SwarmBackend {
             }
         }
         if !unconfirmed.is_empty() {
-            return Err(BackendError::new(
-                BackendErrorKind::Ambiguous,
+            return Err(DriverError::new(
+                DriverErrorKind::Ambiguous,
                 format!(
                     "{name} is removed but its stop not confirmed on the bus: {}",
                     unconfirmed.join("; ")
@@ -1103,7 +1083,7 @@ impl SwarmBackend {
         Ok(())
     }
 
-    async fn ready_buses(&self) -> Result<HashSet<String>, BackendError> {
+    async fn ready_buses(&self) -> Result<HashSet<String>, DriverError> {
         let buses = self
             .timed("list buses", self.docker().await?.list_nodes(None))
             .await
@@ -1117,7 +1097,7 @@ impl SwarmBackend {
 
     /// Makes the secrets that came with their content, labelled so they go with the service. One
     /// that is already there is from an earlier try of the same create.
-    async fn make_secrets(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+    async fn make_secrets(&self, spec: &Launch) -> Result<(), DriverError> {
         for mount in &spec.secrets {
             let Some(data) = &mount.data else {
                 continue;
@@ -1141,8 +1121,8 @@ impl SwarmBackend {
             {
                 let kind = match status_code(&e) {
                     Some(409) => continue,
-                    Some(400) => BackendErrorKind::Rejected,
-                    _ => BackendErrorKind::Unavailable,
+                    Some(400) => DriverErrorKind::Rejected,
+                    _ => DriverErrorKind::Unavailable,
                 };
                 // The engine's message does not repeat the data.
                 return Err(failed(kind, &format!("create secret {}", mount.secret), &e));
@@ -1181,14 +1161,114 @@ impl SwarmBackend {
         );
     }
 
-    async fn drop_work_volume(&self, name: &str) -> Result<(), BackendError> {
+    async fn engine_call<T>(
+        &self,
+        hostname: &str,
+        call: impl std::future::Future<Output = Result<T, bollard::errors::Error>>,
+    ) -> Result<Result<T, bollard::errors::Error>, DriverError> {
+        match tokio::time::timeout(ENGINE_CALL_TIMEOUT, call).await {
+            Ok(answer) => {
+                let answered = answer
+                    .as_ref()
+                    .map_or_else(|e| status_code(e).is_some(), |_| true);
+                self.engine_answered(hostname, answered);
+                Ok(answer)
+            }
+            Err(_) => {
+                self.engine_answered(hostname, false);
+                Err(DriverError::new(
+                    DriverErrorKind::Unavailable,
+                    format!("{hostname}'s engine did not answer in time"),
+                ))
+            }
+        }
+    }
+
+    async fn remove_holders(
+        &self,
+        engine: &Docker,
+        hostname: &str,
+        volume: &str,
+    ) -> Result<(), DriverError> {
+        let trip = volume.strip_prefix("depot-work-").unwrap_or(volume);
+        let filters = HashMap::from([("volume", vec![volume.to_string()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let held = self
+            .engine_call(hostname, engine.list_containers(Some(options)))
+            .await?
+            .map_err(unavailable("list the containers holding the work volume"))?;
+        let mut foreign = Vec::new();
+        for id in held.into_iter().filter_map(|c| c.id) {
+            let found = match self
+                .engine_call(hostname, engine.inspect_container(&id, None))
+                .await?
+            {
+                Ok(found) => found,
+                Err(e) if status_code(&e) == Some(404) => continue,
+                Err(e) => {
+                    return Err(failed(
+                        DriverErrorKind::Unavailable,
+                        "inspect the container holding the work volume",
+                        &e,
+                    ))
+                }
+            };
+            let labels = found.config.and_then(|c| c.labels);
+            let of_this_trip = labels
+                .as_ref()
+                .and_then(|l| l.get(LABEL_TRIP))
+                .is_some_and(|t| t == trip);
+            if !of_this_trip || !self.ours(labels.as_ref()) {
+                foreign.push(id);
+                continue;
+            }
+            let gone = RemoveContainerOptionsBuilder::new().force(true).build();
+            match self
+                .engine_call(hostname, engine.remove_container(&id, Some(gone)))
+                .await?
+            {
+                Ok(()) => {}
+                Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) if already_in_progress(&e) => {
+                    tracing::debug!(bus = %hostname, container = %id, "its removal is already in progress");
+                }
+                Err(e) => {
+                    return Err(failed(
+                        DriverErrorKind::Unavailable,
+                        &format!("remove {id}, which holds the work volume on {hostname}"),
+                        &e,
+                    ))
+                }
+            }
+        }
+        if foreign.is_empty() {
+            return Ok(());
+        }
+        Err(DriverError::new(
+            DriverErrorKind::Unavailable,
+            format!(
+                "the work volume {volume} on {hostname} is held by {}, which is not this trip's, so it stays",
+                foreign.join(", ")
+            ),
+        ))
+    }
+
+    async fn drop_work_volume(&self, name: &str) -> Result<(), DriverError> {
         let pending = self
             .work_volumes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned();
-        let Some((volume, bus_ids)) = pending else {
+        let Some(WorkVolume {
+            volume,
+            bus_ids,
+            mounted,
+        }) = pending
+        else {
             return Ok(());
         };
         let hostnames: HashMap<String, String> = self
@@ -1201,7 +1281,17 @@ impl SwarmBackend {
         for id in &bus_ids {
             let hostname = hostnames.get(id).unwrap_or(id);
             let Some(host) = self.engines.get(hostname) else {
-                tracing::warn!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                let first = mounted
+                    && self
+                        .engineless_warned
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(hostname.clone());
+                if first {
+                    tracing::warn!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                } else {
+                    tracing::debug!(service = %name, bus = %hostname, volume = %volume, "fleet.bus_engines has no address for the bus, so its work volume stays");
+                }
                 continue;
             };
             if self.engine_backed_off(hostname) {
@@ -1218,17 +1308,39 @@ impl SwarmBackend {
             {
                 Err(_) => {
                     self.engine_answered(hostname, false);
-                    return Err(BackendError::new(
-                        BackendErrorKind::Unavailable,
+                    return Err(DriverError::new(
+                        DriverErrorKind::Unavailable,
                         format!("{hostname}'s engine did not answer in time"),
                     ));
                 }
                 Ok(Ok(())) => self.engine_answered(hostname, true),
                 Ok(Err(e)) if status_code(&e) == Some(404) => self.engine_answered(hostname, true),
+                Ok(Err(e)) if status_code(&e) == Some(409) => {
+                    self.engine_answered(hostname, true);
+                    self.remove_holders(&engine, hostname, &volume).await?;
+                    let options = RemoveVolumeOptionsBuilder::new().force(true).build();
+                    match self
+                        .engine_call(hostname, engine.remove_volume(&volume, Some(options)))
+                        .await?
+                    {
+                        Ok(()) => {}
+                        Err(e) if status_code(&e) == Some(404) => {}
+                        Err(e) if already_in_progress(&e) => {
+                            tracing::debug!(bus = %hostname, volume = %volume, "its removal is already in progress");
+                        }
+                        Err(e) => {
+                            return Err(failed(
+                                DriverErrorKind::Unavailable,
+                                &format!("remove the work volume {volume} on {hostname}"),
+                                &e,
+                            ))
+                        }
+                    }
+                }
                 Ok(Err(e)) => {
                     self.engine_answered(hostname, status_code(&e).is_some());
                     return Err(failed(
-                        BackendErrorKind::Unavailable,
+                        DriverErrorKind::Unavailable,
                         "remove the work volume",
                         &e,
                     ));
@@ -1243,7 +1355,7 @@ impl SwarmBackend {
     }
 
     /// Deletes the secrets made for a service of this fleet.
-    async fn drop_secrets(&self, name: &str) -> Result<(), BackendError> {
+    async fn drop_secrets(&self, name: &str) -> Result<(), DriverError> {
         let filters = HashMap::from([("label", vec![format!("{LABEL_SERVICE}={name}")])]);
         let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
         let docker = self.docker().await?;
@@ -1266,7 +1378,7 @@ impl SwarmBackend {
             };
             if let Err(e) = self.timed("delete secret", docker.delete_secret(id)).await {
                 if status_code(&e) != Some(404) {
-                    return Err(failed(BackendErrorKind::Ambiguous, "delete secret", &e));
+                    return Err(failed(DriverErrorKind::Ambiguous, "delete secret", &e));
                 }
             }
         }
@@ -1275,8 +1387,8 @@ impl SwarmBackend {
 
     async fn secrets(
         &self,
-        spec: &ServiceSpec,
-    ) -> Result<Vec<TaskSpecContainerSpecSecrets>, BackendError> {
+        spec: &Launch,
+    ) -> Result<Vec<TaskSpecContainerSpecSecrets>, DriverError> {
         if spec.secrets.is_empty() {
             return Ok(Vec::new());
         }
@@ -1299,8 +1411,8 @@ impl SwarmBackend {
                     (*name == mount.secret).then(|| s.id.clone())?
                 });
                 let id = id.ok_or_else(|| {
-                    BackendError::new(
-                        BackendErrorKind::Rejected,
+                    DriverError::new(
+                        DriverErrorKind::Rejected,
                         format!("there is no Swarm secret {:?}", mount.secret),
                     )
                 })?;
@@ -1319,9 +1431,7 @@ impl SwarmBackend {
             .collect()
     }
 
-    /// Every bus as [`Backend::buses`] reports it, with why the ineligible ones are not
-    /// eligible, for `doctor` (#414).
-    pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
+    pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, DriverError> {
         let docker = self.docker().await?;
         let (buses, _) = self
             .read("nodes", "list buses", docker, fetch_nodes, None)
@@ -1520,6 +1630,7 @@ impl SwarmBackend {
                     held_back: None,
                     guard: Some(guard_service),
                     hosts_coordinator: is_local,
+                    driver: None,
                     disk_note: None,
                     disk_cache_bytes: None,
                     id,
@@ -1529,7 +1640,7 @@ impl SwarmBackend {
             .collect()
     }
 
-    pub async fn fleet_services(&self) -> Result<Vec<FleetService>, BackendError> {
+    pub async fn fleet_services(&self) -> Result<Vec<FleetService>, DriverError> {
         use models::TaskState as S;
         let services = self
             .timed("list services", self.docker().await?.list_services(None))
@@ -1581,7 +1692,7 @@ impl SwarmBackend {
         Ok(found)
     }
 
-    async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), BackendError> {
+    async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), DriverError> {
         let docker = self.docker().await?;
         let buses = self
             .timed("list buses", docker.list_nodes(None))
@@ -1600,8 +1711,8 @@ impl SwarmBackend {
                 (ready, n.created_at.clone())
             })
             .ok_or_else(|| {
-                BackendError::new(
-                    BackendErrorKind::Rejected,
+                DriverError::new(
+                    DriverErrorKind::Rejected,
                     format!("no bus named {hostname}"),
                 )
             })?;
@@ -1624,34 +1735,71 @@ impl SwarmBackend {
             docker.update_node(&id, spec, options).await
         })
         .await
-        .map_err(|e| failed(BackendErrorKind::Unavailable, "update node", &e))
+        .map_err(|e| failed(DriverErrorKind::Unavailable, "update node", &e))
     }
 
-    pub async fn drop_label(&self, hostname: &str) -> Result<(), BackendError> {
+    pub async fn drop_label(&self, hostname: &str) -> Result<(), DriverError> {
         self.change_labels(hostname, false).await
     }
 
     /// Asks the image's registry, through the manager, whether the pinned image is there.
-    pub async fn check_image(&self, reference: &str) -> Result<(), BackendError> {
+    pub async fn check_image(&self, reference: &str) -> Result<(), DriverError> {
         self.docker()
             .await?
             .inspect_registry_image(reference, None)
             .await
             .map(drop)
-            .map_err(|e| failed(BackendErrorKind::Rejected, "ask the registry", &e))
+            .map_err(|e| failed(DriverErrorKind::Rejected, "ask the registry", &e))
+    }
+
+    fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
+    }
+
+    fn placement_wait(&self) -> Option<String> {
+        self.placement_wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn stale_reads(&self) -> Vec<(String, u64)> {
+        let mut stale: Vec<(String, u64)> = self
+            .stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|(_, at)| at.elapsed() <= self.stale_limit)
+            .map(|(call, at)| {
+                (
+                    call.clone(),
+                    u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
+                )
+            })
+            .collect();
+        stale.sort();
+        stale
+    }
+
+    fn not_yet_listed(&self) -> HashSet<String> {
+        self.not_yet_listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     async fn read_logs(
         &self,
         name: &str,
+        after_seq: u64,
         max_bytes: u32,
         tail: Option<u32>,
-    ) -> Result<Vec<LogChunk>, BackendError> {
+    ) -> Result<(Vec<LogChunk>, bool), DriverError> {
         let Some(service) = self.service(name).await? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
         if !self.ours(labels_of(&service)) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         const LOG_TIMEOUT: Duration = Duration::from_secs(30);
         let options = match tail {
@@ -1664,8 +1812,10 @@ impl SwarmBackend {
         };
         let mut stream = self.docker().await?.service_logs(name, Some(options));
         let read = async {
-            let mut chunks = Vec::new();
+            let mut chunks: Vec<LogChunk> = Vec::new();
+            let mut cut = false;
             let mut left = max_bytes as usize;
+            let mut seen = 0u64;
             while let Some(item) = stream.next().await {
                 let item = match item {
                     Err(e)
@@ -1673,12 +1823,14 @@ impl SwarmBackend {
                             .contains("invalid multiplexed frame header: [3,") =>
                     {
                         tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
-                        chunks.push(LogChunk {
-                            seq: chunks.len() as u64 + 1,
-                            stream: LogStream::Stderr,
-                            data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
-                            at_ms: SystemClock.now_ms(),
-                        });
+                        if seen + 1 > after_seq {
+                            chunks.push(LogChunk {
+                                seq: seen + 1,
+                                stream: LogStream::Stderr,
+                                data: "depot: the manager ended the output with an error, so the rest of it is lost\n".into(),
+                                at_ms: SystemClock.now_ms(),
+                            });
+                        }
                         break;
                     }
                     item => item.map_err(unavailable("read logs"))?,
@@ -1693,23 +1845,31 @@ impl SwarmBackend {
                     }
                     bollard::container::LogOutput::StdIn { .. } => continue,
                 };
+                seen += 1;
+                if seen <= after_seq {
+                    continue;
+                }
                 let data = String::from_utf8_lossy(&bytes).into_owned();
-                let Some(rest) = left.checked_sub(data.len()) else {
-                    break;
-                };
-                left = rest;
+                match left.checked_sub(data.len()) {
+                    Some(rest) => left = rest,
+                    None if chunks.is_empty() => left = 0,
+                    None => {
+                        cut = true;
+                        break;
+                    }
+                }
                 chunks.push(LogChunk {
-                    seq: chunks.len() as u64 + 1,
+                    seq: seen,
                     stream: kind,
                     data,
                     at_ms: SystemClock.now_ms(),
                 });
             }
-            Ok(chunks)
+            Ok((chunks, cut))
         };
         tokio::time::timeout(LOG_TIMEOUT, read).await.map_err(|_| {
-            BackendError::new(
-                BackendErrorKind::Unavailable,
+            DriverError::new(
+                DriverErrorKind::Unavailable,
                 format!("the output of {name} did not arrive in time"),
             )
         })?
@@ -1717,9 +1877,30 @@ impl SwarmBackend {
 }
 
 #[async_trait]
-impl Backend for SwarmBackend {
-    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.change_labels(hostname, true).await
+impl Driver for SwarmDriver {
+    fn capabilities(&self) -> Capabilities {
+        self.declared
+    }
+
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.slowest_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    fn readings(&self) -> Health {
+        Health {
+            calls: self.calls(),
+            slowest_call: self
+                .slowest_call
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            stale_reads: self.stale_reads(),
+            not_yet_listed: self.not_yet_listed(),
+            placement_wait: self.placement_wait(),
+        }
     }
 
     fn set_bus_roles(&self, roles: Vec<(String, Role)>) {
@@ -1729,11 +1910,11 @@ impl Backend for SwarmBackend {
             .collect();
     }
 
-    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.change_labels(hostname, false).await
+    async fn gate_bus(&self, hostname: &str, open: bool) -> Result<(), DriverError> {
+        self.change_labels(hostname, open).await
     }
 
-    async fn health(&self) -> Result<String, BackendError> {
+    async fn health(&self) -> Result<String, DriverError> {
         let docker = self.docker().await?;
         self.kick("nodes", docker, fetch_nodes);
         self.kick("services", docker, fetch_services);
@@ -1752,15 +1933,15 @@ impl Backend for SwarmBackend {
                 && s.control_available == Some(true)
         });
         if !manager {
-            return Err(BackendError::new(
-                BackendErrorKind::Unavailable,
+            return Err(DriverError::new(
+                DriverErrorKind::Unavailable,
                 format!("Docker Engine {version} is not an active Swarm manager"),
             ));
         }
         Ok(format!("Docker Engine {version}, Swarm manager"))
     }
 
-    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, DriverError> {
         Ok(self
             .explained_buses()
             .await?
@@ -1769,7 +1950,7 @@ impl Backend for SwarmBackend {
             .collect())
     }
 
-    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, DriverError> {
         let services = self
             .timed("list services", self.docker().await?.list_services(None))
             .await
@@ -1797,7 +1978,7 @@ impl Backend for SwarmBackend {
             .collect())
     }
 
-    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet(&self) -> Result<FleetObservation, DriverError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
         let handed = self
@@ -1881,49 +2062,6 @@ impl Backend for SwarmBackend {
         })
     }
 
-    fn calls(&self) -> u64 {
-        self.calls.load(Ordering::Relaxed)
-    }
-
-    fn placement_wait(&self) -> Option<String> {
-        self.placement_wait
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn stale_reads(&self) -> Vec<(String, u64)> {
-        let mut stale: Vec<(String, u64)> = self
-            .stale
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|(_, at)| at.elapsed() <= self.stale_limit)
-            .map(|(call, at)| {
-                (
-                    call.clone(),
-                    u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
-                )
-            })
-            .collect();
-        stale.sort();
-        stale
-    }
-
-    fn not_yet_listed(&self) -> HashSet<String> {
-        self.not_yet_listed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn take_slowest_call(&self) -> Option<(String, u64)> {
-        self.slowest_call
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    }
-
     fn doubtful(&self, name: &str) -> Vec<String> {
         self.doubtful
             .lock()
@@ -1941,14 +2079,21 @@ impl Backend for SwarmBackend {
             .or_insert(buses);
     }
 
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+    async fn launch(&self, spec: &Launch) -> Result<(), DriverError> {
         let name = spec.name();
-        let rejected = |why: &str| BackendError::new(BackendErrorKind::Rejected, why);
+        let rejected = |why: &str| DriverError::new(DriverErrorKind::Rejected, why);
         if spec.fleet != self.fleet {
             return Err(rejected("the service belongs to another fleet"));
         }
         if !spec.image.contains("@sha256:") {
             return Err(rejected("the image is not pinned by digest"));
+        }
+        let lacking = self
+            .declared
+            .lacks(Needs::of(spec))
+            .or_else(|| (spec.bus.is_none() && !self.declared.own_queue).then_some("own_queue"));
+        if let Some(what) = lacking {
+            return Err(rejected(&format!("this driver does not declare {what}")));
         }
         let (Ok(nano_cpus), Ok(memory)) = (
             i64::try_from(spec.resources.nano_cpus),
@@ -2069,7 +2214,15 @@ impl Backend for SwarmBackend {
                     ..Default::default()
                 }),
                 placement: Some(TaskSpecPlacement {
-                    constraints: Some(spec.constraints.clone()),
+                    constraints: Some(
+                        [format!(
+                            "node.labels.{}=={}",
+                            self.node_label.0, self.node_label.1
+                        )]
+                        .into_iter()
+                        .chain(spec.bus.iter().map(|id| format!("node.id=={id}")))
+                        .collect(),
+                    ),
                     platforms: Some(vec![models::Platform {
                         architecture: Some(swarm_arch(spec.platform.arch).into()),
                         os: Some("linux".into()),
@@ -2087,8 +2240,8 @@ impl Backend for SwarmBackend {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&key);
         if unsure && self.service(&name).await?.is_some() {
-            return Err(BackendError::new(
-                BackendErrorKind::AlreadyExists,
+            return Err(DriverError::new(
+                DriverErrorKind::AlreadyExists,
                 format!("create {name}: it was made by the earlier create"),
             ));
         }
@@ -2105,21 +2258,21 @@ impl Backend for SwarmBackend {
             Some(409) => {
                 // Taken: ours to adopt, or somebody else's to leave alone.
                 match self.service(&name).await? {
-                    Some(there) if !self.ours(labels_of(&there)) => BackendErrorKind::NotOwned,
-                    _ => BackendErrorKind::AlreadyExists,
+                    Some(there) if !self.ours(labels_of(&there)) => DriverErrorKind::NotOwned,
+                    _ => DriverErrorKind::AlreadyExists,
                 }
             }
-            Some(400) => BackendErrorKind::Rejected,
-            Some(503) => BackendErrorKind::Unavailable,
+            Some(400) => DriverErrorKind::Rejected,
+            Some(503) => DriverErrorKind::Unavailable,
             // A create has come back `DeadlineExceeded` for a service that then ran.
-            _ => BackendErrorKind::Ambiguous,
+            _ => DriverErrorKind::Ambiguous,
         };
         Err(failed(kind, &format!("create {name}"), &e))
     }
 
     /// A removed service whose task record is still there reads as not finished: the stop is not
     /// confirmed, and whatever the record says now is the removal's doing.
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+    async fn inspect(&self, name: &str) -> Result<Option<Observation>, DriverError> {
         let Some(service) = self.service(name).await? else {
             let left = self.lingering(name).await?;
             let Some(task) = latest(&left) else {
@@ -2140,7 +2293,7 @@ impl Backend for SwarmBackend {
         )))
     }
 
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+    async fn list_owned(&self) -> Result<Vec<Observation>, DriverError> {
         let filters = HashMap::from([(
             "label",
             vec![
@@ -2174,17 +2327,21 @@ impl Backend for SwarmBackend {
             .collect())
     }
 
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.read_logs(name, max_bytes, None).await
+    async fn output(
+        &self,
+        name: &str,
+        after_seq: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DriverError> {
+        let (chunks, truncated) = self.read_logs(name, after_seq, max_bytes, None).await?;
+        Ok(LogPage { chunks, truncated })
     }
 
-    async fn last_lines(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.read_logs(name, 4 << 20, Some(lines)).await
+    async fn tail(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, DriverError> {
+        Ok(self.read_logs(name, 0, 4 << 20, Some(lines)).await?.0)
     }
 
-    /// Succeeds only once the manager has no task record left, which is when the container is
-    /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
-    async fn prepull(&self, image: &str, bus_id: &str) -> Result<Pull, BackendError> {
+    async fn prepare(&self, image: &str, bus_id: &str) -> Result<Pull, DriverError> {
         let digest = image.rsplit(':').next().unwrap_or_default();
         let name = format!(
             "depot-{}-pull-{}-{}",
@@ -2235,15 +2392,15 @@ impl Backend for SwarmBackend {
                 Ok(_) => Ok(Pull::Pulling),
                 Err(e) if status_code(&e) == Some(409) => Ok(Pull::Pulling),
                 Err(e) => Err(failed(
-                    BackendErrorKind::Rejected,
+                    DriverErrorKind::Rejected,
                     &format!("create {name}"),
                     &e,
                 )),
             };
         };
         if !self.ours(labels_of(&service)) {
-            return Err(BackendError::new(
-                BackendErrorKind::NotOwned,
+            return Err(DriverError::new(
+                DriverErrorKind::NotOwned,
                 format!("{name} is not this fleet's service"),
             ));
         }
@@ -2279,7 +2436,7 @@ impl Backend for SwarmBackend {
         Ok(pull)
     }
 
-    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+    async fn settle_work_volumes(&self) -> Result<(), DriverError> {
         for (hostname, host) in &self.engines {
             if self
                 .work_volumes_scanned
@@ -2320,7 +2477,7 @@ impl Backend for SwarmBackend {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .values()
-                .map(|(volume, _)| volume.clone())
+                .map(|work| work.volume.clone())
                 .collect();
             let ours = |labels: &HashMap<String, String>| {
                 labels.get(LABEL_MANAGED).is_some_and(|v| v == "true")
@@ -2349,7 +2506,11 @@ impl Backend for SwarmBackend {
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(
                             format!("{WORK_VOLUME_PREFIX}{trip}@{hostname}"),
-                            (volume, vec![hostname.clone()]),
+                            WorkVolume {
+                                volume,
+                                bus_ids: vec![hostname.clone()],
+                                mounted: true,
+                            },
                         );
                 }
             }
@@ -2377,10 +2538,11 @@ impl Backend for SwarmBackend {
         first_failure.map_or(Ok(()), Err)
     }
 
-    async fn remove_container(&self, bus: &str, container: &str) -> Result<(), BackendError> {
+    async fn reap(&self, leftover: &Leftover) -> Result<(), DriverError> {
+        let (bus, container) = (leftover.bus.as_str(), leftover.container.as_str());
         let Some(host) = self.engines.get(bus) else {
-            return Err(BackendError::new(
-                BackendErrorKind::Rejected,
+            return Err(DriverError::new(
+                DriverErrorKind::Rejected,
                 format!("fleet.bus_engines has no address for {bus}"),
             ));
         };
@@ -2392,8 +2554,8 @@ impl Backend for SwarmBackend {
             .map_err(unavailable("inspect the container"))?;
         let labels = found.config.and_then(|c| c.labels);
         if !self.ours(labels.as_ref()) {
-            return Err(BackendError::new(
-                BackendErrorKind::NotOwned,
+            return Err(DriverError::new(
+                DriverErrorKind::NotOwned,
                 format!("{container} is not this fleet's container; it was left alone"),
             ));
         }
@@ -2404,7 +2566,7 @@ impl Backend for SwarmBackend {
             .map_err(unavailable("remove the container"))
     }
 
-    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+    async fn sweep(&self) -> Result<Vec<Leftover>, DriverError> {
         let docker = self.docker().await?;
         let live: HashSet<String> = self
             .timed("list services", docker.list_services(None))
@@ -2439,23 +2601,37 @@ impl Backend for SwarmBackend {
             .collect())
     }
 
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+    async fn stop(&self, name: &str) -> Result<(), DriverError> {
         if let Some(service) = self.service(name).await? {
             if !self.ours(labels_of(&service)) {
-                return Err(BackendError::new(
-                    BackendErrorKind::NotOwned,
+                return Err(DriverError::new(
+                    DriverErrorKind::NotOwned,
                     format!("{name} is not this fleet's service; it was left alone"),
                 ));
             }
             let tasks = self.tasks(service.id.as_deref()).await?;
             if let Some(trip) = labels_of(&service).and_then(|l| l.get(LABEL_TRIP)) {
                 let bus_ids: Vec<String> = tasks.iter().filter_map(|t| t.node_id.clone()).collect();
+                let volume = format!("{WORK_VOLUME_PREFIX}{trip}");
+                let mounted = service
+                    .spec
+                    .as_ref()
+                    .and_then(|spec| spec.task_template.as_ref())
+                    .and_then(|task| task.container_spec.as_ref())
+                    .and_then(|container| container.mounts.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .any(|mount| mount.source.as_deref() == Some(volume.as_str()));
                 self.work_volumes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(
                         name.to_string(),
-                        (format!("{WORK_VOLUME_PREFIX}{trip}"), bus_ids),
+                        WorkVolume {
+                            volume,
+                            bus_ids,
+                            mounted,
+                        },
                     );
             }
             let ready = self.ready_buses().await?;
@@ -2494,7 +2670,7 @@ impl Backend for SwarmBackend {
             if let Err(e) = deleted {
                 if status_code(&e) != Some(404) {
                     return Err(failed(
-                        BackendErrorKind::Ambiguous,
+                        DriverErrorKind::Ambiguous,
                         &format!("remove {name}"),
                         &e,
                     ));
@@ -2507,8 +2683,8 @@ impl Backend for SwarmBackend {
             }
         }
         if !self.lingering(name).await?.is_empty() {
-            return Err(BackendError::new(
-                BackendErrorKind::Ambiguous,
+            return Err(DriverError::new(
+                DriverErrorKind::Ambiguous,
                 format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
@@ -2520,8 +2696,8 @@ impl Backend for SwarmBackend {
                 .get(name)
                 .is_some_and(|buses| buses.iter().any(|n| !ready.contains(n)))
             {
-                return Err(BackendError::new(
-                    BackendErrorKind::Ambiguous,
+                return Err(DriverError::new(
+                    DriverErrorKind::Ambiguous,
                     format!(
                         "{name} is removed but its bus is not ready, so the stop is unconfirmed"
                     ),

@@ -1,0 +1,38 @@
+kind,name,combination,why,test
+job,rig_unknown,a rig name that is not in the adapter config,the adapter dispatches only to rigs that were set up for it,a_rig_that_is_not_in_the_adapter_config_is_refused_863
+job,rig_disabled,a rig whose enable flag is off,turning the flag off is the rollback and jobs wait or run locally,a_rig_whose_flag_is_off_is_refused_863
+job,rig_hosted,a hosted provider rig or a provider:hosted requirement,hosted rigs spend money and are not enabled by this ticket,a_hosted_rig_is_refused_863
+job,rig_not_reserved,a rig that is not an alias of the host the ledger reserved and or not the pinned target,the command runs on exactly the rig it reserved,a_rig_on_another_host_than_the_one_reserved_is_refused_863
+job,reservation_missing,a reservation that was released or edited,a stale or forged reservation proves no capacity,a_reservation_that_was_released_is_refused_863
+job,fallback_allowed,a job that allows fallback,a quiet fallback to the local machine is the thing this adapter exists to prevent,a_job_that_allows_fallback_is_refused_863
+job,not_trusted,a job with no project trust digest or no rig,the job did not pass the trust gate,a_job_that_did_not_pass_the_trust_gate_is_refused_863
+job,tty_required,a tty requirement,a pty merges stdout and stderr so the stream and the exit evidence are lost,a_job_that_needs_a_tty_is_refused_863
+job,port_forward,a port: or forward: requirement,forwards keep a listener on the client after the run,a_job_that_needs_a_port_forward_is_refused_863
+job,snapshot,a snapshot requirement,snapshot semantics are not proven,a_job_that_needs_a_snapshot_or_a_hosted_provider_is_refused_863
+job,secret_env,an environment entry with a credential name and no value and a redacted value or a secret shaped or known value,the trust policy denies it and an inherited value bypasses the transfer rules,an_environment_entry_the_trust_policy_denies_is_refused_863
+job,secret_command,a secret shaped or known value in the command line or the working directory,argv is sent to the rig and written to logs,a_secret_in_the_command_line_is_refused_863
+job,reserved_env,an environment name the adapter owns or cannot carry,RIGYARD_ATTEMPT_ID is the marker and OFFRIG_ and DO_NOT_TRACK are the adapter settings,an_environment_name_the_adapter_owns_is_refused_863
+job,cwd_escapes,a working directory that is absolute and empty and has .. or leaves the workspace through a link,the client must start inside the workspace it syncs,a_working_directory_outside_the_workspace_is_refused_863
+pin,binary_missing,the pinned path is not a readable file,nothing to verify,a_missing_binary_is_refused_by_name_863
+pin,pin_mismatch,a binary whose sha256 differs from the pin,an unpinned or modified binary is never executed,a_binary_with_one_extra_byte_is_refused_and_never_executed_863
+pin,version_mismatch,a binary that hashes right but reports another version,the pin names a version and a checksum together,a_binary_that_hashes_right_but_reports_another_version_is_refused_863
+wrapper,rig_mismatch,a --rig flag or argv rig that is not the rig in the persisted intent,the destination is fixed before launch and checked by the process that launches,the_wrapper_refuses_a_rig_that_is_not_the_one_in_the_persisted_intent_863
+job,staging_refused,a worktree with a secret shaped value or a link that leaves it or a required input the deny list holds back or a git repository above the staged copy,the rig only ever gets a staged copy and the copy is never built from something unsafe,a_symlink_that_leaves_the_worktree_is_refused_before_launch_862
+argv,bare_or_shim_form,the shim and the bare offrig form,the shim in auto mode and the bare form can fall back to the host,rejects_bare_or_shim_form
+argv,loopback,offrig _loopback,runs the command on the client through a local worker,rejects_loopback
+argv,shell_or_mcp,offrig shell and offrig mcp,interactive and server surfaces have no run to track,rejects_shell_or_mcp
+argv,detach_or_reattach,detach or attach or reattach or ps or kill or cancel of a run,there is no run id so a run cannot be looked up or killed or reattached by id,rejects_detach_or_reattach
+argv,rig_missing,a run with no explicit rig,a missing rig resolves through config to the implicit local container rig,rejects_rig_missing
+argv,rig_local,--rig local,the local rig is the implicit container rig and not a selected target,rejects_rig_local
+argv,tty,-t or --tty,a pty merges stdout and stderr so the stream and the exit evidence are lost,rejects_tty
+argv,port_forward,-p or -R or --port or --reverse-port,forwards keep a listener on the client after the run,rejects_port_forward
+argv,isolated_or_recreate,--isolated or --recreate,sandbox deletion and reset semantics are not proven,rejects_isolated_or_recreate
+argv,secret_or_inherited_env,--secret or -e KEY without a value,inherited and secret values bypass the transfer rules of RY-10,rejects_secret_or_inherited_env
+argv,json_not_stream,--json or --json=summary or no stream flag,without the event stream there is no run start and no terminal event to classify,rejects_json_not_stream
+argv,report_file_missing,a run with no --report-file,the report file is the second witness of the terminal event,rejects_report_file_missing
+argv,conflict_not_fail,--conflict with any value but fail,only the fail policy keeps exit 124 distinguishable,rejects_conflict_not_fail
+argv,daemon_mode,a run without --no-daemon,what a daemon does to a run when the client dies is not proven and the daemon outlives the client,rejects_daemon_mode
+argv,marker_missing,a run without -e RIGYARD_ATTEMPT_ID,without the marker a probe cannot find the run on the rig,rejects_marker_missing
+argv,marker_mismatch,a marker that is not this attempt's id,a probe would find or miss the wrong run,rejects_marker_mismatch
+argv,unknown_flag,any flag not on the allow list,the allow list is closed,rejects_unknown_flag
+argv,command_missing,a run with nothing after the separator,there is nothing to run,rejects_command_missing

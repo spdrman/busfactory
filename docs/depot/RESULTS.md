@@ -15,8 +15,8 @@ endpoints only, and stops working when the trip is over.
 
 Chunks are numbered from 1 per trip. Read with `logs?cursor=N` and pass `next_cursor` back.
 `eof` means the passenger is settled and you have everything there is. `truncated` means something is
-missing: the passenger went over `limits.max_log_per_passenger`, the runner lost the coordinator, or the log
-expired. Output is in the journal before the service is removed. When the runner never sent any, the
+missing: the passenger went over `limits.max_log_per_passenger`, the runner lost the coordinator, or the
+cleanup purged it. In that last case `purged_by` names the setting that took it. Output is in the journal before the service is removed. When the runner never sent any, the
 engine's own copy is kept instead.
 
 ## How a trip ends
@@ -54,6 +54,9 @@ through a link, never over a file, and only once size and sha256 match.
 
 After `limits.retention_days` a trip that is over (or was replaced by a retry) loses its output,
 report and parcels, and luggage nothing newer or unfinished uses are deleted. Passenger records stay.
+When everything kept is over `cleanup.state_dir_ceiling`, luggage and then results go earlier, oldest
+first and only as many as needed, but never a result younger than 24 hours
+("State directory ceiling" in [OPERATIONS.md](OPERATIONS.md)).
 A retry of a passenger whose luggage is gone is refused with `luggage_expired`; submit it again.
 Running, queued and `outcome_unknown` passengers are never touched. Services are removed only when this
 journal knows them and their trip is over; secrets only when they carry this fleet's labels and the

@@ -82,6 +82,7 @@ fn request() -> PassengerRequest {
         alternatives: Vec::new(),
         reserve_memory_bytes: None,
         class: None,
+        queue: None,
     }
 }
 
@@ -102,6 +103,7 @@ fn status() -> PassengerStatus {
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
             outcome: Some(PassengerOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
@@ -119,6 +121,7 @@ fn status() -> PassengerStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 
@@ -182,6 +185,7 @@ fn api_bodies() {
             next_cursor: 1,
             eof: true,
             truncated: false,
+            purged_by: None,
         },
     );
     golden(
@@ -222,6 +226,7 @@ fn api_bodies() {
                 guard: None,
                 held_back: None,
                 hosts_coordinator: false,
+                driver: None,
                 disk_note: None,
                 disk_cache_bytes: None,
                 load: None,
@@ -272,6 +277,7 @@ fn runner_protocol_and_luggage() {
             last_log_seq: 1,
             logs_truncated: false,
             parcels: vec![parcel()],
+            parcel_counts: Vec::new(),
             missing_parcels: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,

@@ -1,0 +1,21 @@
+{"note":"A session shaped like a second kind of MCP client: an older protocol version, a ping, a blocking wait that the client abandons with notifications/cancelled, and the old Depot call names. I wrote it from the MCP specification as I read it. It is not captured from a real host."}
+{"server_args":["--allow","submit,control"]}
+{"say":{"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"0.1.0"}}},"expect":{"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"rigyard"}}}}
+{"send":{"method":"notifications/initialized"}}
+{"say":{"method":"ping"},"expect":{"result":{}}}
+{"say":{"method":"tools/list"},"save":{"tools":"/result/tools/*/name"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_submit","arguments":{"argv":["sh","-c","echo from-codex; exit 4"],"project":"fixture"}}},"expect":{"result":{"isError":false,"structuredContent":{"created":true,"client":"codex-mcp-client"}}},"save":{"job":"/result/structuredContent/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_wait","arguments":{"job_id":"{{job}}","timeout_ms":30000}}},"expect":{"result":{"isError":false,"structuredContent":{"terminal":true,"job":{"state":"command_failed","exit_code":4}}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_logs","arguments":{"job_id":"{{job}}"}}},"expect":{"result":{"structuredContent":{"text":"from-codex\n","offset":0,"next_offset":11,"more":false}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_retry","arguments":{"job_id":"{{job}}"}}},"expect":{"result":{"isError":false,"structuredContent":{"created":true,"retry_of":"{{job}}"}}},"save":{"job2":"/result/structuredContent/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_wait","arguments":{"job_id":"{{job2}}","timeout_ms":30000}}},"expect":{"result":{"structuredContent":{"terminal":true,"job":{"state":"command_failed","exit_code":4}}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_list","arguments":{"state":"command_failed"}}},"save":{"failed":"/result/structuredContent/jobs/*/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_submit","arguments":{"argv":["sleep","30"],"project":"fixture"}}},"save":{"job3":"/result/structuredContent/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_status","arguments":{"job_id":"{{job3}}"}}},"poll":true,"expect":{"result":{"structuredContent":{"state":"running"}}}}
+{"send_async":{"method":"tools/call","params":{"name":"rigyard_wait","arguments":{"job_id":"{{job3}}","timeout_ms":30000}}}}
+{"send":{"method":"notifications/cancelled","params":{"requestId":"{{last_id}}","reason":"the client gave up"}}}
+{"say":{"method":"ping"},"expect":{"result":{}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_cancel","arguments":{"job_id":"{{job3}}"}}},"expect":{"result":{"isError":false}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_status","arguments":{"job_id":"{{job3}}"}}},"poll":true,"expect":{"result":{"structuredContent":{"state":"cancelled"}}}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_passengers","arguments":{}}},"expect":{"result":{"isError":false}},"save":{"all":"/result/structuredContent/jobs/*/job_id"}}
+{"say":{"method":"tools/call","params":{"name":"rigyard_report","arguments":{}}},"expect":{"result":{"isError":false,"structuredContent":{"jobs":3,"attempts":3,"held":0}}}}

@@ -53,8 +53,8 @@ async fn the_clean_up_leaves_volumes_that_are_not_work_volumes() {
 
 #[tokio::test]
 async fn a_service_removed_without_bus_engines_still_settles() {
-    use busfactory_depot::swarm::SwarmBackend;
-    use busfactory_depot_core::backend::Backend;
+    use busfactory_depot::swarm::SwarmDriver;
+    use busfactory_depot_core::driver::Driver;
     use docker_api::{bus, service, task};
 
     let live = service(
@@ -71,6 +71,6 @@ async fn a_service_removed_without_bus_engines_still_settles() {
         ..Api::default()
     }));
     let address = docker_api::serve(api).await;
-    let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    backend.remove(SERVICE).await.unwrap();
+    let backend = SwarmDriver::new(Some(address), "local", "depot.enabled=true");
+    backend.stop(SERVICE).await.unwrap();
 }

@@ -1,0 +1,5 @@
+Files, in this order: .zshrc (exists), .bashrc (does not exist), .claude/settings.json (exists). Format is bytes:sha256. Printed by install_then_uninstall_restores_every_file_byte_for_byte_865 in depot job 01a2c15a-7cb6-75e2-959c-e0ff186463b9.
+
+HASHES before ["30:5060905e7b6914b319bf66e3bb00440b4447622ef9519b079dab0c671a28efe0", "absent", "52:1b4f4320d412201b91076234687cecbea5027af76a4ace2b32ca5aad3c8141a1"]
+HASHES installed ["169:62f5a67da8a263905b374129fbd9d3fb7061a73bc8a36ab2bc4bf91dfa3f6ac8", "139:248171666204fdcf52a51c22333bd22eea5148dacd75dcf489e30e5ca1ed3204", "361:fa2a9abea2bbc02c873a986810afe3769a0a739202be5ffbb8ec51244bb35e9c"]
+HASHES restored ["30:5060905e7b6914b319bf66e3bb00440b4447622ef9519b079dab0c671a28efe0", "absent", "52:1b4f4320d412201b91076234687cecbea5027af76a4ace2b32ca5aad3c8141a1"]
