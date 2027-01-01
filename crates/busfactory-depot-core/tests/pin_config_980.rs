@@ -4,7 +4,7 @@ use busfactory_depot_core::config::DepotConfig;
 fn the_pin_keys_have_the_defaults_from_the_panel_980() {
     let fleet = DepotConfig::default().fleet;
     assert!(fleet.pins);
-    assert_eq!(fleet.pin_after_seconds, 1800);
+    assert_eq!(fleet.pin_after_seconds, 3600);
     assert_eq!(fleet.pin_stop_margin_seconds, 180);
     assert_eq!(fleet.pin_bus_gone_seconds, 120);
     assert_eq!(fleet.pin_drain_after_seconds, 1800);

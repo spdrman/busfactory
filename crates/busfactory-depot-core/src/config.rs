@@ -315,7 +315,7 @@ impl Default for Fleet {
             smartctl_image: None,
             overload_clear_seconds: None,
             pins: true,
-            pin_after_seconds: 1800,
+            pin_after_seconds: 3600,
             pin_stop_margin_seconds: 180,
             pin_bus_gone_seconds: 120,
             pin_drain_after_seconds: 1800,
