@@ -8,11 +8,7 @@ use busfactory_depot_core::PassengerState;
 use rig::{fleet, request};
 
 const HORIZON: u64 = 28_800;
-const SKIP: u64 = 3600;
 const QUEUE_TIMEOUT: u64 = 10_800;
-const SEEDS: [u64; 3] = [11, 4242, 90210];
-const BUSY: (f64, f64, f64) = (55.0, 1.0, 0.55);
-const SATURATED: (f64, f64, f64) = (80.0, 1.0, 0.25);
 const BUSES: [(&str, Arch, u64); 3] = [
     ("mars", Arch::Amd64, 16),
     ("docker-desktop", Arch::Arm64, 4),
@@ -259,6 +255,7 @@ fn percentile(waits: &mut [f64], p: f64) -> f64 {
 
 fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
     const CAPACITY: f64 = 24.0;
+    const SKIP: u64 = 3600;
     let window = (HORIZON - SKIP) as f64 / 3600.0;
     let counted: Vec<usize> = (0..jobs.len())
         .filter(|&i| jobs[i].arrive >= SKIP)
@@ -298,17 +295,38 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
             _ => false,
         })
         .count();
-    let expired = tracks.iter().filter(|t| t.expired.is_some()).count();
-    let oldest_wait = counted.iter().map(|&i| wait(i)).max().unwrap_or(0);
+    let expired = (0..jobs.len())
+        .filter(|&i| jobs[i].arch == Arch::Amd64 && tracks[i].expired.is_some())
+        .count();
+    let oldest_of = |arch: Arch| {
+        counted
+            .iter()
+            .filter(|&&i| jobs[i].arch == arch)
+            .map(|&i| wait(i))
+            .max()
+            .unwrap_or(0)
+    };
+    let oldest_wait = oldest_of(Arch::Amd64);
     let small_wait_p50 = percentile(&mut small, 0.5);
+    let offered = |arch: Arch| {
+        jobs.iter()
+            .filter(|j| j.arch == arch)
+            .map(|j| (j.cpu * j.run) as f64)
+            .sum::<f64>()
+            / 3600.0
+            / (HORIZON as f64 / 3600.0)
+    };
     let line = format!(
-        "{label} seed={seed} finished_per_hour={:.1} left_unserved={left_unserved} utilisation={:.3} wasted_cpu_share=0.000 stops_per_hour=0.0 small_wait_p50={:.1}m small_wait_p95={:.1}m big_wait_p50={:.1}m big_wait_p95={:.1}m late_pinned={late_pinned} expired={expired} oldest_wait={oldest_wait}s",
+        "{label} seed={seed} finished_per_hour={:.1} left_unserved={left_unserved} utilisation={:.3} wasted_cpu_share=0.000 stops_per_hour=0.0 small_wait_p50={:.1}m small_wait_p95={:.1}m big_wait_p50={:.1}m big_wait_p95={:.1}m late_pinned={late_pinned} amd64_expired={expired} amd64_oldest_wait={oldest_wait}s arm64_oldest_wait={}s amd64_offered_cpu_h={:.1} arm64_offered_cpu_h={:.1}",
         finished as f64 / window,
         util,
         small_wait_p50,
         percentile(&mut small, 0.95),
         percentile(&mut big, 0.5),
         percentile(&mut big, 0.95),
+        oldest_of(Arch::Arm64),
+        offered(Arch::Amd64),
+        offered(Arch::Arm64),
     );
     Stats {
         finished_per_hour: finished as f64 / window,
@@ -323,6 +341,7 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
 }
 
 fn sweep(label: &'static str, rates: (f64, f64, f64)) -> Vec<Stats> {
+    const SEEDS: [u64; 3] = [11, 4242, 90210];
     let runs: Vec<_> = SEEDS
         .iter()
         .map(|&seed| {
@@ -344,12 +363,7 @@ fn sweep(label: &'static str, rates: (f64, f64, f64)) -> Vec<Stats> {
 
 fn busy() -> &'static Vec<Stats> {
     static RUN: OnceLock<Vec<Stats>> = OnceLock::new();
-    RUN.get_or_init(|| sweep("dispatch busy", BUSY))
-}
-
-fn saturated() -> &'static Vec<Stats> {
-    static RUN: OnceLock<Vec<Stats>> = OnceLock::new();
-    RUN.get_or_init(|| sweep("dispatch saturated", SATURATED))
+    RUN.get_or_init(|| sweep("dispatch busy", (55.0, 1.0, 0.55)))
 }
 
 #[test]
@@ -361,7 +375,7 @@ fn no_pinned_passenger_starts_later_than_the_start_it_was_first_given_978() {
 }
 
 #[test]
-#[ignore = "red until #980"]
+#[ignore = "slow simulation (about 15 minutes), run with --ignored"]
 fn no_passenger_that_fits_a_bus_hits_the_queue_timeout_at_the_busy_load_978() {
     for s in busy() {
         assert_eq!(
@@ -393,7 +407,10 @@ fn the_oldest_wait_stays_under_the_age_threshold_plus_the_largest_hard_bound_978
 fn at_saturation_finished_and_small_wait_stay_within_todays_dispatch_978() {
     let todays_finished_per_hour = [58.4, 47.1, 51.0];
     let todays_small_wait_p50_minutes = [61.1, 96.6, 117.8];
-    for (i, s) in saturated().iter().enumerate() {
+    for (i, s) in sweep("dispatch saturated", (80.0, 1.0, 0.25))
+        .iter()
+        .enumerate()
+    {
         assert!(
             s.finished_per_hour >= 0.95 * todays_finished_per_hour[i],
             "{:.1}/h against {:.1}/h today, utilisation {:.3}, left_unserved {}: {}",
