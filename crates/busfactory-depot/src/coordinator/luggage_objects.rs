@@ -267,6 +267,8 @@ impl Coordinator {
             [digest],
         )
         .map_err(internal)?;
+        tx.execute("DELETE FROM luggage WHERE digest = ?1", [digest])
+            .map_err(internal)?;
         self.free_objects(tx, &gone)
     }
 

@@ -289,6 +289,26 @@ async fn a_shared_file_survives_until_the_last_luggage_naming_it_expires_1025() 
     rig.tick().await;
 
     assert_eq!(stored_objects(&rig), 0, "nothing names them any more");
+    let db = rusqlite::Connection::open(
+        rig.coordinator
+            .config()
+            .server
+            .state_dir
+            .join("journal.sqlite"),
+    )
+    .unwrap();
+    let rows = |table: &str| {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(rows("luggage"), 0, "the luggage rows went");
+    assert_eq!(
+        rows("luggage_object_refs"),
+        0,
+        "and their refs went with them"
+    );
 }
 
 #[tokio::test]

@@ -209,10 +209,11 @@ impl Coordinator {
         let (mut luggage_gone, mut bytes_gone) = (0, 0);
         let mut delete = || -> Result<(), DepotError> {
             for item in &doomed_luggage {
-                db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
-                    .map_err(internal)?;
                 if item.deduped {
                     self.release_objects(&db, &item.digest)?;
+                } else {
+                    db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
+                        .map_err(internal)?;
                 }
                 for suffix in ["json", "tar.zst"] {
                     let file = blobs

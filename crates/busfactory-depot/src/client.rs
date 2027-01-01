@@ -504,7 +504,14 @@ impl DepotClient for HttpClient {
                         Self::answer(response).await?;
                     }
                     Err(e) if e.is_connect() => return Err(unreachable(e)),
-                    Err(_) => {}
+                    Err(e) => match probe().await {
+                        Ok(Some(staged)) => return Ok(staged),
+                        Err(refused) if refused.code == ErrorCode::QuotaExceeded => {
+                            return Err(refused)
+                        }
+                        Err(_) => return Err(unreachable(e)),
+                        Ok(None) => {}
+                    },
                 }
             }
             Err(DepotError::new(
