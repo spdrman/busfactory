@@ -1318,10 +1318,8 @@ pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
 #[cfg(unix)]
 pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
     let stat = rustix::fs::statvfs(path).ok()?;
-    Some((
-        stat.f_bavail.saturating_mul(stat.f_frsize),
-        stat.f_blocks.saturating_mul(stat.f_frsize),
-    ))
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    (total > 0).then(|| (stat.f_bavail.saturating_mul(stat.f_frsize), total))
 }
 
 #[cfg(not(unix))]

@@ -80,7 +80,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
-    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload; otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
+    ("state-volume", "the volume holding the coordinator's state has less free than the floor, or the floor holds the ceiling in force below cleanup.state_dir_ceiling", "free space on that volume (old backups, images or anything else on the same disk), lower cleanup.state_dir_ceiling, or move server.state_dir and server.blob_dir to a bigger volume; limits.disk_floor_percent and limits.disk_floor_bytes set the floor, the same one the buses use, then busfactory depot reload"),
+    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload (a restart gives you 30 minutes in which no result is deleted for the ceiling); otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
     ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first"),
@@ -1128,6 +1129,16 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
+                        checks.extend(fleet.state_volume.as_ref().map(|volume| {
+                            let verdict = if volume.below_floor {
+                                Verdict::Fail
+                            } else if volume.ceiling_bytes < volume.configured_ceiling_bytes {
+                                Verdict::Warn
+                            } else {
+                                Verdict::Ok
+                            };
+                            check("state volume", verdict, volume.describe())
+                        }));
                         checks.extend(
                             fleet
                                 .state_over_ceiling
