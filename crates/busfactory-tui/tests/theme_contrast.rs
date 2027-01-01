@@ -46,6 +46,8 @@ fn pick(t: &Theme, name: &str) -> Color {
         "instructor" => t.instructor,
         "ok" => t.ok,
         "warn" => t.warn,
+        "waiting" => t.waiting,
+        "going" => t.going,
         "error" => t.error,
         "split" => t.split,
         "split_rest" => t.split_rest,
@@ -198,6 +200,41 @@ const RECORDING_TEXT: [(&str, &str, f64); 54] = [
     ("error", "pressed", 6.87),
     ("error", "selected", 5.25),
 ];
+const RECORDING_STATE_TEXT: [(&str, &str, f64); 12] = [
+    ("waiting", "bg", 11.31),
+    ("waiting", "panel", 10.72),
+    ("waiting", "highlight", 9.19),
+    ("waiting", "hover", 9.81),
+    ("waiting", "pressed", 12.03),
+    ("waiting", "selected", 9.19),
+    ("going", "bg", 8.87),
+    ("going", "panel", 8.40),
+    ("going", "highlight", 7.21),
+    ("going", "hover", 7.69),
+    ("going", "pressed", 9.44),
+    ("going", "selected", 7.21),
+];
+const LIGHT_STATE_TEXT: [(&str, &str, f64); 12] = [
+    ("waiting", "bg", 5.88),
+    ("waiting", "panel", 6.45),
+    ("waiting", "highlight", 5.14),
+    ("waiting", "hover", 5.57),
+    ("waiting", "pressed", 4.74),
+    ("waiting", "selected", 4.94),
+    ("going", "bg", 6.74),
+    ("going", "panel", 7.39),
+    ("going", "highlight", 5.89),
+    ("going", "hover", 6.39),
+    ("going", "pressed", 5.43),
+    ("going", "selected", 5.67),
+];
+
+#[test]
+fn the_waiting_and_going_state_colours_meet_4_5_in_both_themes() {
+    check("recording", &Theme::recording(), &RECORDING_STATE_TEXT, 4.5);
+    check("light", &Theme::light(), &LIGHT_STATE_TEXT, 4.5);
+}
+
 const RECORDING_BARS: [(&str, &str, f64); 12] = [
     ("lead", "bg", 8.11),
     ("lead", "panel", 7.69),

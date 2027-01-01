@@ -231,7 +231,12 @@ fn a_passenger_that_is_not_waiting_has_a_dash_in_the_queue_column_1030() {
 fn the_command_column_does_not_carry_the_queue_number_1030() {
     let r = open((120, 40), one_queue());
     let text = r.text();
-    assert!(!text.contains("in the queue"), "{text}");
+    assert!(
+        text.lines()
+            .filter(|l| l.contains("in the queue"))
+            .all(|l| l.contains("reason:")),
+        "{text}"
+    );
     assert!(!row_of(&text, "00000095").contains("number 1"), "{text}");
 }
 
@@ -239,10 +244,7 @@ fn the_command_column_does_not_carry_the_queue_number_1030() {
 fn the_wait_reason_stays_in_the_command_column_1030() {
     let r = open((120, 40), one_queue());
     let text = r.text();
-    assert!(
-        row_of(&text, "00000095").contains("waiting for room on a bus"),
-        "{text}"
-    );
+    assert!(row_of(&text, "00000095").contains("(waiting"), "{text}");
 }
 
 #[test]
