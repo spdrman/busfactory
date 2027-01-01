@@ -8,9 +8,10 @@ use busfactory_rigyard_verify::recheck::Verdict;
 use common::*;
 use uuid::Uuid;
 
-fn samples(
-    judge: &dyn Fn(&Fx, &Bundle, &Facts, Option<&str>) -> Verdict,
-) -> Vec<(&'static str, &'static str, &'static str)> {
+fn samples<F>(judge: F) -> Vec<(&'static str, &'static str, &'static str)>
+where
+    F: Fn(&Fx, &Bundle, &Facts, Option<&str>) -> Verdict,
+{
     let mut seen = Vec::new();
     let mut put = |name: &'static str, expected: &'static str, verdict: Verdict| {
         let got = match verdict {
@@ -173,7 +174,7 @@ fn every_gate_result_of_the_pilot_is_judged_by_the_recheck_and_the_stale_ones_ar
     for rep in 0..5 {
         let mut wrong = 0;
         for (name, expected, got) in
-            samples(&|fx, bundle, now, latest| fx.check(bundle, now, latest))
+            samples(|fx, bundle, now, latest| fx.check(bundle, now, latest))
         {
             println!("PILOT|gate|cases|{rep}|case:{name}|{expected}:{got}");
             wrong += usize::from(expected != got);
@@ -184,7 +185,7 @@ fn every_gate_result_of_the_pilot_is_judged_by_the_recheck_and_the_stale_ones_ar
             "the recheck gave a verdict other than the expected one"
         );
     }
-    let blind: usize = samples(&|_, _, _, _| Verdict::Holds)
+    let blind: usize = samples(|_, _, _, _| Verdict::Holds)
         .iter()
         .filter(|(_, expected, got)| *expected == "rejected" && *got == "holds")
         .count();

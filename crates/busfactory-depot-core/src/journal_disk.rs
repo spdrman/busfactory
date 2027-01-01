@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::stats::percentile;
+
 pub const WARN_P99_FSYNC_MS: f64 = 50.0;
 pub const WARN_IO_PRESSURE_PCT: f64 = 30.0;
 
@@ -42,11 +44,9 @@ pub fn fsync_stats(samples_ms: &[f64]) -> Option<FsyncStats> {
     }
     let mut sorted = samples_ms.to_vec();
     sorted.sort_by(f64::total_cmp);
-    let nearest =
-        |q: f64| sorted[((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1];
     Some(FsyncStats {
-        p50_ms: nearest(0.50),
-        p99_ms: nearest(0.99),
+        p50_ms: percentile(&sorted, 50),
+        p99_ms: percentile(&sorted, 99),
     })
 }
 

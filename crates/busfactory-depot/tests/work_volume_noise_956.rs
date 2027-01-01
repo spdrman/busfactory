@@ -1,7 +1,6 @@
 #[path = "common/docker_api.rs"]
 mod docker_api;
 #[path = "common/runner_rig.rs"]
-#[allow(dead_code)]
 mod rig;
 
 use std::sync::{Arc, Mutex};

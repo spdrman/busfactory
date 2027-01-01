@@ -31,6 +31,7 @@ pub mod seat_reservations;
 pub mod seats;
 pub mod slow_pass;
 pub mod state;
+pub mod stats;
 pub mod toolchain;
 pub mod tuning;
 
