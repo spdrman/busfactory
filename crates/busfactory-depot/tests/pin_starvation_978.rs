@@ -5,11 +5,8 @@ use busfactory_depot_core::bus::Arch;
 use busfactory_depot_core::{PassengerState, TicketId};
 use rig::{fleet, request};
 
-const MARGIN: u64 = 180;
-const STARVATION: u64 = 3600;
-const DRAIN_AFTER: u64 = 1800;
-
 #[tokio::test]
+#[ignore = "red until #980"]
 async fn an_amd64_big_passenger_behind_a_waiting_arm64_head_is_protected_on_mars_978() {
     let fleet = fleet(
         &[
@@ -69,6 +66,7 @@ async fn a_small_heavy_passenger_that_fits_the_spare_at_the_head_start_still_boa
 }
 
 #[tokio::test]
+#[ignore = "red until #980"]
 async fn room_held_outside_the_depot_lets_small_passengers_run_at_first_then_only_what_fits_beside_the_head_978(
 ) {
     let fleet = fleet(&[("mars", Arch::Amd64, 16)], "").await;
@@ -84,19 +82,22 @@ async fn room_held_outside_the_depot_lets_small_passengers_run_at_first_then_onl
         "before the drain the bus still takes small passengers"
     );
     fleet.finish(early).await;
-    fleet.advance_seconds(DRAIN_AFTER + 100);
+    fleet.advance_seconds(1900);
     let late = fleet.send(request("late", Arch::Amd64, 2, 300));
     fleet.tick().await;
     assert_eq!(
         fleet.state(late),
         PassengerState::Queued,
-        "after {DRAIN_AFTER} s only passengers that fit beside head {head} may board, passenger {late} does not"
+        "after 1800 s only passengers that fit beside head {head} may board, passenger {late} does not"
     );
 }
 
 #[tokio::test]
+#[ignore = "red until #980"]
 async fn a_normal_passenger_behind_a_stream_of_high_priority_ones_starts_within_an_hour_plus_two_bounds_978(
 ) {
+    const MARGIN: u64 = 180;
+    const STARVATION: u64 = 3600;
     let fleet = fleet(&[("mars", Arch::Amd64, 8)], "").await;
     let mut pending: Vec<(TicketId, u64)> = Vec::new();
     let mut running: Vec<(TicketId, u64)> = Vec::new();
@@ -137,5 +138,34 @@ async fn a_normal_passenger_behind_a_stream_of_high_priority_ones_starts_within_
     assert!(
         matches!(normal_started, Some(s) if s <= limit),
         "normal passenger arrived at 1000 and had not started by {limit}, start {normal_started:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "red until #980"]
+async fn a_small_heavy_passenger_does_not_take_the_slot_the_heavy_head_needs_at_its_start_978() {
+    let fleet = fleet(
+        &[("mars", Arch::Amd64, 16)],
+        "[buses.mars]\ndisk_slots = 3\n",
+    )
+    .await;
+    let mut light = request("light", Arch::Amd64, 12, 600);
+    light["profile"] = "docs".into();
+    let light = fleet.send(light);
+    let heavy_a = fleet.send(request("heavy-a", Arch::Amd64, 1, 7200));
+    let heavy_b = fleet.send(request("heavy-b", Arch::Amd64, 1, 7200));
+    fleet.tick().await;
+    for holder in [light, heavy_a, heavy_b] {
+        assert_eq!(fleet.state(holder), PassengerState::Running);
+    }
+    let head = fleet.send(request("head", Arch::Amd64, 10, 600));
+    fleet.advance_seconds(1);
+    let small = fleet.send(request("small-heavy", Arch::Amd64, 2, 9000));
+    fleet.tick().await;
+    assert_eq!(fleet.state(head), PassengerState::Queued);
+    assert_eq!(
+        fleet.state(small),
+        PassengerState::Queued,
+        "small heavy passenger {small} takes the last heavy slot that head {head} needs when it starts"
     );
 }

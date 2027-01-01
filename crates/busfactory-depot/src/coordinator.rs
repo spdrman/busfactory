@@ -126,6 +126,7 @@ pub struct Coordinator {
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
     disks: Mutex<HashMap<String, (u64, u64, u64)>>,
+    host_disks: Mutex<HashMap<String, (u64, u64, u64)>>,
     load_history: Mutex<busfactory_depot_core::seats::LoadHistory>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
@@ -259,7 +260,7 @@ fn resolve_queue(config: &DepotConfig, request: &PassengerRequest) -> Result<Str
 fn p95(peaks: &[u64]) -> u64 {
     let mut sorted = peaks.to_vec();
     sorted.sort_unstable();
-    sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
+    busfactory_depot_core::stats::percentile(&sorted, 95)
 }
 
 fn hint_from(peaks: &[u64], starved: &[u32], request: &PassengerRequest) -> Option<String> {
@@ -566,6 +567,7 @@ impl Coordinator {
             pulls: Mutex::default(),
             loads: Mutex::default(),
             disks: Mutex::default(),
+            host_disks: Mutex::default(),
             load_history: Mutex::default(),
             hold_log: Default::default(),
             mem_available: Mutex::default(),
@@ -1040,6 +1042,24 @@ impl Coordinator {
     pub fn reload(&self, actor: &str) -> Result<Reloaded, DepotError> {
         let next = self.config_file()?;
         self.refuse_busy_moves(&next)?;
+        let unfinished: BTreeMap<String, u64> = {
+            let db = self.readers.get()?;
+            let mut stmt = db
+                .prepare(
+                    "SELECT j.queue, COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
+                     WHERE a.finished_ms IS NULL AND a.gone = 0 GROUP BY j.queue",
+                )
+                .map_err(internal)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?;
+            rows.into_iter()
+                .map(|(queue, count)| (queue, u64::try_from(count).unwrap_or(0)))
+                .collect()
+        };
+        self.config().refuse_queue_removal(&next, &unfinished)?;
         let reloaded = {
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let reloaded = current.reloaded(next);
@@ -1442,8 +1462,10 @@ impl Coordinator {
                 )
                 .map_err(internal)?;
             let cancel_asked = now == PassengerState::CancelRequested.as_str();
-            let requeue = stop.intent == "requeue" && !cancel_asked;
-            let (state, reason, outcome) = if stop.intent == "requeue" && cancel_asked {
+            let reclaimed = stop.intent == "reclaim";
+            let requeues = reclaimed || stop.intent == "requeue";
+            let requeue = requeues && !cancel_asked;
+            let (state, reason, outcome) = if requeues && cancel_asked {
                 let message = "cancelled on request";
                 (
                     PassengerState::Cancelled,
@@ -1467,13 +1489,33 @@ impl Coordinator {
                 }
             }
             let next = stop.passenger.trip.number + 1;
-            if requeue && next <= 3 {
-                let created = self.insert_trip(&tx, stop.passenger.id, next)?;
-                tx.execute(
-                    "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
-                    [stop.passenger.id.to_string(), created.to_string()],
-                )
-                .map_err(internal)?;
+            if requeue
+                && (reclaimed || self.trips_used(&tx, &stop.passenger.id.to_string(), next)? <= 3)
+            {
+                let bus = stop.passenger.trip.bus_id.as_deref();
+                let back = format!("{}, back in the queue", stop.reason);
+                self.requeue_trip(
+                    &tx,
+                    stop.passenger.id,
+                    next,
+                    bus.filter(|_| reclaimed),
+                    reclaimed.then_some(back.as_str()),
+                )?;
+                if reclaimed {
+                    audit::record(
+                        &tx,
+                        self.clock.now_ms(),
+                        "coordinator",
+                        "queue_reclaim",
+                        &stop.passenger.id.to_string(),
+                        serde_json::json!({
+                            "passenger": stop.passenger.id.to_string(),
+                            "bus": bus,
+                            "queue": stop.passenger.queue_name(),
+                            "trip": stop.passenger.trip.number,
+                        }),
+                    )?;
+                }
                 requeued = true;
             }
         }
@@ -1513,7 +1555,7 @@ impl Coordinator {
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if used >= budget || number >= MAX_TRIPS {
+        if used >= budget || self.trips_used(db, &passenger, number)? >= MAX_TRIPS {
             return Ok(());
         }
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
@@ -1567,6 +1609,46 @@ impl Coordinator {
         .map_err(internal)?;
         tracing::info!(passenger = %passenger, trip = number + 1, "{reason}");
         self.wake.notify_one();
+        Ok(())
+    }
+
+    fn trips_used(&self, db: &Connection, passenger: &str, number: u32) -> Result<u32, DepotError> {
+        let reclaimed: u32 = db
+            .query_row(
+                "SELECT COUNT(*) FROM trips WHERE ticket_id = ?1 AND auto = 0 AND avoid_bus IS NOT NULL",
+                [passenger],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        Ok(number.saturating_sub(reclaimed))
+    }
+
+    fn requeue_trip(
+        &self,
+        db: &Connection,
+        passenger: TicketId,
+        number: u32,
+        avoid: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), DepotError> {
+        let created = self.insert_trip(db, passenger, number)?;
+        if avoid.is_some() || reason.is_some() {
+            db.execute(
+                "UPDATE trips SET avoid_bus = ?2, reason = ?3 WHERE id = ?1",
+                params![created.to_string(), avoid, reason],
+            )
+            .map_err(internal)?;
+            db.execute(
+                "UPDATE events SET reason = ?2 WHERE trip_id = ?1 AND state = 'queued'",
+                params![created.to_string(), reason],
+            )
+            .map_err(internal)?;
+        }
+        db.execute(
+            "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
+            [passenger.to_string(), created.to_string()],
+        )
+        .map_err(internal)?;
         Ok(())
     }
 
@@ -1862,6 +1944,40 @@ impl Coordinator {
     ) -> Result<PassengerStatus, DepotError> {
         let db = self.readers.get()?;
         let mut status = owned(&db, who, passenger)?.passenger;
+        let queues = self.config().queues();
+        let lent_bus = status
+            .trip
+            .bus_id
+            .as_deref()
+            .filter(|_| queues.values().any(|q| !q.lend_to.is_empty()))
+            .and_then(|id| lock(&self.seen_buses).iter().find(|w| w.id == id).cloned())
+            .filter(|bus| bus.serves(&queues, status.queue_name()));
+        if let Some(bus) = lent_bus {
+            let mut stmt = db
+                .prepare(
+                    "SELECT j.queue, MAX(a.finished_ms) FROM trips a JOIN passengers j ON j.id = a.ticket_id
+                     WHERE a.bus_id = ?1 AND a.id <> ?2 AND a.finished_ms IS NOT NULL AND a.finished_ms <= ?3
+                     GROUP BY j.queue",
+                )
+                .map_err(internal)?;
+            let left = stmt
+                .query_map(
+                    params![
+                        bus.id,
+                        status.trip.id.to_string(),
+                        status.trip.started_at_ms.map_or(i64::MAX, int)
+                    ],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?;
+            status.trip.last_borrower_at_ms = left
+                .into_iter()
+                .filter(|(queue, _)| lender_of(&queues, &bus, queue).is_some())
+                .filter_map(|(_, ms)| u64::try_from(ms).ok())
+                .max();
+        }
         if !status.state.is_terminal() {
             let (peaks, starved) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
@@ -2479,7 +2595,7 @@ impl Coordinator {
             }
         }
         let number = status.trip.number + 1;
-        if number > MAX_TRIPS {
+        if self.trips_used(&db, &passenger.to_string(), number)? > MAX_TRIPS {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
                 format!("passenger {passenger} is out of trips"),
@@ -2539,10 +2655,15 @@ impl Coordinator {
     fn floor_hold(&self, bus: &BusInfo) -> Option<String> {
         let limits = &self.config().limits;
         let disk = bus.disk?;
-        let mut why = disk.below_floor(
+        let Some(mut why) = disk.below_floor(
             limits.disk_floor_percent,
             limits.floor_bytes(disk.total.unwrap_or(0)),
-        )?;
+        ) else {
+            return disk.host_below_floor(
+                limits.disk_floor_percent,
+                limits.floor_bytes(disk.host_total.unwrap_or(0)),
+            );
+        };
         if let Some(cache) = bus.disk_cache_bytes {
             why.push_str(&format!(
                 ", {} of it held by saved build caches",
@@ -2556,6 +2677,7 @@ impl Coordinator {
         let config = self.config();
         let now = self.clock.now_ms();
         let reports = lock(&self.disks).clone();
+        let host_reports = lock(&self.host_disks).clone();
         let cached = self
             .readers
             .get()
@@ -2582,9 +2704,21 @@ impl Coordinator {
                 seen.free = Some(*free);
                 seen.total = Some(*total);
             }
+            if let Some((free, total, _)) = host_reports
+                .get(&w.id)
+                .filter(|(_, _, at)| now.saturating_sub(*at) <= LOAD_TTL_MS)
+            {
+                seen.host_free = Some(*free);
+                seen.host_total = Some(*total);
+            }
             w.disk_note = (seen.free.is_none() || seen.total.is_none())
                 .then(|| "disk not reported".to_owned());
-            if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
+            if budget.is_none()
+                && reserved == 0
+                && seen.free.is_none()
+                && seen.total.is_none()
+                && seen.host_free.is_none()
+            {
                 continue;
             }
             let disk = DiskInfo {
@@ -2682,6 +2816,10 @@ impl Coordinator {
 
     pub fn report_disk(&self, bus: &str, free: u64, total: u64) {
         lock(&self.disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
+    }
+
+    pub fn report_host_disk(&self, bus: &str, free: u64, total: u64) {
+        lock(&self.host_disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
     }
 
     pub fn report_load(&self, bus: &str, load: BusLoad) {
@@ -4175,6 +4313,20 @@ impl Coordinator {
                 )
             }
         };
+        let reclaim = || {
+            let host = passenger
+                .trip
+                .bus_id
+                .as_deref()
+                .and_then(|id| buses.iter().find(|w| w.id == id))
+                .map_or("its bus", BusInfo::display_name);
+            stop(
+                "reclaim",
+                PassengerState::TimedOut,
+                &format!("moved off {host} for a benchmark"),
+                None,
+            )
+        };
         let expire = || {
             stop(
                 "expire",
@@ -4272,9 +4424,56 @@ impl Coordinator {
         if !finished && unanswered {
             return Ok(());
         }
+        let queues = self.config().queues();
+        let borrowed_bus = passenger
+            .trip
+            .bus_id
+            .as_deref()
+            .and_then(|id| buses.iter().find(|w| w.id == id))
+            .filter(|bus| lender_of(&queues, bus, passenger.queue_name()).is_some());
+        let wanted_back = match borrowed_bus {
+            Some(bus)
+                if !finished
+                    && !command_ended
+                    && intent.is_none()
+                    && matches!(state, PassengerState::Starting | PassengerState::Running) =>
+            {
+                if bus.availability == Availability::Draining {
+                    true
+                } else {
+                    let now = self.clock.now_ms();
+                    let db = self.readers.get()?;
+                    let mut stmt = db
+                        .prepare(
+                            "SELECT j.queue, MIN(a.created_ms) FROM trips a JOIN passengers j ON j.id = a.ticket_id
+                             WHERE a.state = 'queued' GROUP BY j.queue",
+                        )
+                        .map_err(internal)?;
+                    let waiting = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                        .map_err(internal)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(internal)?;
+                    waiting.iter().any(|(queue, since)| {
+                        queues.get(queue).is_some_and(|lender| {
+                            lender.lend_to.iter().any(|b| b == passenger.queue_name())
+                                && bus.serves(&queues, queue)
+                                && now.saturating_sub(u64::try_from(*since).unwrap_or(0))
+                                    >= lender.reclaim_grace_seconds.saturating_mul(1000)
+                        })
+                    })
+                }
+            }
+            _ => false,
+        };
+        if wanted_back {
+            stops.push(reclaim());
+            return Ok(());
+        }
         if !finished {
             let resumed = match intent {
                 Some("requeue") => Some(requeue(false)),
+                Some("reclaim") => Some(reclaim()),
                 Some("expire") => Some(expire()),
                 Some("stop:timed_out") if state != PassengerState::CancelRequested => {
                     Some(deadline())
@@ -4800,6 +4999,62 @@ impl Coordinator {
             }
         }
         let now = self.clock.now_ms();
+        let queued_queues: HashSet<String> = queued
+            .iter()
+            .map(|r| r.passenger.queue_name().to_string())
+            .collect();
+        let mut borrowers: HashMap<String, u32> = HashMap::new();
+        for Record { passenger, .. } in &placed {
+            let on = passenger
+                .trip
+                .bus_id
+                .as_deref()
+                .and_then(|id| buses.iter().find(|w| w.id == id));
+            if let Some(bus) = on.filter(|w| !w.serves(&queues, passenger.queue_name())) {
+                *borrowers.entry(bus.id.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut clear_at: HashMap<String, u64> = HashMap::new();
+        if queues.values().any(|q| !q.lend_to.is_empty()) {
+            let widest = queues.values().map(|q| q.settle_seconds).max().unwrap_or(0);
+            let left = {
+                let db = self.readers.get()?;
+                let mut stmt = db
+                    .prepare(
+                        "SELECT a.bus_id, j.queue, MAX(a.finished_ms) FROM trips a JOIN passengers j ON j.id = a.ticket_id
+                         WHERE a.finished_ms >= ?1 AND a.bus_id IS NOT NULL GROUP BY a.bus_id, j.queue",
+                    )
+                    .map_err(internal)?;
+                let found = stmt
+                    .query_map(
+                        [int(now.saturating_sub(widest.saturating_mul(1000)))],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)?,
+                            ))
+                        },
+                    )
+                    .map_err(internal)?
+                    .collect::<Result<Vec<_>, _>>();
+                found.map_err(internal)?
+            };
+            for (bus_id, queue, finished) in left {
+                let lender = buses
+                    .iter()
+                    .find(|w| w.id == bus_id)
+                    .and_then(|bus| lender_of(&queues, bus, &queue));
+                if let Some((_, lender)) = lender {
+                    let until = u64::try_from(finished)
+                        .unwrap_or(0)
+                        .saturating_add(lender.settle_seconds.saturating_mul(1000));
+                    let at = clear_at.entry(bus_id).or_insert(0);
+                    *at = (*at).max(until);
+                }
+            }
+        }
+        let mut lent: Vec<(TicketId, String, String)> = Vec::new();
         let grace = self.runner_grace_seconds();
         let ends = |passenger: &PassengerStatus| {
             let limit = passenger
@@ -5079,6 +5334,54 @@ impl Coordinator {
                     && n.exclusive.iter().all(|e| requires.contains(e))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
+            let lenders: Vec<(&str, &str)> = buses
+                .iter()
+                .filter_map(|w| {
+                    lender_of(&queues, w, &queue_name).map(|(lender, _)| (w.id.as_str(), lender))
+                })
+                .filter(|(_, lender)| {
+                    !queued_queues.contains(*lender)
+                        && running.get(*lender).copied().unwrap_or(0) == 0
+                })
+                .collect();
+            let lendable = |n: &Bus| {
+                lenders.iter().any(|(id, _)| *id == n.id)
+                    && requires.iter().all(|r| n.labels.contains(r))
+                    && self.bus_lacks(&n.id, &passenger.request).is_none()
+            };
+            let clearing = |n: &Bus| -> Option<String> {
+                if !serving.contains(&n.id.as_str()) {
+                    return None;
+                }
+                let held = borrowers.get(&n.id).copied().unwrap_or(0);
+                let settling = clear_at.get(&n.id).copied().filter(|until| *until > now);
+                if held == 0 && settling.is_none() {
+                    return None;
+                }
+                let left_ms = if held > 0 {
+                    (passenger
+                        .trip
+                        .created_at_ms
+                        .saturating_add(queue.reclaim_grace_seconds.saturating_mul(1000)))
+                    .saturating_sub(now)
+                    .saturating_add(queue.settle_seconds.saturating_mul(1000))
+                } else {
+                    settling.map_or(0, |until| until.saturating_sub(now))
+                };
+                let seconds = left_ms.div_ceil(1000);
+                Some(if held > 0 {
+                    format!(
+                        "waits for {} to clear ({held} borrowed passenger{}, at most {seconds} s)",
+                        n.name,
+                        if held == 1 { "" } else { "s" }
+                    )
+                } else {
+                    format!(
+                        "waits for {} to clear (settling after a borrowed passenger, at most {seconds} s)",
+                        n.name
+                    )
+                })
+            };
             let on_bus = |n: &Bus| {
                 running_on
                     .get(&(queue_name.clone(), n.id.clone()))
@@ -5148,12 +5451,19 @@ impl Coordinator {
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
                 .filter(|_| !passenger.request.alternatives.is_empty());
-            let pick = |want: ResourceRequest, gap: u64, capped: bool| {
+            let pick = |want: ResourceRequest, gap: u64, capped: bool, borrowing: bool| {
                 slots
                     .iter()
                     .enumerate()
                     .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
-                    .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
+                    .filter(|(_, n)| {
+                        if borrowing {
+                            lendable(n)
+                        } else {
+                            carries(n) && clearing(n).is_none()
+                        }
+                    })
+                    .filter(|(_, n)| gpus <= n.gpus_free)
                     .filter(|(_, n)| !(capped && bus_full(n)))
                     .filter(|(_, n)| want.fits(&n.free))
                     .filter(|(_, n)| disk_short(n).is_none())
@@ -5182,10 +5492,11 @@ impl Coordinator {
                     })
                     .map(|(i, _)| i)
             };
-            let overcommitted = pick(want, gap, true);
+            let overcommitted =
+                pick(want, gap, true, false).or_else(|| pick(want, gap, true, true));
             let at_full_limit = overcommitted.is_none() && held_too_long;
             let chosen = if at_full_limit {
-                pick(whole, 0, true)
+                pick(whole, 0, true, false).or_else(|| pick(whole, 0, true, true))
             } else {
                 overcommitted
             };
@@ -5203,8 +5514,8 @@ impl Coordinator {
                     key_holder.entry(key).or_insert(passenger.id);
                 }
                 let held_by_cap = queue.max_running_per_bus > 0
-                    && (pick(want, gap, false).is_some()
-                        || held_too_long && pick(whole, 0, false).is_some());
+                    && (pick(want, gap, false, false).is_some()
+                        || held_too_long && pick(whole, 0, false, false).is_some());
                 if barrier_open && !held_by_cap {
                     barrier_open = false;
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = slots
@@ -5275,6 +5586,10 @@ impl Coordinator {
                     }
                     if incapable.is_some() || !missing.is_empty() || !kept_for.is_empty() || outside
                     {
+                        continue;
+                    }
+                    if let Some(wait) = clearing(n) {
+                        reason.push_str(&format!("; {wait}"));
                         continue;
                     }
                     if bus_full(n) {
@@ -5389,6 +5704,9 @@ impl Coordinator {
                 passenger.request.reserve_memory_bytes = None;
                 made_whole.push(passenger.id);
             }
+            if let Some((_, lender)) = lenders.iter().find(|(id, _)| *id == slots[i].id) {
+                lent.push((passenger.id, slots[i].id.clone(), (*lender).to_string()));
+            }
             let bus = &mut slots[i];
             bus.free = minus(bus.free, want);
             bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
@@ -5428,6 +5746,22 @@ impl Coordinator {
             places.push((passenger, bus.id.clone()));
         }
         let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
+        for ((passenger, _), moved) in places.iter().zip(&moved) {
+            let ride = lent.iter().find(|(id, _, _)| *id == passenger.id);
+            if let (true, Some((_, bus, lender))) = (*moved, ride) {
+                self.audit(
+                    "coordinator",
+                    "queue_lend",
+                    bus,
+                    serde_json::json!({
+                        "passenger": passenger.id.to_string(),
+                        "bus": bus,
+                        "queue": passenger.queue_name(),
+                        "lender": lender,
+                    }),
+                );
+            }
+        }
         let mut failed = None;
         let mut prepared = Vec::new();
         for ((passenger, bus), moved) in places.iter().zip(moved) {
@@ -5994,6 +6328,24 @@ fn placement_score(
         cpu_busy_pct,
         total_permille: ((room - pressure) * 1000.0).round() as i32,
     }
+}
+
+fn lender_of<'a>(
+    queues: &'a BTreeMap<String, Queue>,
+    bus: &BusInfo,
+    borrower: &str,
+) -> Option<(&'a str, &'a Queue)> {
+    if bus.serves(queues, borrower) {
+        return None;
+    }
+    queues
+        .iter()
+        .find(|(name, queue)| {
+            name.as_str() != borrower
+                && queue.lend_to.iter().any(|b| b == borrower)
+                && bus.serves(queues, name)
+        })
+        .map(|(name, queue)| (name.as_str(), queue))
 }
 
 fn bus_fit(

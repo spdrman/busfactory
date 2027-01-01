@@ -347,7 +347,6 @@ impl Depot {
         self.rev += 1;
     }
 
-    /// The passengers the table lists, in its order.
     pub fn visible(&self) -> Vec<&PassengerStatus> {
         let Some(fleet) = &self.fleet else {
             return Vec::new();
@@ -359,8 +358,14 @@ impl Depot {
             .filter(|j| self.show.takes(j.state))
             .filter(|j| needle.is_empty() || self.haystack(j).to_lowercase().contains(&needle))
             .collect();
+        let by_queue = |a: &PassengerStatus, b: &PassengerStatus| {
+            let key =
+                |j: &PassengerStatus| (j.queue_name() != "default", j.queue_name().to_owned());
+            key(a).cmp(&key(b))
+        };
         let Some((column, direction)) = self.sort else {
-            passengers.sort_by(|a, b| newest_first_by_uuid_v7_id(a, b));
+            passengers
+                .sort_by(|a, b| by_queue(a, b).then_with(|| newest_first_by_uuid_v7_id(a, b)));
             return passengers;
         };
         let now = self.fleet_now();
@@ -391,7 +396,7 @@ impl Depot {
                 }
                 Column::Command => directed(a.request.argv.cmp(&b.request.argv)),
             };
-            by.then_with(|| newest_first_by_uuid_v7_id(a, b))
+            by_queue(a, b).then_with(|| by.then_with(|| newest_first_by_uuid_v7_id(a, b)))
         });
         passengers
     }
@@ -1166,15 +1171,66 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     d.header_row.set(row.y);
     *d.header_cells.borrow_mut() = ranges;
 
-    // Two lines under the table are the selected passenger's.
     let room = usize::from(body.left.height.saturating_sub(3));
     let at = d.selected.and_then(|s| list.iter().position(|j| j.id == s));
-    let first = at.map_or(0, |at| (at + 1).saturating_sub(room));
+    let now = d.fleet_now();
+    let grouped = d.fleet.as_ref().is_some_and(|f| {
+        f.passengers
+            .iter()
+            .any(|j| j.queue_name() != f.passengers[0].queue_name())
+    });
+    let mut entries: Vec<(usize, bool)> = Vec::new();
+    for (i, j) in list.iter().enumerate() {
+        if grouped && (i == 0 || list[i - 1].queue_name() != j.queue_name()) {
+            entries.push((i, true));
+        }
+        entries.push((i, false));
+    }
+    let shown_at = entries.iter().position(|(i, head)| !head && Some(*i) == at);
+    let first = shown_at.map_or(0, |at| (at + 1).saturating_sub(room));
     if list.is_empty() {
         body.line(buf, "  no passengers to show", dim);
     }
-    let now = d.fleet_now();
-    for (i, j) in list.iter().enumerate().skip(first).take(room) {
+    for (i, head) in entries.iter().copied().skip(first).take(room) {
+        let j = list[i];
+        if head {
+            let queue = j.queue_name();
+            let mine = || {
+                d.fleet
+                    .iter()
+                    .flat_map(|f| f.passengers.iter())
+                    .filter(move |p| p.queue_name() == queue)
+            };
+            let waiting_now = mine().filter(|p| waiting(p.state)).count();
+            let running = mine().filter(|p| Show::Running.takes(p.state)).count();
+            let oldest = mine()
+                .filter(|p| waiting(p.state))
+                .map(|p| p.created_at_ms)
+                .min()
+                .map_or_else(String::new, |t| {
+                    format!("  oldest {}", ago(now.saturating_sub(t)))
+                });
+            let mut on: Vec<String> = mine()
+                .filter(|p| Show::Running.takes(p.state) && p.trip.bus_id.is_some())
+                .map(|p| d.bus_name(p))
+                .collect();
+            on.sort();
+            on.dedup();
+            let on = if on.is_empty() {
+                String::new()
+            } else {
+                format!("  on {}", on.join(", "))
+            };
+            body.line(
+                buf,
+                &format!(
+                    "  queue {}  {waiting_now} waiting  {running} running{oldest}{on}",
+                    clean(queue, 40)
+                ),
+                fg.add_modifier(Modifier::BOLD),
+            );
+            continue;
+        }
         let row = body.next();
         let selected = at == Some(i);
         let (mark, id) = (if selected { ">" } else { " " }, short_id(j.id));
@@ -1226,12 +1282,11 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         }
     }
 
-    let used = list
+    let used = entries
         .len()
         .saturating_sub(first)
         .min(room)
         .max(usize::from(list.is_empty()));
-    // Keep the selected passenger's lines at the bottom of the table.
     for _ in used..room {
         body.next();
     }

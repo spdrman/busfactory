@@ -151,6 +151,15 @@ pub enum Action {
             help = "How far back: 90s, 30m, 24h"
         )]
         since: String,
+        #[arg(
+            long,
+            value_name = "NAME",
+            conflicts_with = "all",
+            help = "Show only rows of this kind (repeat for several), job_launch and job_stop included"
+        )]
+        kind: Vec<String>,
+        #[arg(long, help = "Show every row, job_launch and job_stop included")]
+        all: bool,
     },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
@@ -313,12 +322,25 @@ pub enum GuardAction {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum CacheSort {
+    Size,
+    Age,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum CacheAction {
     #[command(
         about = "Every cache key you can see: pull request, state, generation, buses and sizes"
     )]
-    List,
+    List {
+        #[arg(
+            long,
+            value_enum,
+            help = "Order the text listing by total size, biggest first, or by last use, longest unused first"
+        )]
+        sort: Option<CacheSort>,
+    },
     #[command(about = "One cache key in detail")]
     Status { key: String },
     #[command(

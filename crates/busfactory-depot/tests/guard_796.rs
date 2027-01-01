@@ -502,3 +502,44 @@ fn issue_796_a_guard_whose_task_is_replaced_between_the_polls_is_not_called_runn
     assert!(!said.contains("is running"), "{said}");
     assert!(said.contains("did not come up"), "{said}");
 }
+
+#[test]
+fn the_update_mounts_the_mac_volume_into_the_guard_of_a_docker_desktop_bus_943() {
+    let command = update_command("g", "", NEW, true, None);
+    assert!(command.contains("docker-desktop"), "{command}");
+    assert!(
+        command.contains("type=bind,src=/Users/Shared,dst=/host-volume,readonly"),
+        "{command}"
+    );
+}
+
+fn mounts_host_volume(outcome: &str, constraint: &str) -> bool {
+    let service = Service::with(FULL, outcome);
+    service.mark("constraint", constraint);
+    service.run(&mars());
+    service
+        .spec()
+        .lines()
+        .any(|line| line == "mount /host-volume")
+}
+
+#[test]
+fn issue_943_a_docker_desktop_guard_whose_task_is_pending_still_gets_the_mount() {
+    assert!(mounts_host_volume("pending", "docker-desktop"));
+}
+
+#[test]
+fn issue_943_a_docker_desktop_guard_whose_task_failed_still_gets_the_mount() {
+    assert!(mounts_host_volume("paused", "docker-desktop"));
+}
+
+#[test]
+fn issue_943_a_running_docker_desktop_guard_gets_the_mount_from_its_constraint() {
+    assert!(mounts_host_volume("completed", "docker-desktop"));
+}
+
+#[test]
+fn issue_943_a_guard_on_another_node_gets_no_mount() {
+    assert!(!mounts_host_volume("completed", "mars"));
+    assert!(!mounts_host_volume("pending", "mars"));
+}

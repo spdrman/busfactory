@@ -27,36 +27,6 @@ fn size(cpus: u64, gib: u64) -> ResourceRequest {
     }
 }
 
-fn bus(id: &str, arch: Arch, cpus: u64) -> BusInfo {
-    BusInfo {
-        id: id.into(),
-        hostname: id.into(),
-        platform: Platform { arch },
-        eligible: true,
-        availability: Availability::Ready,
-        total: size(cpus, 128),
-        reserved: None,
-        observed_at_ms: 0,
-        ineligible_reasons: Vec::new(),
-        labels: Vec::new(),
-        exclusive: Vec::new(),
-        hardware: None,
-        engine: None,
-        declared: None,
-        gpus: Default::default(),
-        load: None,
-        held_back: None,
-        guard: None,
-        hosts_coordinator: false,
-        driver: None,
-        disk_note: None,
-        disk_cache_bytes: None,
-        host: None,
-        availability_reason: None,
-        disk: None,
-    }
-}
-
 pub fn operator() -> Principal {
     Principal {
         name: "local".into(),
@@ -69,7 +39,33 @@ pub async fn fleet(buses: &[(&str, Arch, u64)], extra_toml: &str) -> Fleet {
     let clock = Arc::new(FakeClock::at(1_000_000_000));
     let backend = Arc::new(FakeDriver::new(clock.clone()));
     for (id, arch, cpus) in buses {
-        backend.add_bus_info(bus(id, *arch, *cpus));
+        backend.add_bus_info(BusInfo {
+            id: (*id).into(),
+            hostname: (*id).into(),
+            platform: Platform { arch: *arch },
+            eligible: true,
+            availability: Availability::Ready,
+            total: size(*cpus, 128),
+            reserved: None,
+            observed_at_ms: 0,
+            ineligible_reasons: Vec::new(),
+            labels: Vec::new(),
+            exclusive: Vec::new(),
+            hardware: None,
+            engine: None,
+            declared: None,
+            gpus: Default::default(),
+            load: None,
+            held_back: None,
+            guard: None,
+            hosts_coordinator: false,
+            driver: None,
+            disk_note: None,
+            disk_cache_bytes: None,
+            host: None,
+            availability_reason: None,
+            disk: None,
+        });
     }
     let text = format!(
         "[limits]\nmax_cpu = \"64\"\nqueue_timeout_seconds = 10800\n[profiles.docs]\ncpu = \"1\"\nmemory = \"1GiB\"\nexecution_timeout_seconds = 600\ndisk_use = \"light\"\n{extra_toml}"
