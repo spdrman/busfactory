@@ -153,7 +153,8 @@ async fn the_bus_observation_and_the_buses_list_say_the_bus_takes_only_bench_pas
     assert_eq!(json["exclusive"], serde_json::json!(["bench"]), "{json}");
     let lines = bus_lines(&reply);
     let line = lines.iter().find(|l| l.starts_with("colima")).unwrap();
-    assert!(line.contains("only bench passengers"), "{line}");
+    assert!(line.contains("queues bench"), "{line}");
+    assert!(!line.contains("only"), "{line}");
     let plain = lines.iter().find(|l| l.starts_with("plain")).unwrap();
     assert!(!plain.contains("only"), "{plain}");
 }
