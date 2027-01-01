@@ -20,6 +20,14 @@ pub fn version_refusal(path: &Path, found: u64, current: u64) -> Option<String> 
     }
 }
 
+pub fn free_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+pub fn describe(path: &Path, e: &io::Error, _free: Option<u64>) -> String {
+    format!("{}: {e}", path.display())
+}
+
 /// `create_dir_all` with mode `0700` on every directory it creates.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -243,6 +251,54 @@ mod tests {
 
     fn mode(p: &Path) -> u32 {
         fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_failed_private_write_names_the_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("no/such/dir/session.json");
+        let e = write_private(&file, "{}").unwrap_err();
+        assert!(e.to_string().contains(file.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn a_failed_private_dir_names_the_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        fs::write(&blocker, "").unwrap();
+        let dir = blocker.join("sessions");
+        let e = create_private_dir(&dir).unwrap_err();
+        assert!(e.to_string().contains(dir.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn no_space_left_names_the_folder_and_the_free_space_915() {
+        let e = io::Error::from_raw_os_error(28);
+        let said = describe(
+            Path::new("/data/busfactory/sessions/x/session.json"),
+            &e,
+            Some(642 << 20),
+        );
+        assert!(
+            said.contains("no space left on the disk holding /data/busfactory/sessions/x"),
+            "{said}"
+        );
+        assert!(said.contains("642.0 MiB free"), "{said}");
+        assert!(!said.contains("os error"), "{said}");
+    }
+
+    #[test]
+    fn other_errors_keep_their_cause_and_gain_the_path_915() {
+        let e = io::Error::from(io::ErrorKind::PermissionDenied);
+        let said = describe(Path::new("/data/a.json"), &e, Some(1 << 40));
+        assert!(said.starts_with("/data/a.json: "), "{said}");
+    }
+
+    #[test]
+    fn free_bytes_reads_the_volume_under_a_folder_that_does_not_exist_yet_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let free = free_bytes(&tmp.path().join("not/yet/here"));
+        assert!(free.is_some_and(|f| f > 0), "{free:?}");
     }
 
     #[test]

@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS memory_files (path TEXT PRIMARY KEY, scope TEXT, kind
     hash TEXT);
 ";
 
+pub(crate) fn index_failure(path: &Path, e: &rusqlite::Error, _free: Option<u64>) -> io::Error {
+    io::Error::other(format!("{}: {e}", path.display()))
+}
+
 pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
 }
@@ -342,6 +346,69 @@ mod tests {
             parts[..2] >= [3, 54][..],
             "bundled SQLite {version} is older than 3.54.0"
         );
+    }
+
+    fn sqlite(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None)
+    }
+
+    #[test]
+    fn a_full_disk_says_so_and_names_the_folder_and_the_free_space_915() {
+        let at = Path::new("/home/u/.local/share/busfactory/index.sqlite");
+        for code in [13, 10] {
+            let e = index_failure(at, &sqlite(code), Some(642 << 20));
+            let said = e.to_string();
+            assert!(
+                said.contains("no space left on the disk holding /home/u/.local/share/busfactory"),
+                "{code}: {said}"
+            );
+            assert!(said.contains("642.0 MiB free"), "{code}: {said}");
+            assert!(!said.contains("disk I/O error"), "{code}: {said}");
+        }
+    }
+
+    #[test]
+    fn an_io_error_on_a_disk_with_room_is_not_called_a_full_disk_915() {
+        let at = Path::new("/home/u/.local/share/busfactory/index.sqlite");
+        let said = index_failure(at, &sqlite(10), Some(500 << 30)).to_string();
+        assert!(
+            said.contains("/home/u/.local/share/busfactory/index.sqlite"),
+            "{said}"
+        );
+        assert!(!said.contains("no space left"), "{said}");
+    }
+
+    #[test]
+    fn a_failed_open_names_the_whole_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let e = Index::open(&at).err().unwrap();
+        assert!(e.to_string().contains(at.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn a_failed_open_removes_the_empty_wal_and_shm_it_left_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        let shm = tmp.path().join("index.sqlite-shm");
+        fs::write(&wal, "").unwrap();
+        fs::write(&shm, "abc").unwrap();
+        assert!(Index::open(&at).is_err());
+        assert!(!wal.exists() && !shm.exists());
+    }
+
+    #[test]
+    fn a_failed_open_keeps_a_wal_that_holds_data_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        fs::write(&wal, vec![1u8; 4096]).unwrap();
+        assert!(Index::open(&at).is_err());
+        assert!(wal.exists());
     }
 
     fn session(id: &str, started: &str) -> SessionMeta {
