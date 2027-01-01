@@ -1,9 +1,11 @@
 //! What a source luggage is, and the rules a manifest has to satisfy before anybody packs, stores
 //! or extracts it. [`pack`] builds one from a worktree, [`unpack`] verifies and extracts it (#415).
 
+mod objects;
 mod pack;
 mod unpack;
 
+pub use objects::{plan, verify, Segment};
 pub use pack::{pack, PackOptions, Packed};
 pub use unpack::unpack;
 

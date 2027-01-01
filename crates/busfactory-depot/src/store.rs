@@ -158,6 +158,17 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
     ALTER TABLE passengers ADD COLUMN submit_group TEXT;
 ",
+    "
+    ALTER TABLE luggage ADD COLUMN deduped INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE luggage_objects (
+        sha256 TEXT PRIMARY KEY,
+        size INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        refs INTEGER NOT NULL DEFAULT 0,
+        touched_ms INTEGER NOT NULL
+    );
+    CREATE INDEX luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;
+",
 ];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.

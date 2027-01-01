@@ -29,6 +29,7 @@ struct StoredLuggage {
     used_ms: u64,
     bytes: u64,
     in_use: bool,
+    deduped: bool,
 }
 
 fn dir_bytes(dir: &std::path::Path) -> u64 {
@@ -104,8 +105,10 @@ impl Coordinator {
             .map(|r| (r, PURGED_BY_AGE))
             .collect();
 
+        let objects_held = self.object_bytes(&db)?;
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
-            + luggage.iter().map(|l| l.bytes).sum::<u64>();
+            + luggage.iter().map(|l| l.bytes).sum::<u64>()
+            + objects_held;
         let over_now = held > ceiling;
         let target = ceiling / 10 * 9;
         let started_ms = db
@@ -125,7 +128,12 @@ impl Coordinator {
                 && !item.in_use
                 && item.used_ms + MIN_LUGGAGE_IDLE_MS <= now
             {
-                held -= item.bytes;
+                let alone = if item.deduped {
+                    self.exclusive_object_bytes(&db, &item.digest)
+                } else {
+                    0
+                };
+                held = held.saturating_sub(item.bytes + alone);
                 doomed_luggage.push(item);
             } else {
                 luggage_kept += item.bytes;
@@ -159,6 +167,9 @@ impl Coordinator {
             for item in &doomed_luggage {
                 db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
                     .map_err(internal)?;
+                if item.deduped {
+                    self.release_objects(&db, &item.digest)?;
+                }
                 for suffix in ["json", "tar.zst"] {
                     let file = blobs
                         .join("luggage")
@@ -171,6 +182,7 @@ impl Coordinator {
                 luggage_gone += 1;
                 bytes_gone += item.bytes;
             }
+            self.sweep_unnamed_objects(&db, now.saturating_sub(HOUR_MS))?;
             for (result, limit) in &doomed_results {
                 let trip = &result.trip;
                 let dir = self.parcel_dir(trip);
@@ -227,7 +239,7 @@ impl Coordinator {
                 } else {
                     "can take no more"
                 },
-                size(luggage_kept),
+                size(luggage_kept + objects_held),
                 size(results_kept),
                 size(freeable)
             )
@@ -290,7 +302,7 @@ fn stored_luggage(db: &Connection, expiry: u64) -> Result<Vec<StoredLuggage>, De
                  FROM uses WHERE digest IS NOT NULL GROUP BY digest
              )
              SELECT s.digest, s.bytes, MAX(s.created_ms, COALESCE(last.used_ms, 0)) AS last_ms,
-                    COALESCE(last.unfinished, 0)
+                    COALESCE(last.unfinished, 0), s.deduped
              FROM luggage s LEFT JOIN last ON last.digest = s.digest
              ORDER BY last_ms, s.digest",
         )
@@ -302,6 +314,7 @@ fn stored_luggage(db: &Connection, expiry: u64) -> Result<Vec<StoredLuggage>, De
                 bytes: unsigned(r.get(1)?),
                 used_ms: unsigned(r.get(2)?),
                 in_use: r.get(3)?,
+                deduped: r.get(4)?,
             })
         })
         .map_err(internal)?;

@@ -11,7 +11,7 @@ use busfactory_depot_core::api::{
 };
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
-use busfactory_depot_core::luggage::{is_digest, LuggageManifest};
+use busfactory_depot_core::luggage::{is_digest, LuggageManifest, Segment};
 use busfactory_depot_core::report::{
     FinalReport, LogChunk, PROTOCOL_HEADER, PROTOCOL_VERSION, RUNNER_API,
 };
@@ -517,6 +517,18 @@ impl Api {
                 };
                 Ok(reply)
             }
+            (&Method::PUT, ["v1", "luggage", "objects"]) => {
+                self.upload_objects(request.into_body()).await
+            }
+            (&Method::POST, ["v1", "luggage", digest]) => {
+                if !is_digest(digest) {
+                    return Err(bad("the path must name a sha256 digest"));
+                }
+                let manifest: LuggageManifest =
+                    read_json(request.into_body(), MAX_MANIFEST_BYTES).await?;
+                let (coordinator, digest) = (c.clone(), (*digest).to_string());
+                ok(&blocking(move || coordinator.luggage_needs(&digest, &manifest)).await?)
+            }
             (&Method::PUT, ["v1", "luggage", digest]) => {
                 self.upload(digest, &who.name, request.into_body()).await
             }
@@ -624,13 +636,14 @@ impl Api {
                 stream(&c.runner_luggage(&passenger, "json")?).await
             }
             (&Method::GET, ["luggage", "archive"]) => {
-                stream(&c.runner_luggage(&passenger, "tar.zst")?).await
+                self.archive(c.runner_luggage(&passenger, "tar.zst")?).await
             }
             (&Method::GET, ["luggage", "extra", name, "manifest"]) => {
                 stream(&c.runner_extra_luggage(&passenger, name, "json")?).await
             }
             (&Method::GET, ["luggage", "extra", name, "archive"]) => {
-                stream(&c.runner_extra_luggage(&passenger, name, "tar.zst")?).await
+                self.archive(c.runner_extra_luggage(&passenger, name, "tar.zst")?)
+                    .await
             }
             (&Method::POST, ["logs"]) => {
                 let chunks: Vec<LogChunk> =
@@ -815,6 +828,159 @@ impl Api {
         Ok(response)
     }
 
+    fn busy(&self) -> DepotError {
+        let mut error = DepotError::new(
+            ErrorCode::QuotaExceeded,
+            format!(
+                "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
+                self.coordinator.config().limits.max_concurrent_staging
+            ),
+        );
+        error.retry_after_seconds = Some(2);
+        error
+    }
+
+    async fn drain(&self, body: &mut Incoming, limit: u64) {
+        if let Ok(_reading) = self.draining.try_acquire() {
+            let _ = tokio::time::timeout(REFUSED_BODY_TIME, async {
+                let mut drained = 0u64;
+                while drained <= limit + MAX_MANIFEST_BYTES as u64 {
+                    let Ok(Some(Ok(frame))) = tokio::time::timeout(IDLE, body.frame()).await else {
+                        break;
+                    };
+                    drained += frame.data_ref().map_or(0, |data| data.len() as u64);
+                }
+            })
+            .await;
+        }
+    }
+
+    async fn upload_objects(&self, mut body: Incoming) -> Result<Reply, DepotError> {
+        let limit = parse_bytes(&self.coordinator.config().limits.max_luggage)?;
+        let Ok(_slot) = self.staging.try_acquire() else {
+            self.drain(&mut body, limit).await;
+            return Err(self.busy());
+        };
+        let io = |e: std::io::Error| {
+            DepotError::new(ErrorCode::Internal, format!("storing the upload: {e}"))
+        };
+        let mut carry = Vec::new();
+        let mut current: Option<(String, u64, tokio::fs::File, TempFile)> = None;
+        let (mut received, mut stored) = (0u64, 0u64);
+        while let Some(frame) = tokio::time::timeout(IDLE, body.frame())
+            .await
+            .map_err(|_| bad("the upload stalled"))?
+        {
+            let Ok(data) = frame
+                .map_err(|e| bad(format!("the upload broke off: {e}")))?
+                .into_data()
+            else {
+                continue;
+            };
+            received += data.len() as u64;
+            if received > limit {
+                return Err(DepotError::new(
+                    ErrorCode::PayloadTooLarge,
+                    format!("the upload is over limits.max_luggage ({limit} bytes)"),
+                ));
+            }
+            let mut data = data;
+            while !data.is_empty() {
+                let Some((_, left, file, _)) = current.as_mut() else {
+                    let want = 72 - carry.len();
+                    carry.extend_from_slice(&data.split_to(want.min(data.len())));
+                    if carry.len() < 72 {
+                        continue;
+                    }
+                    let sha256 = String::from_utf8_lossy(&carry[..64]).into_owned();
+                    let mut length = [0u8; 8];
+                    length.copy_from_slice(&carry[64..]);
+                    let length = u64::from_be_bytes(length);
+                    carry.clear();
+                    if !is_digest(&sha256) || length == 0 || length > limit {
+                        return Err(DepotError::new(
+                            ErrorCode::LuggageInvalid,
+                            "an object record is malformed",
+                        ));
+                    }
+                    let temp = TempFile(
+                        self.coordinator
+                            .staging_dir()
+                            .join(TripId::new().to_string()),
+                    );
+                    let file = tokio::fs::File::create(&temp.0).await.map_err(io)?;
+                    current = Some((sha256, length, file, temp));
+                    continue;
+                };
+                let part = data.split_to((*left).min(data.len() as u64) as usize);
+                *left -= part.len() as u64;
+                file.write_all(&part).await.map_err(io)?;
+                if *left == 0 {
+                    file.sync_all().await.map_err(io)?;
+                    if let Some((sha256, _, _, temp)) = current.take() {
+                        let coordinator = self.coordinator.clone();
+                        blocking(move || coordinator.store_object(&sha256, &temp.0)).await?;
+                        stored += 1;
+                    }
+                }
+            }
+        }
+        if current.is_some() || !carry.is_empty() {
+            return Err(DepotError::new(
+                ErrorCode::LuggageInvalid,
+                "the upload ended inside an object",
+            ));
+        }
+        ok(&serde_json::json!({ "stored": stored }))
+    }
+
+    async fn archive(&self, path: std::path::PathBuf) -> Result<Reply, DepotError> {
+        if path.exists() {
+            return stream(&path).await;
+        }
+        let digest = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".tar.zst"))
+            .unwrap_or_default()
+            .to_string();
+        let coordinator = self.coordinator.clone();
+        let segments = blocking(move || coordinator.luggage_segments(&digest)).await?;
+        let length: u64 = segments
+            .iter()
+            .map(|segment| match segment {
+                Segment::Inline(bytes) => bytes.len() as u64,
+                Segment::Object { len, .. } => *len,
+            })
+            .sum();
+        let coordinator = self.coordinator.clone();
+        let parts = futures_util::stream::iter(segments)
+            .then(move |segment| {
+                let coordinator = coordinator.clone();
+                async move {
+                    match segment {
+                        Segment::Inline(bytes) => futures_util::stream::once(async move {
+                            Ok::<_, std::io::Error>(Bytes::from(bytes))
+                        })
+                        .boxed(),
+                        Segment::Object { sha256, .. } => {
+                            match tokio::fs::File::open(coordinator.object_path(&sha256)).await {
+                                Ok(file) => ReaderStream::new(file).boxed(),
+                                Err(e) => futures_util::stream::once(async move { Err(e) }).boxed(),
+                            }
+                        }
+                    }
+                }
+            })
+            .flatten();
+        let body = StreamBody::new(parts.map(|c| c.map(Frame::data))).boxed_unsync();
+        let mut response = Response::new(body);
+        response
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, length.into());
+        Ok(response)
+    }
+
     async fn upload(
         &self,
         digest: &str,
@@ -829,17 +995,7 @@ impl Api {
         }
         let config = self.coordinator.config();
         let limits = &config.limits;
-        let busy = || {
-            let mut error = DepotError::new(
-                ErrorCode::QuotaExceeded,
-                format!(
-                    "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
-                    limits.max_concurrent_staging
-                ),
-            );
-            error.retry_after_seconds = Some(2);
-            error
-        };
+        let busy = || self.busy();
         let limit = parse_bytes(&limits.max_luggage)?;
         if body.is_end_stream() {
             let (coordinator, owned) = (self.coordinator.clone(), digest.to_string());
@@ -857,19 +1013,7 @@ impl Api {
             return Ok(json(status_of(error.code), &error));
         }
         let Ok(_slot) = self.staging.try_acquire() else {
-            if let Ok(_reading) = self.draining.try_acquire() {
-                let _ = tokio::time::timeout(REFUSED_BODY_TIME, async {
-                    let mut drained = 0u64;
-                    while drained <= limit + MAX_MANIFEST_BYTES as u64 {
-                        let Ok(Some(Ok(frame))) = tokio::time::timeout(IDLE, body.frame()).await
-                        else {
-                            break;
-                        };
-                        drained += frame.data_ref().map_or(0, |data| data.len() as u64);
-                    }
-                })
-                .await;
-            }
+            self.drain(&mut body, limit).await;
             return Err(busy());
         };
         let temp = TempFile(

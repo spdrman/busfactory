@@ -156,6 +156,9 @@ async fn runner_archive(rig: &Rig, luggage: &str, manifest: &LuggageManifest, in
         &LuggageLimits::default(),
     )
     .unwrap();
+    let report = trip.exited(rig, 0);
+    rig.report(&trip, &report).await;
+    rig.finish(&trip, 0).await;
 }
 
 #[tokio::test]
@@ -282,7 +285,7 @@ async fn a_shared_file_survives_until_the_last_luggage_naming_it_expires_1025() 
         noise(SHARED, 1)
     );
 
-    rig.clock.advance(6 * DAY_MS);
+    rig.clock.advance(8 * DAY_MS);
     rig.tick().await;
 
     assert_eq!(stored_objects(&rig), 0, "nothing names them any more");
@@ -316,4 +319,92 @@ async fn an_uploaded_file_nobody_names_is_collected_only_after_the_grace_1025() 
     rig.clock.advance(2 * HOUR_MS);
     rig.tick().await;
     assert_eq!(stored_objects(&rig), 0);
+}
+
+#[tokio::test]
+async fn a_hundred_similar_snapshots_measured_1025() {
+    fn snapshot(rig: &Rig, n: u64) -> PathBuf {
+        let tree = rig.dir.path().join(format!("snap{n}"));
+        std::fs::create_dir_all(&tree).unwrap();
+        for file in 0..300u64 {
+            let text: Vec<u8> = noise(2048, file)
+                .iter()
+                .flat_map(|b| [b'a' + b % 26, b'a' + b / 26 % 26, b' '])
+                .collect();
+            std::fs::write(tree.join(format!("f{file}.txt")), text).unwrap();
+        }
+        for file in 0..5u64 {
+            std::fs::write(
+                tree.join(format!("f{file}.txt")),
+                noise(6000, 1000 + n * 5 + file),
+            )
+            .unwrap();
+        }
+        std::fs::write(tree.join("new.txt"), noise(3000, 5000 + n)).unwrap();
+        tree
+    }
+    async fn archive_seconds(rig: &Rig, id: &str, manifest: &LuggageManifest) -> f64 {
+        let mut wanted = request(&format!("latency-{id}"), &[]);
+        wanted.luggage = Some(id.into());
+        let trip = rig.start(wanted).await;
+        let started = std::time::Instant::now();
+        let answer = rig
+            .http
+            .get(format!("{}/luggage/archive", trip.base))
+            .bearer_auth(&trip.token)
+            .header("depot-protocol", "3")
+            .send()
+            .await
+            .unwrap();
+        let body = answer.bytes().await.unwrap();
+        let seconds = started.elapsed().as_secs_f64();
+        let archive = rig.dir.path().join(format!("latency-{id}.tar.zst"));
+        std::fs::write(&archive, body).unwrap();
+        unpack(&archive, manifest, id, None, &LuggageLimits::default()).unwrap();
+        seconds
+    }
+
+    let whole = rig_with(|_, _| {}).await;
+    let (whole_url, whole_sent) = counting(&whole).await;
+    let split = rig_with(|_, _| {}).await;
+    let (split_url, split_sent) = counting(&split).await;
+    let mut config = busfactory_depot_core::config::DepotConfig::default();
+    config.client.url = split_url;
+    config.client.token_file = Some(split.dir.path().join("state").join("client.token"));
+    let client = busfactory_depot::client::HttpClient::connect(&config).unwrap();
+    let (mut last_whole, mut last_split) = (None, None);
+    for n in 0..100 {
+        let (manifest, archive) = packed(&whole, &snapshot(&whole, n));
+        let json = serde_json::to_vec(&manifest).unwrap();
+        let mut body = (json.len() as u64).to_be_bytes().to_vec();
+        body.extend(json);
+        body.extend(std::fs::read(&archive).unwrap());
+        let answer = whole
+            .http
+            .put(format!("{}/v1/luggage/{}", whole_url, manifest.digest()))
+            .bearer_auth(token(&whole))
+            .header("depot-protocol", "3")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        last_whole = Some(manifest);
+        let (manifest, archive) = packed(&split, &snapshot(&split, n));
+        client.stage(&manifest, &archive).await.unwrap();
+        last_split = Some(manifest);
+    }
+    let (last_whole, last_split) = (last_whole.unwrap(), last_split.unwrap());
+    let whole_seconds = archive_seconds(&whole, &last_whole.digest(), &last_whole).await;
+    let split_seconds = archive_seconds(&split, &last_split.digest(), &last_split).await;
+    let (whole_disk, split_disk) = (disk_bytes(&whole), disk_bytes(&split));
+    let (whole_up, split_up) = (
+        whole_sent.load(Ordering::Relaxed),
+        split_sent.load(Ordering::Relaxed),
+    );
+    println!(
+        "1025 measured: disk whole={whole_disk} split={split_disk}; upload whole={whole_up} split={split_up}; archive fetch seconds whole={whole_seconds:.4} split={split_seconds:.4}"
+    );
+    assert!(split_disk * 5 < whole_disk);
+    assert!(split_up * 5 < whole_up);
 }
