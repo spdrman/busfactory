@@ -67,6 +67,7 @@ mod routes;
 mod runner;
 mod seat_reservations;
 mod seats;
+mod series;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
@@ -135,6 +136,7 @@ pub struct Coordinator {
     disk_rates: Mutex<HashMap<String, (Vec<busfactory_depot_core::io_attribution::DiskRate>, u64)>>,
     io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
+    sampler: Mutex<series::Sampler>,
     /// What passenger tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to buses, when `server.bus_ca` names one.
@@ -523,6 +525,7 @@ impl Coordinator {
         Ok(Arc::new(Self {
             runner_key,
             bus_ca,
+            sampler: Mutex::default(),
             config: RwLock::new(Arc::new(roster_roles.into_iter().fold(
                 config,
                 |mut c, (name, role)| {
@@ -1901,6 +1904,7 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
+        response.load = lock(&self.sampler).load.clone();
         if let Some((line, slow)) = self.slow_passes() {
             response.slow_passes = Some(line);
             response.slow_pass = Some(slow);
@@ -2775,10 +2779,23 @@ impl Coordinator {
     pub async fn fleet_status(&self) -> FleetStatus {
         let reply = self.buses().await;
         let now = self.clock.now_ms();
-        let mut status = self.measure(now).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "could not measure the fleet");
-            FleetStatus::default()
-        });
+        let cached = {
+            let sampler = lock(&self.sampler);
+            sampler.measured.clone().zip(sampler.load.clone())
+        };
+        let mut status = match cached {
+            Some((mut status, load)) => {
+                status.load = Some(load);
+                status
+            }
+            None => self
+                .measure_now(now)
+                .map(|measured| measured.status)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "could not measure the fleet");
+                    FleetStatus::default()
+                }),
+        };
         status.observed_at_ms = now;
         let unremoved: Vec<(String, u64)> = lock(&self.unremoved)
             .iter()

@@ -188,6 +188,21 @@ Rolling back means the old binary **and** the backed up state directory: an olde
 
 Going back, by journal version:
 
+**From 102** (a build with the statistics sampler, back to the one with named queues). Version 102 adds three indexes (`trips_finished`, `trips_started`, `passengers_created`) and two nullable columns on `passengers` (`expected_run_ms`, `submit_group`). It writes no `meta` row, so there is nothing else to clean up. Take the backup first, stop the coordinator, and in a container with sqlite 3.35 or newer run these statements on `journal.sqlite`:
+
+```sql
+BEGIN;
+DROP INDEX IF EXISTS trips_finished;
+DROP INDEX IF EXISTS trips_started;
+DROP INDEX IF EXISTS passengers_created;
+ALTER TABLE passengers DROP COLUMN expected_run_ms;
+ALTER TABLE passengers DROP COLUMN submit_group;
+PRAGMA user_version = 101;
+COMMIT;
+```
+
+The statements run in one transaction, so a run that stops halfway changes nothing and can be started again. To go further back, carry on with the 101 block below. The `fleet.overload_clear_seconds` key is unknown to the older build, so remove it from the config before starting that one.
+
 **From 101** (a build with named queues, back to the one before). Version 101 adds a `queue` column on `passengers` and an index over it. The request JSON never carries the queue, so these are the only things to undo. Take the backup first, stop the coordinator, and in a container with sqlite 3.35 or newer run these statements on `journal.sqlite`:
 
 ```sql

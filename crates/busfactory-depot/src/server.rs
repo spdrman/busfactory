@@ -410,6 +410,10 @@ impl Api {
                 images: c.config().images.clone(),
             }),
             (&Method::GET, ["v1", "queue"]) => ok(&c.queue().await?),
+            (&Method::GET, ["v1", "series"]) => ok(&c.series(
+                query("window").as_deref().unwrap_or("1h"),
+                query("queue").as_deref(),
+            )?),
             (&Method::POST, ["v1", "buses", bus, "load"]) => {
                 if !who.operator {
                     return Err(DepotError::new(
