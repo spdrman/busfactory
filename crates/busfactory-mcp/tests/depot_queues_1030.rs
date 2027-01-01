@@ -92,7 +92,7 @@ impl Rig {
     }
 }
 
-fn of<'a>(list: &'a [Value], passenger: TicketId) -> &'a Value {
+fn of(list: &[Value], passenger: TicketId) -> &Value {
     list.iter()
         .find(|p| p["id"].as_str().unwrap().parse::<TicketId>().unwrap() == passenger)
         .unwrap()
