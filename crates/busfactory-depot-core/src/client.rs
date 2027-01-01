@@ -92,6 +92,17 @@ pub trait DepotClient: Send + Sync {
 
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError>;
 
+    async fn series(
+        &self,
+        _window: &str,
+        _queue: Option<&str>,
+    ) -> Result<crate::api::SeriesResponse, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot read the series",
+        ))
+    }
+
     async fn seat_reservations(
         &self,
         _days: u32,

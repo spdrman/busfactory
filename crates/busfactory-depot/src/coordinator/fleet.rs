@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use busfactory_depot_core::api::{BusUse, FleetStatus, GoneBus, Spread};
 use busfactory_depot_core::stats;
@@ -7,12 +7,15 @@ use busfactory_depot_core::{
 };
 use rusqlite::{params, OptionalExtension};
 
+use super::series::{
+    CANCELLED, LEGS, PEAKS, RUNS, TOUCHED_BY_ACCEPT, TOUCHED_BY_FINISH, TOUCHED_BY_START,
+};
 use super::{lock, Coordinator};
 use crate::audit;
 use crate::store::{int, internal};
 
-const DAY_MS: u64 = 86_400_000;
-const HOUR_MS: u64 = 3_600_000;
+pub(super) const DAY_MS: u64 = 86_400_000;
+pub(super) const HOUR_MS: u64 = 3_600_000;
 
 fn state_name(a: Availability) -> &'static str {
     match a {
@@ -43,21 +46,39 @@ fn ms(v: i64) -> u64 {
 
 struct Wait {
     profile: String,
+    queue: String,
     ms: u64,
     at: u64,
     open: bool,
 }
 
-struct Leg {
-    passenger: String,
-    accepted: u64,
-    profile: String,
-    created: u64,
-    started: Option<u64>,
-    state: String,
-    left: u64,
-    gone: bool,
-    current: bool,
+pub(super) struct Leg {
+    pub passenger: String,
+    pub accepted: u64,
+    pub profile: String,
+    pub queue: String,
+    pub created: u64,
+    pub started: Option<u64>,
+    pub state: String,
+    pub left: u64,
+    pub gone: bool,
+    pub current: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Timings {
+    pub oldest_pending_age_ms: Option<u64>,
+    pub queue_wait: stats::Spread,
+    pub queue_wait_day: stats::Spread,
+    pub run: stats::Spread,
+    pub mean_run_ms: Option<u64>,
+}
+
+pub(super) struct Measured {
+    pub status: FleetStatus,
+    pub fleet: Timings,
+    pub queues: BTreeMap<String, Timings>,
 }
 
 struct Waited {
@@ -67,35 +88,7 @@ struct Waited {
     expired_day: u32,
 }
 
-fn waited(db: &rusqlite::Connection, now: u64, day: u64) -> Result<Waited, DepotError> {
-    let mut statement = db
-        .prepare(
-            "SELECT j.id, j.created_ms, COALESCE(json_extract(j.request, '$.profile'), 'default'),
-                    t.created_ms, t.started_ms, t.state, COALESCE(t.finished_ms, t.updated_ms),
-                    t.gone, j.trip_id = t.id
-             FROM passengers j JOIN trips t ON t.ticket_id = j.id
-             WHERE j.id IN (SELECT ticket_id FROM trips WHERE updated_ms >= ?1 OR started_ms >= ?1
-                            OR state IN ('staging', 'queued', 'submitted', 'pending_capacity'))
-             ORDER BY j.id, t.number",
-        )
-        .map_err(internal)?;
-    let legs = statement
-        .query_map([int(day)], |r| {
-            Ok(Leg {
-                passenger: r.get(0)?,
-                accepted: ms(r.get(1)?),
-                profile: r.get(2)?,
-                created: ms(r.get(3)?),
-                started: r.get::<_, Option<i64>>(4)?.map(ms),
-                state: r.get(5)?,
-                left: ms(r.get(6)?),
-                gone: r.get(7)?,
-                current: r.get(8)?,
-            })
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
+fn waited(legs: &[Leg], now: u64, day: u64) -> Result<Waited, DepotError> {
     let mut out = Waited {
         first: Vec::new(),
         later: Vec::new(),
@@ -116,6 +109,7 @@ fn waited(db: &rusqlite::Connection, now: u64, day: u64) -> Result<Waited, Depot
             };
             let wait = |at: u64, open: bool| Wait {
                 profile: leg.profile.clone(),
+                queue: leg.queue.clone(),
                 ms: at.saturating_sub(from),
                 at,
                 open,
@@ -323,78 +317,106 @@ impl Coordinator {
         ))
     }
 
-    pub(super) fn measure(&self, now: u64) -> Result<FleetStatus, DepotError> {
-        let hour = now.saturating_sub(HOUR_MS);
-        let day = now.saturating_sub(DAY_MS);
+    pub(super) fn measure_now(&self, now: u64) -> Result<Measured, DepotError> {
         let db = self.readers.get()?;
-        let unsettled: Vec<&str> = PassengerState::ALL
-            .into_iter()
-            .filter(|s| !s.is_settled())
-            .map(PassengerState::as_str)
-            .collect();
-        let marks = vec!["?"; unsettled.len()].join(",");
-        let mut queue = BTreeMap::new();
-        {
-            let mut statement = db
-                .prepare(&format!(
-                    "SELECT a.state, COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
-                     WHERE a.gone = 0 AND a.state IN ({marks}) GROUP BY a.state"
-                ))
+        let legs = self.legs(&db, now.saturating_sub(DAY_MS), &BTreeSet::new())?;
+        self.measure(&db, &legs, now)
+    }
+
+    pub(super) fn legs(
+        &self,
+        db: &rusqlite::Connection,
+        since: u64,
+        open: &BTreeSet<String>,
+    ) -> Result<Vec<Leg>, DepotError> {
+        let mut touched = open.clone();
+        for sql in [TOUCHED_BY_ACCEPT, TOUCHED_BY_START, TOUCHED_BY_FINISH] {
+            let mut statement = db.prepare(sql).map_err(internal)?;
+            let ids = statement
+                .query_map([int(since)], |r| r.get::<_, String>(0))
                 .map_err(internal)?;
-            let rows = statement
-                .query_map(rusqlite::params_from_iter(unsettled), |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
-                })
-                .map_err(internal)?;
-            for row in rows {
-                let (state, n) = row.map_err(internal)?;
-                queue.insert(state, n);
+            for id in ids {
+                touched.insert(id.map_err(internal)?);
             }
         }
-        let oldest: Option<i64> = db
-            .query_row(
-                "SELECT MIN(a.created_ms) FROM passengers j JOIN trips a ON a.id = j.trip_id
-                 WHERE a.gone = 0 AND a.state IN ('staging', 'queued', 'submitted', 'pending_capacity')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(internal)?;
-        let pairs = |sql: &str| -> Result<Vec<(u64, u64)>, DepotError> {
-            let mut statement = db.prepare(sql).map_err(internal)?;
-            let rows = statement
-                .query_map([int(day)], |r| Ok((ms(r.get(0)?), ms(r.get(1)?))))
+        let mut statement = db.prepare(LEGS).map_err(internal)?;
+        let mut legs = Vec::new();
+        for id in &touched {
+            let found = statement
+                .query_map([id], |r| {
+                    Ok(Leg {
+                        passenger: r.get(0)?,
+                        accepted: ms(r.get(1)?),
+                        profile: r.get(2)?,
+                        queue: r.get(3)?,
+                        created: ms(r.get(4)?),
+                        started: r.get::<_, Option<i64>>(5)?.map(ms),
+                        state: r.get(6)?,
+                        left: ms(r.get(7)?),
+                        gone: r.get(8)?,
+                        current: r.get(9)?,
+                        reason: r.get(10)?,
+                    })
+                })
                 .map_err(internal)?;
-            rows.collect::<Result<_, _>>().map_err(internal)
+            for leg in found {
+                legs.push(leg.map_err(internal)?);
+            }
+        }
+        Ok(legs)
+    }
+
+    pub(super) fn measure(
+        &self,
+        db: &rusqlite::Connection,
+        legs: &[Leg],
+        now: u64,
+    ) -> Result<Measured, DepotError> {
+        let hour = now.saturating_sub(HOUR_MS);
+        let day = now.saturating_sub(DAY_MS);
+        let mut queue = BTreeMap::new();
+        let mut oldest: Option<u64> = None;
+        let mut oldest_by_queue: BTreeMap<String, u64> = BTreeMap::new();
+        for leg in legs.iter().filter(|leg| leg.current && !leg.gone) {
+            let state = leg.state.parse::<PassengerState>()?;
+            if state.is_settled() {
+                continue;
+            }
+            *queue.entry(leg.state.clone()).or_insert(0) += 1;
+            if matches!(
+                state,
+                PassengerState::Staging
+                    | PassengerState::Queued
+                    | PassengerState::Submitted
+                    | PassengerState::PendingCapacity
+            ) {
+                oldest = Some(oldest.map_or(leg.created, |at| at.min(leg.created)));
+                let own = oldest_by_queue
+                    .entry(leg.queue.clone())
+                    .or_insert(leg.created);
+                *own = (*own).min(leg.created);
+            }
+        }
+        let waited = waited(legs, now, day)?;
+        let runs = {
+            let mut statement = db.prepare(RUNS).map_err(internal)?;
+            let rows = statement
+                .query_map([int(day)], |r| {
+                    Ok((ms(r.get(0)?), ms(r.get(1)?), r.get::<_, String>(2)?))
+                })
+                .map_err(internal)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(internal)?
         };
-        let waited = waited(&db, now, day)?;
-        let runs = pairs(
-            "SELECT a.finished_ms - a.started_ms, a.finished_ms FROM trips a
-             WHERE a.started_ms IS NOT NULL AND a.finished_ms IS NOT NULL AND a.finished_ms >= ?1",
-        )?;
-        let within = |all: &[(u64, u64)], from: u64| {
-            spread(
-                all.iter()
-                    .filter(|(_, at)| *at >= from)
-                    .map(|(v, _)| *v)
-                    .collect(),
-            )
+        let within = |from: u64| -> Vec<&(u64, u64, String)> {
+            runs.iter().filter(|(_, at, _)| *at >= from).collect()
         };
+        let run_values =
+            |of: &[&(u64, u64, String)]| -> Vec<u64> { of.iter().map(|r| r.0).collect() };
         let cancelled: u32 = db
-            .query_row(
-                "SELECT COUNT(*) FROM trips WHERE state = 'cancelled' AND started_ms IS NULL AND updated_ms >= ?1",
-                [int(day)],
-                |r| r.get(0),
-            )
+            .query_row(CANCELLED, [int(day)], |r| r.get(0))
             .map_err(internal)?;
         let peaks = {
-            let mut statement = db
-                .prepare(
-                    "SELECT json_extract(a.report, '$.peak_memory_bytes'),
-                            json_extract(j.request, '$.resources.memory_bytes')
-                     FROM trips a JOIN passengers j ON j.id = a.ticket_id
-                     WHERE a.report IS NOT NULL AND a.finished_ms >= ?1",
-                )
-                .map_err(internal)?;
+            let mut statement = db.prepare(PEAKS).map_err(internal)?;
             let rows = statement
                 .query_map([int(day)], |r| {
                     Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
@@ -414,10 +436,66 @@ impl Coordinator {
         let first_day = waits_since(&waited.first, day);
         let (queue_hour, queue_hour_open) = wait_spread(&first_hour);
         let (queue_day, queue_day_open) = wait_spread(&first_day);
-        Ok(FleetStatus {
+        let runs_hour = within(hour);
+        let runs_day = within(day);
+        let timings = |waits: &[&Wait],
+                       day_waits: &[&Wait],
+                       oldest: Option<u64>,
+                       hour_runs: &[u64],
+                       day_runs: &[u64]| Timings {
+            oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(created)),
+            queue_wait: wait_spread(waits).0,
+            queue_wait_day: wait_spread(day_waits).0,
+            run: stats::spread(hour_runs),
+            mean_run_ms: (day_runs.len() >= 5)
+                .then(|| day_runs.iter().sum::<u64>() / day_runs.len() as u64),
+        };
+        let names: BTreeSet<&str> = first_hour
+            .iter()
+            .map(|w| w.queue.as_str())
+            .chain(first_day.iter().map(|w| w.queue.as_str()))
+            .chain(runs_day.iter().map(|r| r.2.as_str()))
+            .chain(oldest_by_queue.keys().map(String::as_str))
+            .collect();
+        let queues = names
+            .into_iter()
+            .map(|name| {
+                let waits: Vec<&Wait> = first_hour
+                    .iter()
+                    .copied()
+                    .filter(|w| w.queue == name)
+                    .collect();
+                let day_waits: Vec<&Wait> = first_day
+                    .iter()
+                    .copied()
+                    .filter(|w| w.queue == name)
+                    .collect();
+                let of = |from: &[&(u64, u64, String)]| -> Vec<u64> {
+                    from.iter().filter(|r| r.2 == name).map(|r| r.0).collect()
+                };
+                (
+                    name.to_string(),
+                    timings(
+                        &waits,
+                        &day_waits,
+                        oldest_by_queue.get(name).copied(),
+                        &of(&runs_hour),
+                        &of(&runs_day),
+                    ),
+                )
+            })
+            .collect();
+        let fleet = timings(
+            &first_hour,
+            &first_day,
+            oldest,
+            &run_values(&runs_hour),
+            &run_values(&runs_day),
+        );
+        let status = FleetStatus {
             observed_at_ms: now,
             queue,
-            oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(ms(created))),
+            oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(created)),
             queue_wait_ms_hour: spread(first_hour.iter().map(|w| w.ms).collect()),
             queue_wait_ms_day: spread(first_day.iter().map(|w| w.ms).collect()),
             queue_wait_spread_hour: queue_hour,
@@ -430,11 +508,16 @@ impl Coordinator {
             requeue_wait_ms_day: wait_spread(&waits_since(&waited.later, day)).0,
             still_waiting: waited.still_waiting,
             expired_day: waited.expired_day,
-            run_time_ms_hour: within(&runs, hour),
-            run_time_ms_day: within(&runs, day),
+            run_time_ms_hour: spread(run_values(&runs_hour)),
+            run_time_ms_day: spread(run_values(&runs_day)),
             cancelled_before_start_day: cancelled,
             memory_peak_percent_of_reserved_day: spread(peaks),
             ..FleetStatus::default()
+        };
+        Ok(Measured {
+            status,
+            fleet,
+            queues,
         })
     }
 }
