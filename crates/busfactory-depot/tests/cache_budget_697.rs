@@ -13,7 +13,7 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::{ErrorCode, PassengerRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest, PassengerState};
 use docker_api::Shared;
 use rig::{request, rig_with, Rig, Trip};
 use rusqlite::Connection;
@@ -647,4 +647,28 @@ async fn a_key_used_again_before_the_sweep_is_not_expired_945() {
     rig.tick().await;
     assert_eq!(key_rows(&rig), ["feature-x"]);
     assert!(expired_in_audit(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_passenger_whose_key_row_was_forgotten_under_it_still_launches_945() {
+    let (rig, _engine) = budget_rig(|_| {}).await;
+    let passenger = rig
+        .coordinator
+        .submit(
+            &person("local", true),
+            &keyed("one", "feature-x", json!({})),
+        )
+        .unwrap()
+        .ticket_id;
+    journal(&rig)
+        .execute("DELETE FROM cache_keys WHERE key = 'feature-x'", [])
+        .unwrap();
+    let first = rig.coordinator.reconcile().await;
+    let second = rig.coordinator.reconcile().await;
+    let third = rig.coordinator.reconcile().await;
+    assert!(
+        first.is_ok() && second.is_ok() && third.is_ok(),
+        "first={first:?} second={second:?} third={third:?}"
+    );
+    assert_ne!(rig.state(passenger), PassengerState::Submitted);
 }
