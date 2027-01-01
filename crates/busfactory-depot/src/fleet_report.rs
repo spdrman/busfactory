@@ -647,6 +647,19 @@ impl FleetReport {
                 .last_ms
                 .map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms"))
         ));
+        if self.queue.queues.iter().any(|q| q.name != "default") {
+            for q in &self.queue.queues {
+                let count = |n: Option<u32>| n.map_or_else(|| "-".to_string(), |n| n.to_string());
+                lines.push(format!(
+                    "queue {}: {} queued, {} running, oldest {}",
+                    q.name,
+                    count(q.queued),
+                    count(q.running),
+                    q.oldest_wait_ms
+                        .map_or_else(|| "-".to_string(), |ms| format!("{}s", ms / 1000))
+                ));
+            }
+        }
         if let Some(estimates) = &self.estimates {
             lines.push("estimates (what passengers asked for against what they used):".into());
             lines.extend(estimates.render().into_iter().map(|l| format!("  {l}")));
