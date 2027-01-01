@@ -352,6 +352,7 @@ pub enum Evidence {
     NotEnoughData,
     Measured,
     NoQueue,
+    #[serde(other)]
     Unknown,
 }
 
@@ -410,10 +411,20 @@ pub struct BusyMinute {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClassSum {
+    pub runs: u32,
+    pub cpu_nano: u64,
+    pub memory_bytes: u64,
+    pub peaks: Vec<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusyHour {
     pub at_ms: u64,
     pub busy: Vec<BusyMinute>,
     pub waits_ms: Vec<u64>,
+    pub runs: BTreeMap<String, ClassSum>,
+    pub groups: Vec<(u64, String)>,
 }
 
 pub fn busy_hours(rows: &[TripRow], from_ms: u64, count: usize) -> Vec<BusyHour> {
@@ -463,15 +474,11 @@ pub fn busy_hours(rows: &[TripRow], from_ms: u64, count: usize) -> Vec<BusyHour>
     hours
 }
 
-pub fn advise(
-    hours: &[BusyHour],
-    buses: &[(String, ResourceRequest)],
-    mix: &BTreeMap<String, Class>,
-    accepted: &[(u64, String)],
-) -> Advice {
+pub fn advise(hours: &[BusyHour], buses: &[(String, ResourceRequest)]) -> Advice {
     const MIN_BUSY_MINUTES: u32 = 120;
     const MIN_BUSY_PERIODS: u32 = 3;
     const PERIOD_GAP_MINUTES: u64 = 15;
+    const PERIOD_BLOCK_MINUTES: u64 = 120;
     const MIN_BAND_HOURS: u32 = 6;
     const MIN_HOUR_BUSY_MINUTES: usize = 10;
     const MIN_GROUPS: u32 = 3;
@@ -486,9 +493,13 @@ pub fn advise(
     }
     let mut busy_periods = 0u32;
     let mut previous: Option<u64> = None;
+    let mut block_start = 0;
     for at in busy_minutes.keys() {
-        if previous.is_none_or(|before| at - before > PERIOD_GAP_MINUTES) {
+        if previous.is_none_or(|before| at - before > PERIOD_GAP_MINUTES)
+            || at - block_start >= PERIOD_BLOCK_MINUTES
+        {
             busy_periods += 1;
+            block_start = *at;
         }
         previous = Some(*at);
     }
@@ -507,6 +518,33 @@ pub fn advise(
         p95: percentile(&running, 95),
     });
 
+    let mut sums: BTreeMap<&str, ClassSum> = BTreeMap::new();
+    for hour in &sorted {
+        for (profile, sum) in &hour.runs {
+            let total = sums.entry(profile).or_default();
+            total.runs += sum.runs;
+            total.cpu_nano += sum.cpu_nano;
+            total.memory_bytes += sum.memory_bytes;
+            total.peaks.extend(&sum.peaks);
+        }
+    }
+    let mix: BTreeMap<String, Class> = sums
+        .into_iter()
+        .map(|(profile, mut sum)| {
+            let runs = u64::from(sum.runs.max(1));
+            sum.peaks.sort_unstable();
+            (
+                profile.to_string(),
+                Class {
+                    runs: sum.runs,
+                    reserved_cpu_millis: u32::try_from(sum.cpu_nano / runs / 1_000_000)
+                        .unwrap_or(u32::MAX),
+                    reserved_memory_bytes: sum.memory_bytes / runs,
+                    p95_peak_bytes: (sum.peaks.len() >= 20).then(|| percentile(&sum.peaks, 95)),
+                },
+            )
+        })
+        .collect();
     let runs: u64 = mix.values().map(|class| u64::from(class.runs)).sum();
     let mean = |of: &dyn Fn(&Class) -> u64| -> u64 {
         mix.values()
@@ -545,8 +583,9 @@ pub fn advise(
         high / low > APART
     });
 
-    let mut groups: Vec<&str> = accepted
+    let mut groups: Vec<&str> = sorted
         .iter()
+        .flat_map(|hour| &hour.groups)
         .filter(|(at, _)| busy_minutes.contains_key(&(at / 60_000)))
         .map(|(_, group)| group.as_str())
         .collect();
@@ -599,7 +638,7 @@ pub fn advise(
         apart,
         groups,
         agents,
-        mix: mix.clone(),
+        mix,
         busy_bands,
     }
 }
