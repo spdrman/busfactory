@@ -16,17 +16,6 @@ fn io(e: std::io::Error) -> DepotError {
     DepotError::new(ErrorCode::Internal, format!("storing the luggage: {e}"))
 }
 
-fn distinct_files(manifest: &LuggageManifest) -> BTreeMap<&str, u64> {
-    manifest
-        .entries
-        .iter()
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::File { size, sha256, .. } => Some((sha256.as_str(), *size)),
-            EntryKind::Symlink { .. } => None,
-        })
-        .collect()
-}
-
 impl Coordinator {
     pub fn object_path(&self, sha256: &str) -> PathBuf {
         self.config()
@@ -54,7 +43,14 @@ impl Coordinator {
             ));
         }
         manifest.check(&limits)?;
-        let files = distinct_files(manifest);
+        let files: BTreeMap<&str, u64> = manifest
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                EntryKind::File { size, sha256, .. } => Some((sha256.as_str(), *size)),
+                EntryKind::Symlink { .. } => None,
+            })
+            .collect();
         let now = int(self.clock.now_ms());
         let present = |known: bool| LuggageNeeds {
             missing: Vec::new(),
