@@ -4410,6 +4410,7 @@ impl Coordinator {
         let wanted_back = match borrowed_bus {
             Some(bus)
                 if !finished
+                    && !command_ended
                     && intent.is_none()
                     && matches!(state, PassengerState::Starting | PassengerState::Running) =>
             {
@@ -4985,9 +4986,7 @@ impl Coordinator {
                 .bus_id
                 .as_deref()
                 .and_then(|id| buses.iter().find(|w| w.id == id));
-            if let Some(bus) =
-                on.filter(|w| lender_of(&queues, w, passenger.queue_name()).is_some())
-            {
+            if let Some(bus) = on.filter(|w| !w.serves(&queues, passenger.queue_name())) {
                 *borrowers.entry(bus.id.clone()).or_insert(0) += 1;
             }
         }

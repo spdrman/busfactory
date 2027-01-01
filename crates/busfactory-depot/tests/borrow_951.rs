@@ -429,7 +429,10 @@ async fn dropping_lend_to_while_a_borrower_rides_keeps_the_bench_bus_clear_951()
     let state = fleet._dir_path().join("state");
     std::fs::write(
         fleet._dir_path().join("config.toml"),
-        format!("[server]\nstate_dir = {state:?}\n{NOT_LENDING}"),
+        format!(
+            "[server]\nstate_dir = {state:?}\n{NOT_LENDING}\n[images.rust]\nreference = \"registry.local/depot-rust@sha256:{}\"\n",
+            "a".repeat(64)
+        ),
     )
     .unwrap();
     fleet.coordinator.reload("coordinator").unwrap();
