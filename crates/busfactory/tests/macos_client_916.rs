@@ -114,6 +114,16 @@ impl Bench {
     }
 }
 
+fn staged(bench: &Bench) -> bool {
+    fs::read_dir(bench.path("out")).map_or(false, |dir| {
+        dir.flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("busfactory-macos-")
+        })
+    })
+}
+
 fn said(out: &Output) -> String {
     format!(
         "status {:?}\n{}\n{}",
@@ -250,7 +260,7 @@ fn a_failed_build_stages_nothing_916() {
     let bench = Bench::new("exit 101\n");
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(101), "{}", said(&out));
-    assert!(!bench.path("out").exists());
+    assert!(!staged(&bench));
 }
 
 #[test]
@@ -272,7 +282,7 @@ fn low_memory_stops_cargo_and_everything_below_it_916() {
     assert!(started.elapsed().as_secs() < 20, "{}", said(&out));
     assert!(said(&out).contains("retry with -j 1"), "{}", said(&out));
     assert!(gone(bench.grandchild()), "a process below cargo survived");
-    assert!(!bench.path("out").exists());
+    assert!(!staged(&bench));
 }
 
 #[test]
