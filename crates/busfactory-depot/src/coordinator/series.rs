@@ -117,7 +117,7 @@ fn trip_rows(legs: &[Leg]) -> Result<Vec<(String, TripRow)>, DepotError> {
     Ok(rows)
 }
 
-fn extend(rings: &mut Rings, rows: &[TripRow], end: u64) {
+fn extend(rings: &mut Rings, rows: &[TripRow], end: u64, covered_from: u64) {
     let minutes_from = end.saturating_sub(DAY_MS);
     rings.minutes = stats::fold(
         rows,
@@ -127,12 +127,13 @@ fn extend(rings: &mut Rings, rows: &[TripRow], end: u64) {
     )
     .into();
     let hour_end = end / HOUR_MS * HOUR_MS;
-    let recent = hour_end.saturating_sub(DAY_MS);
-    rings.hours.retain(|bucket| bucket.at_ms < recent);
+    rings.hours.retain(|bucket| bucket.at_ms < covered_from);
     let hours_from = rings
         .hours
         .back()
-        .map_or(hour_end.saturating_sub(WEEK_MS), |b| b.at_ms + HOUR_MS);
+        .map_or(hour_end.saturating_sub(WEEK_MS).max(covered_from), |b| {
+            b.at_ms + HOUR_MS
+        });
     let hours = hour_end.saturating_sub(hours_from) / HOUR_MS;
     if hours > 0 {
         rings
@@ -255,6 +256,7 @@ impl Coordinator {
         };
         let replay = next.folded_to_ms.is_none();
         let horizon = if replay { WEEK_MS } else { DAY_MS };
+        let covered_from = now.saturating_sub(horizon).div_ceil(HOUR_MS) * HOUR_MS;
         let (legs, measured, outages) = {
             let db = self.readers.get()?;
             let legs = self.legs(&db, now.saturating_sub(horizon), &next.open)?;
@@ -276,7 +278,7 @@ impl Coordinator {
             buses,
             ..
         } = &mut next;
-        extend(fleet, &all, end);
+        extend(fleet, &all, end, covered_from);
         mark_partial(fleet, &outages);
         let expired = |queue: Option<&str>| {
             rows.iter()
@@ -296,7 +298,7 @@ impl Coordinator {
                 .map(|(_, row)| row.clone())
                 .collect();
             let rings = queues.entry(name.clone()).or_default();
-            extend(rings, &own, end);
+            extend(rings, &own, end, covered_from);
             mark_partial(rings, &outages);
             let timings = measured.queues.get(name).cloned().unwrap_or_default();
             let gate = gates.entry(name.clone()).or_default();
@@ -378,10 +380,13 @@ impl Coordinator {
                 ))
             }
         };
-        if lock(&self.sampler).folded_to_ms.is_none() {
-            self.sample()?;
-        }
         let sampler = lock(&self.sampler);
+        if sampler.folded_to_ms.is_none() {
+            return Err(DepotError::new(
+                ErrorCode::CoordinatorUnavailable,
+                "the first tick of the sampler has not finished yet; try again in a moment",
+            ));
+        }
         let rings = match queue {
             None => &sampler.fleet,
             Some(name) => sampler.queues.get(name).ok_or_else(|| {
