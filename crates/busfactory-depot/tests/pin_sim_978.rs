@@ -150,6 +150,7 @@ async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64), pins: Pins) ->
         let next_expiry = queued
             .iter()
             .map(|&i| jobs[i].arrive + QUEUE_TIMEOUT + 1)
+            .filter(|at| *at > now)
             .min()
             .unwrap_or(u64::MAX);
         let next = next_arrival.min(next_end).min(next_expiry);
@@ -397,7 +398,7 @@ const TODAY_BUSY: Today = Today {
     finished_per_hour: [45.4, 43.3, 45.1],
     finished_cpu_h_per_hour: [20.38, 16.15, 17.57],
     small_wait_p50_minutes: [38.5, 15.9, 19.5],
-    big_finished_per_hour: [7.0 / 7.0, 4.0 / 7.0, 2.0 / 7.0],
+    big_finished_per_hour: [1.0, 4.0 / 7.0, 2.0 / 7.0],
 };
 const TODAY_STEADY: Today = Today {
     finished_per_hour: [37.4, 32.3, 36.6],
