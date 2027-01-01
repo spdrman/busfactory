@@ -57,7 +57,7 @@ pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
 }
 
-fn remove_unusable_sidecars(path: &Path) {
+fn remove_unusable_sidecars(path: &Path, _why: &rusqlite::Error) {
     const SHM_HEADER: u64 = 32 * 1024;
     for (side, smallest_usable) in [("-wal", 1), ("-shm", SHM_HEADER)] {
         let mut name = path.as_os_str().to_owned();
@@ -135,7 +135,7 @@ impl Index {
     pub fn open(path: &Path) -> io::Result<Self> {
         let opened = Self::open_unchecked(path);
         if opened.is_err() {
-            remove_unusable_sidecars(path);
+            remove_unusable_sidecars(path, &rusqlite::Error::InvalidQuery);
         }
         opened
     }
@@ -435,6 +435,37 @@ mod tests {
         fs::write(&shm, "abc").unwrap();
         assert!(Index::open(&at).is_err());
         assert!(!wal.exists() && !shm.exists());
+    }
+
+    #[test]
+    fn a_busy_or_locked_open_leaves_every_sidecar_alone_915() {
+        for code in [5, 6] {
+            let tmp = tempfile::tempdir().unwrap();
+            let at = tmp.path().join("index.sqlite");
+            let wal = tmp.path().join("index.sqlite-wal");
+            let shm = tmp.path().join("index.sqlite-shm");
+            fs::write(&wal, "").unwrap();
+            fs::write(&shm, "abc").unwrap();
+            remove_unusable_sidecars(&at, &sqlite(code));
+            assert!(wal.exists() && shm.exists(), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_database_another_connection_holds_keeps_its_empty_wal_and_shm_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        let held = Index::open(&at).unwrap();
+        held.conn()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        let shm = tmp.path().join("index.sqlite-shm");
+        assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+        assert!(fs::metadata(&shm).unwrap().len() >= 32 * 1024);
+        remove_unusable_sidecars(&at, &sqlite(10));
+        assert!(wal.exists() && shm.exists());
+        drop(held);
     }
 
     #[test]
