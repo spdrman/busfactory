@@ -1,8 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::api::Standing;
 use crate::config::Queue;
 use crate::resources::{format_bytes, ResourceRequest};
 
@@ -179,6 +180,18 @@ pub struct BusInfo {
     pub disk_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_cache_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<BusQueue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lent_to: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BusQueue {
+    pub queue: String,
+    pub standing: Standing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -416,6 +429,24 @@ impl Gpus {
     }
 }
 
+pub fn lender_of<'a>(
+    queues: &'a BTreeMap<String, Queue>,
+    bus: &BusInfo,
+    borrower: &str,
+) -> Option<(&'a str, &'a Queue)> {
+    if bus.serves(queues, borrower) {
+        return None;
+    }
+    queues
+        .iter()
+        .find(|(name, queue)| {
+            name.as_str() != borrower
+                && queue.lend_to.iter().any(|b| b == borrower)
+                && bus.serves(queues, name)
+        })
+        .map(|(name, queue)| (name.as_str(), queue))
+}
+
 impl BusInfo {
     pub fn display_name(&self) -> &str {
         self.host.as_deref().unwrap_or(&self.hostname)
@@ -437,6 +468,22 @@ impl BusInfo {
             Some(queue) if named(queue) => true,
             _ => name == "default" && !queues.values().any(named),
         }
+    }
+
+    pub fn standing_in(
+        &self,
+        queues: &BTreeMap<String, Queue>,
+        name: &str,
+        busy: &BTreeSet<String>,
+    ) -> Option<(Standing, Option<String>)> {
+        if self.serves(queues, name) {
+            return Some((Standing::Member, None));
+        }
+        lender_of(queues, self, name).map(|(lender, _)| {
+            let open = self.availability == Availability::Ready && !busy.contains(lender);
+            let standing = if open { Standing::Lent } else { Standing::Kept };
+            (standing, Some(lender.to_string()))
+        })
     }
 
     pub fn bound(&self) -> Option<String> {

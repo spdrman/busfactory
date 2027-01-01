@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,11 +9,11 @@ use std::time::Duration;
 use busfactory_depot_core::api::FleetLimits;
 use busfactory_depot_core::api::{
     BusesResponse, CancelResponse, FleetStatus, HealthResponse, ListPage, ListQuery, LogPage,
-    PassengerEvent, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
-    WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
-    MAX_WAIT_PASSENGERS,
+    PassengerEvent, QueueBlock, QueueResponse, RetryResponse, StageResponse, Standing,
+    SubmitResponse, WaitManyResponse, WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS, MAX_WAIT_PASSENGERS,
 };
-use busfactory_depot_core::bus::{BusLoad, DeclaredBus, DiskInfo, Hardware};
+use busfactory_depot_core::bus::{lender_of, BusLoad, BusQueue, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
@@ -1901,18 +1901,8 @@ impl Coordinator {
 
     pub async fn queue(&self) -> Result<QueueResponse, DepotError> {
         let buses = self.buses().await.buses;
-        let (queued, outstanding) = {
-            let db = self.readers.get()?;
-            let outstanding: Vec<PassengerState> = PassengerState::ALL
-                .into_iter()
-                .filter(|s| s.is_outstanding())
-                .collect();
-            (
-                store::in_states(&db, &[PassengerState::Queued])?,
-                store::in_states(&db, &outstanding)?.len(),
-            )
-        };
-        let mut queued: Vec<PassengerStatus> = queued.into_iter().map(|r| r.passenger).collect();
+        let (mut queued, running) = self.queue_lists()?;
+        let outstanding = running.len();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let head = queued
             .first()
@@ -1927,11 +1917,34 @@ impl Coordinator {
         );
         response.held = self.degraded();
         response.load = lock(&self.sampler).load.clone();
+        response.queues = QueueBlock::all(
+            &self.config(),
+            &buses,
+            &queued,
+            &running,
+            response.load.as_ref(),
+            self.clock.now_ms(),
+        );
         if let Some((line, slow)) = self.slow_passes() {
             response.slow_passes = Some(line);
             response.slow_pass = Some(slow);
         }
         Ok(response)
+    }
+
+    fn queue_lists(&self) -> Result<(Vec<PassengerStatus>, Vec<PassengerStatus>), DepotError> {
+        let db = self.readers.get()?;
+        let read = |states: &[PassengerState]| -> Result<Vec<PassengerStatus>, DepotError> {
+            Ok(store::in_states(&db, states)?
+                .into_iter()
+                .map(|r| r.passenger)
+                .collect())
+        };
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        Ok((read(&[PassengerState::Queued])?, read(&outstanding)?))
     }
 
     fn placement_of(
@@ -2870,6 +2883,20 @@ impl Coordinator {
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
+        status.queues = match self.queue_lists() {
+            Ok((queued, running)) => QueueBlock::all(
+                &self.config(),
+                &reply.buses,
+                &queued,
+                &running,
+                status.load.as_ref(),
+                now,
+            ),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not split the queues");
+                Vec::new()
+            }
+        };
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
             .map(|f| (*f).to_string())
@@ -3196,6 +3223,34 @@ impl Coordinator {
                 Err(e) => (seen, Some(e.message), self.clock.now_ms()),
             },
         };
+        let queues = self.config().queues();
+        let busy = if queues.values().any(|q| !q.lend_to.is_empty()) {
+            self.queue_lists()
+                .map(|(queued, running)| QueueBlock::busy(&queued, &running))
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
+        let mut names: Vec<&String> = queues.keys().collect();
+        names.sort_by_key(|name| (*name != "default", name.as_str()));
+        let buses: Vec<BusInfo> = buses
+            .into_iter()
+            .map(|mut bus| {
+                for name in &names {
+                    if let Some((standing, lent_by)) = bus.standing_in(&queues, name, &busy) {
+                        if standing == Standing::Lent {
+                            bus.lent_to.push(name.to_string());
+                        }
+                        bus.queues.push(BusQueue {
+                            queue: name.to_string(),
+                            standing,
+                            lent_by,
+                        });
+                    }
+                }
+                bus
+            })
+            .collect();
         let seen = buses.clone();
         let (gone, fleet_now, fleet_peak_24h) = self.bus_summary(&buses, now).unwrap_or_default();
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
@@ -6411,24 +6466,6 @@ fn placement_score(
         cpu_busy_pct,
         total_permille: ((room - pressure) * 1000.0).round() as i32,
     }
-}
-
-fn lender_of<'a>(
-    queues: &'a BTreeMap<String, Queue>,
-    bus: &BusInfo,
-    borrower: &str,
-) -> Option<(&'a str, &'a Queue)> {
-    if bus.serves(queues, borrower) {
-        return None;
-    }
-    queues
-        .iter()
-        .find(|(name, queue)| {
-            name.as_str() != borrower
-                && queue.lend_to.iter().any(|b| b == borrower)
-                && bus.serves(queues, name)
-        })
-        .map(|(name, queue)| (name.as_str(), queue))
 }
 
 fn bus_fit(

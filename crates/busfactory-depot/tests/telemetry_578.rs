@@ -199,6 +199,8 @@ fn bus(id: &str, hostname: &str, arch: Arch) -> BusInfo {
         driver: None,
         disk_note: None,
         disk_cache_bytes: None,
+        queues: Vec::new(),
+        lent_to: Vec::new(),
         load: None,
         labels: Vec::new(),
         exclusive: Vec::new(),
