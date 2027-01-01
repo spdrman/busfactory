@@ -192,7 +192,7 @@ pub fn downsample(buckets: &[Bucket]) -> Bucket {
     let sum = |pick: fn(&Bucket) -> u32| buckets.iter().map(pick).sum();
     Bucket {
         at_ms: buckets[0].at_ms,
-        partial: false,
+        partial: buckets.iter().any(|b| b.partial),
         accepted: sum(|b| b.accepted),
         started: sum(|b| b.started),
         finished: sum(|b| b.finished),

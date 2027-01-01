@@ -1070,6 +1070,14 @@ impl DepotConfig {
                     .into(),
             ));
         }
+        if let Some(seconds) = self.fleet.overload_clear_seconds {
+            if seconds == 0 || seconds >= self.limits.queue_timeout_seconds {
+                return Err(invalid(format!(
+                    "fleet.overload_clear_seconds must be above 0 and below limits.queue_timeout_seconds ({}), got {seconds}",
+                    self.limits.queue_timeout_seconds
+                )));
+            }
+        }
         if let Some(reference) = &self.fleet.smartctl_image {
             let pinned = reference
                 .split_once("@sha256:")

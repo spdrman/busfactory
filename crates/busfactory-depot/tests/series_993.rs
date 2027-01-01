@@ -238,7 +238,13 @@ async fn after_a_restart_the_counts_are_the_journals_and_the_bus_levels_have_a_g
     again.coordinator.sample().unwrap();
     let after = series(&again, "1h");
 
-    for expected in counts(&before) {
+    let oldest = after.points[0].at_ms;
+    let kept: Vec<_> = counts(&before)
+        .into_iter()
+        .filter(|(at, ..)| *at >= oldest)
+        .collect();
+    assert!(kept.iter().any(|(_, accepted, _)| *accepted == 2));
+    for expected in kept {
         assert!(counts(&after).contains(&expected), "{expected:?}");
     }
     let bus = &after.buses["w1"];

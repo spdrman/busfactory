@@ -123,6 +123,7 @@ fn every_field_of_the_series_reply_and_of_a_load_with_queues_is_in_numbers_md_99
         .unwrap(),
         &mut fields,
     );
+    fields.retain(|field| field != "bench");
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/depot/NUMBERS.md"

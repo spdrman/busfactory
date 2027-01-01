@@ -146,10 +146,19 @@ const BASELINE: &str = "
     );
 ";
 
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     ALTER TABLE passengers ADD COLUMN queue TEXT NOT NULL DEFAULT 'default';
     CREATE INDEX passengers_queue ON passengers (queue);
-"];
+",
+    "
+    CREATE INDEX trips_finished ON trips (finished_ms) WHERE finished_ms IS NOT NULL;
+    CREATE INDEX trips_started ON trips (started_ms) WHERE started_ms IS NOT NULL;
+    CREATE INDEX passengers_created ON passengers (created_ms);
+    ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
+    ALTER TABLE passengers ADD COLUMN submit_group TEXT;
+",
+];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
