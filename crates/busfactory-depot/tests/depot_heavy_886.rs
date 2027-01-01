@@ -222,7 +222,7 @@ async fn the_head_reason_for_a_bus_held_for_io_names_io_and_never_says_it_has_ro
 
 #[tokio::test]
 async fn the_head_reason_for_a_bus_at_its_heavy_slots_names_the_slots_alone_886() {
-    let fleet = fleet(27, Some(1));
+    let fleet = fleet(4, Some(1));
     let first = fleet.submit("first-886", json!({}));
     fleet.round(CALM).await;
     let head = fleet.submit("head-slots-886", json!({}));

@@ -894,6 +894,9 @@ async fn act(
                         p.oldest_wait_ms / 1000
                     ));
                 }
+                for wait in &reply.key_waits {
+                    say(&plain(wait));
+                }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
                     for line in placement_lines(head) {

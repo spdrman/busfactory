@@ -1916,18 +1916,42 @@ impl Coordinator {
     ) -> Placement {
         let arms = request.arms();
         let queues = self.config().queues();
+        let heavy = self.is_heavy(request);
+        let config = self.config();
         let buses = lock(&self.seen_buses)
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
                 let arm = arm.unwrap_or(&arms[0]);
+                let held = if heavy {
+                    w.held_back.clone()
+                } else {
+                    self.pressure_held(
+                        w.load.as_ref(),
+                        w.hardware.as_ref().and_then(Hardware::threads),
+                    )
+                }
+                .map(|why| {
+                    let limit = if why.contains("io pressure") {
+                        Some(config.fleet.max_io_pressure)
+                    } else if why.contains("memory pressure") {
+                        Some(config.fleet.max_memory_pressure)
+                    } else {
+                        None
+                    };
+                    match limit {
+                        Some(limit) => format!("{why}, over its limit of {limit}%"),
+                        None => why,
+                    }
+                });
                 bus_fit(
-                    &self.config(),
+                    &config,
                     w,
                     arm,
                     &queues,
                     queue,
                     self.bus_lacks(&w.id, arm),
+                    held,
                 )
             })
             .collect();
@@ -2926,15 +2950,9 @@ impl Coordinator {
             bus.held_back = pressure_held.or(unreported).or_else(|| {
                 let (key, slots, group) = self.disk_seat(bus);
                 let used = heavy_used.get(&key).copied().unwrap_or(0);
-                slots.filter(|slots| used >= *slots).map(|slots| {
-                    disk_wait_words(
-                        &bus.hostname,
-                        used,
-                        slots,
-                        group.as_deref(),
-                        bus.load.map(|l| l.io_pct),
-                    )
-                })
+                slots
+                    .filter(|slots| used >= *slots)
+                    .map(|slots| disk_wait_words(&bus.hostname, used, slots, group.as_deref()))
             });
             let config = self.config();
             let declared = config
@@ -3010,7 +3028,18 @@ impl Coordinator {
     }
 
     fn pressure_held(&self, load: Option<&BusLoad>, threads: Option<u32>) -> Option<String> {
-        load.and_then(|load| self.config().fleet.holds_back(load, threads))
+        let config = self.config();
+        let limit = config.fleet.max_io_pressure;
+        let rate_limited_up_to = limit + limit / 10;
+        let load = load.map(|load| {
+            if load.io_pct > limit && load.io_pct <= rate_limited_up_to {
+                BusLoad { io_pct: 0, ..*load }
+            } else {
+                *load
+            }
+        });
+        load.as_ref()
+            .and_then(|load| config.fleet.holds_back(load, threads))
             .map(|why| {
                 if why.starts_with("io ") {
                     format!("waits for disk ({why})")
@@ -3031,13 +3060,19 @@ impl Coordinator {
                 let slots = config.disk_groups.get(&group).map(|g| g.disk_slots);
                 (format!("group {group}"), slots, Some(group))
             }
-            None => (bus.id.clone(), declared.and_then(|n| n.disk_slots), None),
+            None => {
+                let calm_cap = bus.load.map_or(0, |load| {
+                    let idle = 100 - u64::from(load.cpu_busy_pct.unwrap_or(load.cpu_pct).min(100));
+                    (bus.total.nano_cpus / 1_000_000_000 * idle / 400) as u32
+                });
+                let slots = declared.and_then(|n| n.disk_slots);
+                (bus.id.clone(), slots.map(|slots| slots.max(calm_cap)), None)
+            }
         }
     }
 
-    fn is_heavy(&self, passenger: &PassengerStatus) -> bool {
-        passenger
-            .request
+    fn is_heavy(&self, request: &PassengerRequest) -> bool {
+        request
             .profile
             .as_deref()
             .and_then(|name| self.config().profile(name).ok())
@@ -3055,7 +3090,7 @@ impl Coordinator {
             else {
                 continue;
             };
-            if self.is_heavy(passenger) {
+            if self.is_heavy(&passenger.request) {
                 *used.entry(self.disk_seat(bus).0).or_insert(0) += 1;
             }
         }
@@ -5393,7 +5428,7 @@ impl Coordinator {
             let ends_at = ends(&passenger);
             let disk = passenger.request.disk_bytes;
             let disk_short = |n: &Bus| disk.zip(n.disk_free).filter(|(d, free)| d > free);
-            let heavy = self.is_heavy(&passenger);
+            let heavy = self.is_heavy(&passenger.request);
             let disk_wait = |n: &Bus| -> Option<String> {
                 if !heavy {
                     return None;
@@ -5405,7 +5440,6 @@ impl Coordinator {
                         used,
                         slots,
                         n.disk_group.as_deref(),
-                        n.load.map(|l| l.io_pct),
                     )),
                     _ if n.awaiting_reading => Some(format!(
                         "waits for disk on {} (no load reading since its last heavy passenger started)",
@@ -6220,19 +6254,10 @@ fn unreported_wait_words(
     })
 }
 
-fn disk_wait_words(
-    bus: &str,
-    used: u32,
-    slots: u32,
-    group: Option<&str>,
-    io_pct: Option<u32>,
-) -> String {
+fn disk_wait_words(bus: &str, used: u32, slots: u32, group: Option<&str>) -> String {
     let mut words = format!("waits for disk on {bus} ({used}/{slots} heavy");
     if let Some(group) = group {
         words.push_str(&format!(", disk group {group}"));
-    }
-    if let Some(io) = io_pct {
-        words.push_str(&format!(", io pressure {io}%"));
     }
     words.push(')');
     words
@@ -6355,6 +6380,7 @@ fn bus_fit(
     queues: &BTreeMap<String, Queue>,
     queue: &str,
     lacks: Option<&'static str>,
+    held: Option<String>,
 ) -> BusFit {
     let asked = asked_labels(queues, queue, &request.requires);
     let mut blockers = Vec::new();
@@ -6429,6 +6455,9 @@ fn bus_fit(
             "{} is a control bus and takes no passengers",
             bus.hostname
         ));
+    }
+    if blockers.is_empty() && remarks.is_empty() {
+        remarks.extend(held);
     }
     let score = (blockers.is_empty() && remarks.is_empty()).then(|| {
         let left = ResourceRequest {
