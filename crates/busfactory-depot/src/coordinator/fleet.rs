@@ -122,13 +122,15 @@ fn waited(db: &rusqlite::Connection, now: u64, day: u64) -> Result<Waited, Depot
             };
             let sample = if let Some(started) = leg.started {
                 wait(started, false)
-            } else if !leg.current || leg.gone {
+            } else if !leg.current {
                 continue;
             } else if leg.state.parse::<PassengerState>()?.is_settled() {
                 if leg.state == "timed_out" && leg.left >= day {
                     out.expired_day += 1;
                 }
                 wait(leg.left, false)
+            } else if leg.gone {
+                continue;
             } else {
                 out.still_waiting += 1;
                 wait(now, true)
