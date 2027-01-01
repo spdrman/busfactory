@@ -31,7 +31,7 @@ pub fn suggested(anon_p95: u64) -> u64 {
     ((anon_p95 as f64 * SUGGEST_MARGIN).ceil() as u64).div_ceil(ROUND) * ROUND
 }
 
-fn p95(peaks: &[u64]) -> Option<u64> {
+pub fn p95(peaks: &[u64]) -> Option<u64> {
     let mut sorted = peaks.to_vec();
     sorted.sort_unstable();
     (!sorted.is_empty()).then(|| percentile(&sorted, 95))
@@ -41,7 +41,11 @@ fn cores(millicores: u64) -> String {
     (millicores as f64 / 1000.0).to_string()
 }
 
-pub fn ask_line(class_peaks: &[u64], asked_memory_bytes: u64) -> Option<String> {
+pub fn ask_line(
+    class_peaks: &[u64],
+    _risky_floor: Option<u64>,
+    asked_memory_bytes: u64,
+) -> Option<String> {
     let class = p95(class_peaks).filter(|_| class_peaks.len() >= MIN_JUDGED)?;
     (asked_memory_bytes > OVER_FACTOR * class).then(|| {
         format!(
@@ -53,7 +57,12 @@ pub fn ask_line(class_peaks: &[u64], asked_memory_bytes: u64) -> Option<String> 
 }
 
 impl Estimate {
-    pub fn of(request: &PassengerRequest, trip: &TripStatus, class_peaks: &[u64]) -> Option<Self> {
+    pub fn of(
+        request: &PassengerRequest,
+        trip: &TripStatus,
+        class_peaks: &[u64],
+        _risky_floor: Option<u64>,
+    ) -> Option<Self> {
         if trip.peak_anon_bytes.is_none() && trip.peak_memory_bytes.is_none() {
             return None;
         }
@@ -124,6 +133,7 @@ pub struct EstimateSample {
     pub class: Option<String>,
     pub submitter: Option<String>,
     pub asked_cpu_millicores: u64,
+    pub risky: bool,
     pub seat: SeatReservationSample,
 }
 

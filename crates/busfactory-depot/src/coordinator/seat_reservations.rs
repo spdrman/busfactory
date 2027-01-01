@@ -85,6 +85,7 @@ impl Coordinator {
                 class: request.class.clone(),
                 submitter: request.submitter.clone(),
                 asked_cpu_millicores: request.resources.nano_cpus / 1_000_000,
+                risky: false,
                 seat,
             });
         }

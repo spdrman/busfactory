@@ -1772,6 +1772,14 @@ fn describe(passenger: &PassengerStatus) {
     }
 }
 
+pub fn estimate_note(_passenger: &PassengerStatus) -> Option<String> {
+    None
+}
+
+pub fn submit_note(_reply: &SubmitResponse) -> Option<String> {
+    None
+}
+
 pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut lines = Vec::new();
     let mut say = |line: &str| lines.push(line.to_string());

@@ -49,6 +49,7 @@ fn the_estimate_of_a_finished_passenger_holds_asked_measured_and_suggested_1027(
         &request(10 * GIB, 4_000_000_000),
         &trip(Some(1500 * MIB), Some(9 * GIB), Some(9_000_000), 10_000),
         &class,
+        None,
     )
     .expect("a finished passenger with a measured peak has an estimate");
     assert_eq!(estimate.asked_memory_bytes, 10 * GIB);
@@ -67,6 +68,7 @@ fn the_suggestion_is_the_class_anon_p95_plus_a_quarter_rounded_up_1027() {
         &request(10 * GIB, 1_000_000_000),
         &trip(Some(1500 * MIB), None, None, 10_000),
         &class,
+        None,
     )
     .unwrap();
     let wanted = estimate.suggested_memory_bytes.unwrap();
@@ -88,6 +90,7 @@ fn an_ask_within_twice_the_p95_is_not_flagged_1027() {
         &request(3 * GIB, 1_000_000_000),
         &trip(Some(1500 * MIB), None, None, 10_000),
         &class,
+        None,
     )
     .unwrap();
     assert!(!estimate.over_asked);
@@ -99,7 +102,8 @@ fn a_passenger_with_no_measurement_has_no_estimate_1027() {
     assert!(Estimate::of(
         &request(GIB, 1_000_000_000),
         &trip(None, None, None, 10_000),
-        &[]
+        &[],
+        None,
     )
     .is_none());
 }
@@ -111,6 +115,7 @@ fn the_line_names_every_number_and_says_peak_memory_includes_cache_1027() {
         &request(10 * GIB, 4_000_000_000),
         &trip(Some(1500 * MIB), Some(9 * GIB), Some(9_000_000), 10_000),
         &class,
+        None,
     )
     .unwrap();
     let line = estimate.line();
@@ -120,7 +125,7 @@ fn the_line_names_every_number_and_says_peak_memory_includes_cache_1027() {
         "4 cpu",
         "peak_anon 1500MiB",
         "peak_memory 9GiB (includes cache)",
-        "cpu used 0.90",
+        "cpu used 0.90 of 4",
         "suggest",
     ] {
         assert!(line.contains(part), "{part} is missing from {line}");
@@ -139,6 +144,7 @@ fn sample(
         class: class.map(Into::into),
         submitter: submitter.map(Into::into),
         asked_cpu_millicores: 4000,
+        risky: false,
         seat: SeatReservationSample {
             key: format!("{profile}|{class:?}"),
             profile: Some(profile.into()),
@@ -256,4 +262,113 @@ fn an_estimates_reply_with_fields_this_client_does_not_know_still_reads_1027() {
     let read: busfactory_depot_core::estimates::EstimatesReport =
         serde_json::from_value(reply).unwrap();
     assert_eq!(read.days, 7);
+}
+
+fn nineteen_at(anon_mib: u64) -> Vec<u64> {
+    vec![anon_mib * MIB; 19]
+}
+
+#[test]
+fn the_suggestion_never_falls_below_a_size_that_was_killed_1027() {
+    let class = nineteen_at(1500);
+    let plain = Estimate::of(
+        &request(10 * GIB, 1_000_000_000),
+        &trip(Some(1500 * MIB), None, None, 10_000),
+        &class,
+        None,
+    )
+    .unwrap();
+    assert_eq!(plain.suggested_memory_bytes, Some(1920 * MIB));
+    let killed = Estimate::of(
+        &request(10 * GIB, 1_000_000_000),
+        &trip(Some(1500 * MIB), None, None, 10_000),
+        &class,
+        Some(2 * GIB),
+    )
+    .unwrap();
+    let wanted = killed.suggested_memory_bytes.unwrap();
+    assert!(wanted > 2 * GIB, "a 2GiB run was killed, so not {wanted}");
+}
+
+#[test]
+fn a_passenger_that_was_itself_killed_is_not_told_it_over_asked_1027() {
+    let class = nineteen_at(500);
+    let fair = Estimate::of(
+        &request(2 * GIB, 1_000_000_000),
+        &trip(Some(500 * MIB), None, None, 10_000),
+        &class,
+        None,
+    )
+    .unwrap();
+    assert!(fair.over_asked, "2GiB against a 500MiB P95 is an over-ask");
+    let killed = Estimate::of(
+        &request(2 * GIB, 1_000_000_000),
+        &trip(Some(500 * MIB), None, None, 10_000),
+        &class,
+        Some(2 * GIB),
+    )
+    .unwrap();
+    assert!(!killed.over_asked);
+    assert!(killed.suggested_memory_bytes.unwrap() > 2 * GIB);
+}
+
+#[test]
+fn fewer_than_five_runs_give_no_suggestion_and_say_so_1027() {
+    for class in [peaks(&[1000, 1100, 1200, 1300]), Vec::new()] {
+        let estimate = Estimate::of(
+            &request(10 * GIB, 1_000_000_000),
+            &trip(Some(1500 * MIB), Some(9 * GIB), None, 10_000),
+            &class,
+            None,
+        )
+        .unwrap();
+        assert_eq!(estimate.suggested_memory_bytes, None, "{class:?}");
+        assert!(!estimate.over_asked);
+        assert!(
+            estimate.line().contains("not enough runs yet"),
+            "{}",
+            estimate.line()
+        );
+    }
+}
+
+#[test]
+fn a_passenger_that_asked_for_no_cpu_reads_n_a_not_of_zero_1027() {
+    let estimate = Estimate::of(
+        &request(10 * GIB, 0),
+        &trip(Some(1500 * MIB), None, Some(9_000_000), 10_000),
+        &peaks(&[1000, 1100, 1200, 1300, 1400]),
+        None,
+    )
+    .unwrap();
+    let line = estimate.line();
+    assert!(line.contains("of n/a") && !line.contains("of 0"), "{line}");
+}
+
+fn killed_sample(ask: u64) -> EstimateSample {
+    let mut killed = sample("unit-test", Some("a"), Some("alice"), ask, ask);
+    killed.risky = true;
+    killed
+}
+
+#[test]
+fn killed_runs_are_not_over_asks_and_lift_the_row_suggestion_1027() {
+    let mut samples: Vec<EstimateSample> = (0..10)
+        .map(|_| sample("unit-test", Some("a"), Some("alice"), 10 * GIB, GIB))
+        .collect();
+    samples.push(killed_sample(3 * GIB));
+    let report = summarize(&samples, 7, 1000, 30);
+    assert_eq!(
+        (report.passengers, report.judged, report.over_asked),
+        (11, 10, 10)
+    );
+    let row = &report.rows[0];
+    assert!(row.suggested_memory_bytes.unwrap() > 3 * GIB, "{row:?}");
+}
+
+#[test]
+fn the_report_text_does_not_claim_killed_runs_are_ignored_1027() {
+    let lines = summarize(&mixed(), 7, 1000, 30).render().join("\n");
+    assert!(!lines.contains("is not used here"), "{lines}");
+    assert!(lines.contains("killed"), "{lines}");
 }

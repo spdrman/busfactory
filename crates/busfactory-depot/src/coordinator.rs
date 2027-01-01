@@ -1758,7 +1758,11 @@ impl Coordinator {
         self.config().admit_to_queue(&queue, &who.name, request)?;
         let hint = [
             hint_from(&peaks, &starved, request),
-            busfactory_depot_core::estimates::ask_line(&peaks, request.resources.memory_bytes),
+            busfactory_depot_core::estimates::ask_line(
+                &peaks,
+                None,
+                request.resources.memory_bytes,
+            ),
         ]
         .into_iter()
         .flatten()
@@ -2055,7 +2059,7 @@ impl Coordinator {
         } else {
             let (peaks, _) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
-            status.estimate = Estimate::of(&status.request, &status.trip, &peaks);
+            status.estimate = Estimate::of(&status.request, &status.trip, &peaks, None);
         }
         if matches!(
             status.state,

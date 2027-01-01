@@ -3,10 +3,12 @@ mod rig;
 
 use busfactory_depot::cli;
 use busfactory_depot::commands::describe_lines;
+use busfactory_depot::commands::{estimate_note, submit_note};
 use busfactory_depot::doctor::examine;
 use busfactory_depot::fleet_report;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::report::Termination;
 use busfactory_depot_core::{ErrorCode, PassengerRequest, PassengerState, TicketId};
 use rig::{operator, request, rig, rig_with, Rig, GIB};
 use rusqlite::Connection;
@@ -115,7 +117,8 @@ async fn the_submitter_is_recorded_on_the_passenger_and_named_in_the_report_1027
     ten(&rig, 3 * GIB, Some("bob"), "b").await;
     let last = done(&rig, wanted("c", GIB, Some("carol")), 500 * MIB).await;
     let status = rig.coordinator.status(&operator(), last).unwrap();
-    assert_eq!(status.request.submitter.as_deref(), Some("carol"));
+    assert_eq!(status.submitter.as_deref(), Some("carol"));
+    assert_eq!(status.request.submitter, None);
     let report = rig.coordinator.estimates(&operator(), 7).unwrap();
     assert_eq!(report.passengers, 21);
     assert_eq!(report.worst.len(), 1, "{:?}", report.worst);
@@ -237,4 +240,188 @@ fn estimates_and_submitter_parse_1027() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+async fn killed(rig: &Rig, ask: u64, tag: &str) -> TicketId {
+    let a = rig.start(wanted(tag, ask, None)).await;
+    rig.clock.advance(10_000);
+    let mut report = a.exited(rig, 137);
+    report.oom_killed = true;
+    report.peak_memory_bytes = Some(ask);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+    a.passenger
+}
+
+async fn starved(rig: &Rig, ask: u64, tag: &str) -> TicketId {
+    let a = rig.start(wanted(tag, ask, None)).await;
+    rig.clock.advance(10_000);
+    let mut report = a.exited(rig, 0);
+    report.termination = Termination::MemoryStarved;
+    report.memory_stall_percent = Some(60);
+    report.peak_memory_bytes = Some(ask);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 0).await;
+    a.passenger
+}
+
+#[tokio::test]
+async fn a_killed_run_in_the_window_lifts_every_suggestion_and_is_no_over_ask_1027() {
+    let rig = rig().await;
+    let mut first = None;
+    for i in 0..19 {
+        let id = done(&rig, wanted(&format!("n{i}"), 2 * GIB, None), 500 * MIB).await;
+        first.get_or_insert(id);
+    }
+    let dead = killed(&rig, 2 * GIB, "dead").await;
+    let own = rig
+        .coordinator
+        .status(&operator(), dead)
+        .unwrap()
+        .estimate
+        .unwrap();
+    assert!(!own.over_asked, "{own:?}");
+    assert!(own.suggested_memory_bytes.unwrap() > 2 * GIB, "{own:?}");
+    let other = rig
+        .coordinator
+        .status(&operator(), first.unwrap())
+        .unwrap()
+        .estimate
+        .unwrap();
+    assert!(other.suggested_memory_bytes.unwrap() > 2 * GIB, "{other:?}");
+}
+
+#[tokio::test]
+async fn a_starved_run_means_no_over_ask_and_no_usually_needs_in_the_hint_1027() {
+    let rig = rig().await;
+    ten(&rig, 10 * GIB, None, "a").await;
+    let slow = starved(&rig, 10 * GIB, "slow").await;
+    let own = rig
+        .coordinator
+        .status(&operator(), slow)
+        .unwrap()
+        .estimate
+        .unwrap();
+    assert!(!own.over_asked, "{own:?}");
+    let reply = rig
+        .client()
+        .submit(&wanted("next", 10 * GIB, None))
+        .await
+        .unwrap();
+    let hint = reply.hint.expect("a hint");
+    assert!(hint.contains("starved"), "{hint}");
+    assert!(!hint.contains("usually needs"), "{hint}");
+}
+
+#[tokio::test]
+async fn the_report_leaves_killed_runs_out_of_the_over_ask_count_1027() {
+    let rig = rig().await;
+    ten(&rig, 10 * GIB, Some("alice"), "a").await;
+    killed(&rig, 3 * GIB, "dead").await;
+    let report = rig.coordinator.estimates(&operator(), 7).unwrap();
+    assert_eq!(
+        (report.passengers, report.judged, report.over_asked),
+        (11, 10, 10)
+    );
+}
+
+#[tokio::test]
+async fn the_submitter_is_a_status_field_and_never_in_the_stored_or_served_request_1027() {
+    let rig = rig().await;
+    let id = done(&rig, wanted("s", GIB, Some("alice")), 500 * MIB).await;
+    let journal = rig
+        .coordinator
+        .config()
+        .server
+        .state_dir
+        .join("journal.sqlite");
+    let stored: String = Connection::open(journal)
+        .unwrap()
+        .query_row(
+            "SELECT request FROM passengers WHERE id = ?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!stored.contains("submitter"), "{stored}");
+    let page = rig
+        .coordinator
+        .list(&operator(), &Default::default())
+        .unwrap();
+    let json = serde_json::to_value(&page).unwrap();
+    let passenger = &json["passengers"][0];
+    assert_eq!(passenger["submitter"], "alice");
+    let rc1_keys = [
+        "argv",
+        "cwd",
+        "image",
+        "resources",
+        "reserve_memory_bytes",
+        "platform",
+        "queue_timeout_seconds",
+        "execution_timeout_seconds",
+        "pids_limit",
+        "env",
+        "parcels",
+        "idempotency_key",
+        "luggage",
+        "extra_luggage",
+        "profile",
+        "project",
+        "driver",
+        "priority",
+        "disk_bytes",
+        "requires",
+        "gpus",
+        "retries",
+        "retry_on_timeout",
+        "cache_key",
+        "pr",
+        "repo",
+        "cache_reset",
+        "class",
+        "queue",
+        "alternatives",
+    ];
+    for key in passenger["request"].as_object().unwrap().keys() {
+        assert!(
+            rc1_keys.contains(&key.as_str()),
+            "an rc1 client cannot read {key}"
+        );
+    }
+    let again = rig
+        .client()
+        .submit(&wanted("s", GIB, Some("alice")))
+        .await
+        .unwrap();
+    assert!(again.deduplicated);
+}
+
+#[tokio::test]
+async fn the_run_finish_line_and_the_submit_note_read_as_one_depot_line_each_1027() {
+    let rig = rig().await;
+    let last = ten(&rig, 10 * GIB, None, "a").await;
+    let status = rig.coordinator.status(&operator(), last).unwrap();
+    let note = estimate_note(&status).expect("a finished passenger has a note");
+    assert!(note.starts_with("depot: estimate: asked 10GiB"), "{note}");
+    assert!(
+        note.contains("(includes cache)") && !note.contains('\n'),
+        "{note}"
+    );
+    let reply = rig
+        .client()
+        .submit(&wanted("next", 10 * GIB, None))
+        .await
+        .unwrap();
+    let said = submit_note(&reply).expect("a note at submit");
+    assert!(
+        said.starts_with("depot: ") && said.contains("you asked 10GiB"),
+        "{said}"
+    );
+    let quiet = rig
+        .client()
+        .submit(&wanted("fine", 3 * GIB, None))
+        .await
+        .unwrap();
+    assert!(submit_note(&quiet).is_none_or(|n| !n.contains("usually needs")));
 }
