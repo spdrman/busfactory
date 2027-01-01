@@ -71,6 +71,7 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | every depot command fails to find the coordinator or its token | `client` | busfactory depot config set client.url <coordinator url>, and client.token_file <path> |
 | the coordinator does not answer | `coordinator` | busfactory depot serve on the coordinator's host, or busfactory depot config set client.url <url> if it moved |
 | the coordinator moved and clients still use the old address | `discovery` | busfactory doctor --depot --fix discovery, or busfactory depot config set client.url <published url> |
+| more than a set share of recent passengers asked for over twice the memory they used | `over-ask` | busfactory depot estimates names who; ask for less, or give the profile a smaller reserve_memory |
 | passengers wait so long they time out in the queue | `queue` | busfactory depot queue, then add a bus or raise limits.queue_timeout_seconds |
 | a passenger sits in submitted, starting or collecting | `stuck` | busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger> |
 | a container is still running after its passenger was removed | `leftover` | ssh <bus> docker rm -f <container> |
@@ -113,6 +114,12 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache | `cache-no-engine` | set [fleet.bus_engines] <bus> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason "bus engine for <bus>", since a reload keeps fleet.bus_engines as it was |
 | exited task containers of finished trips sit on a bus and cleanup.reap is report | `reapable` | run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = "on" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself |
 <!-- doctor-checks:end -->
+
+## How well passengers estimate
+
+When a passenger finishes, `depot run` and `depot status` print one line: what it asked for, its `peak_anon`, its `peak_memory` (labelled as including cache, so it climbs to the limit and says nothing about need), the cpu asked against the cpu used, and a suggested size (the anon P95 of its class plus 25%, rounded up to 64MiB). At submit the coordinator adds `this profile usually needs about N; you asked M` to the hint when the ask is over twice the class's anon P95 (five or more measured runs), and the client prints it on stderr. The status line and the submit hint read the last 20 runs of the same principal and class (no day window), while `depot estimates` and `depot report` read every principal's finished passengers over the window (an operator sees all, anybody else their own), so the two can disagree. A run killed for memory or starved never counts as an over-ask, and the suggestion is never below the ask of such a run in the window; with fewer than five measured runs the line says "not enough runs yet". Nothing is clamped: the coordinator never changes an ask. `--submitter` travels in the submit body but is kept in its own journal table and shown as `submitter` on the passenger's status, never inside its `request`, so older clients still read every status. It has no default: a passenger without one reads `-`, and a default from the git repo or worktree label waits for #995 and the repo column.
+
+`busfactory depot estimates [--days N]` groups finished passengers by profile, class and submitter, flags asks over twice the anon P95 and lists the worst; `depot report` carries the same section. `--submitter NAME` on `run` and `submit` is recorded in the passenger's request in the journal, so the report can name who over-asks (the principal alone is shared). `doctor --depot` warns (`over-ask`) when more than `fleet.over_ask_warn_percent` (default 30) of the measured passengers in the window asked over twice their class's anon P95.
 
 ## Slow passes
 

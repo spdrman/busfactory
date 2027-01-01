@@ -662,6 +662,17 @@ impl DepotClient for HttpClient {
         .await
     }
 
+    async fn estimates(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_depot_core::estimates::EstimatesReport, DepotError> {
+        Self::json(
+            self.call(Method::GET, &["estimates"])
+                .query(&[("days", days)]),
+        )
+        .await
+    }
+
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
         Self::json(self.call(
             Method::GET,

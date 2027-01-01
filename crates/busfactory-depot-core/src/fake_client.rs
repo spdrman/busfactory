@@ -146,6 +146,14 @@ impl FakeClient {
         self.lock().buses = buses;
     }
 
+    pub fn set_estimate(
+        &self,
+        passenger: TicketId,
+        estimate: crate::estimates::Estimate,
+    ) -> Result<(), DepotError> {
+        self.change(passenger, |j, _| j.status.estimate = Some(estimate))
+    }
+
     /// Moves a passenger along the transition table; a move the table forbids is an error.
     pub fn set_state(
         &self,
@@ -330,6 +338,8 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    estimate: None,
+                    submitter: None,
                     queue: request.queue.clone(),
                 },
                 logs: Vec::new(),
