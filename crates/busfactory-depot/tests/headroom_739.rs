@@ -144,6 +144,8 @@ async fn issue_739_the_probe_report_carries_the_available_memory_to_the_coordina
         mem_available_bytes: Some(10 * GIB),
         disk_free_bytes: None,
         disk_total_bytes: None,
+        host_disk_free_bytes: None,
+        host_disk_total_bytes: None,
         gpu: None,
         hardware: None,
         io_top: None,

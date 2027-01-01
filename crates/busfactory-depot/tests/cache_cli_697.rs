@@ -56,7 +56,7 @@ fn run(fake: &FakeClient, args: &[&str]) -> u8 {
 
 #[test]
 fn the_lines_name_the_key_pull_request_state_generation_and_each_copy_697() {
-    let lines = cache_lines(&status()).join("\n");
+    let lines = cache_lines(&status(), None).join("\n");
     assert!(
         lines.contains("pr-42") && lines.contains("PR #42") && lines.contains("dirty"),
         "{lines}"
@@ -100,7 +100,7 @@ fn an_empty_fleet_says_so_697() {
         keys: Vec::new(),
         ..status()
     };
-    assert_eq!(cache_lines(&empty), ["no cache keys"]);
+    assert_eq!(cache_lines(&empty, None), ["no cache keys"]);
 }
 
 #[test]

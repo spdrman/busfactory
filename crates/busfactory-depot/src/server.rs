@@ -327,6 +327,12 @@ impl Api {
         if let Some((free, total)) = report.disk_free_bytes.zip(report.disk_total_bytes) {
             self.coordinator.report_disk(bus, free, total);
         }
+        if let Some((free, total)) = report
+            .host_disk_free_bytes
+            .zip(report.host_disk_total_bytes)
+        {
+            self.coordinator.report_host_disk(bus, free, total);
+        }
         if let Some(bytes) = report.mem_available_bytes {
             self.coordinator.report_memory_available(bus, bytes);
         }

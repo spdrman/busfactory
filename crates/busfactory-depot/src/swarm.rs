@@ -43,6 +43,13 @@ const KEEP_VOLUME_PREFIX: &str = "depot-keep-";
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "depot.service";
 
+#[derive(Clone)]
+struct WorkVolume {
+    volume: String,
+    bus_ids: Vec<String>,
+    mounted: bool,
+}
+
 pub struct SwarmDriver {
     /// `None` takes `DOCKER_HOST`, the docker context or the local socket.
     host: Option<String>,
@@ -51,7 +58,7 @@ pub struct SwarmDriver {
     node_label: (String, String),
     docker: OnceCell<Docker>,
     doubtful: Mutex<HashMap<String, Vec<String>>>,
-    work_volumes: Mutex<HashMap<String, (String, Vec<String>, bool)>>,
+    work_volumes: Mutex<HashMap<String, WorkVolume>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
     engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     engineless_warned: Mutex<HashSet<String>>,
@@ -1256,7 +1263,12 @@ impl SwarmDriver {
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
             .cloned();
-        let Some((volume, bus_ids, mounted)) = pending else {
+        let Some(WorkVolume {
+            volume,
+            bus_ids,
+            mounted,
+        }) = pending
+        else {
             return Ok(());
         };
         let hostnames: HashMap<String, String> = self
@@ -2465,7 +2477,7 @@ impl Driver for SwarmDriver {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .values()
-                .map(|(volume, _, _)| volume.clone())
+                .map(|work| work.volume.clone())
                 .collect();
             let ours = |labels: &HashMap<String, String>| {
                 labels.get(LABEL_MANAGED).is_some_and(|v| v == "true")
@@ -2494,7 +2506,11 @@ impl Driver for SwarmDriver {
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(
                             format!("{WORK_VOLUME_PREFIX}{trip}@{hostname}"),
-                            (volume, vec![hostname.clone()], true),
+                            WorkVolume {
+                                volume,
+                                bus_ids: vec![hostname.clone()],
+                                mounted: true,
+                            },
                         );
                 }
             }
@@ -2609,7 +2625,14 @@ impl Driver for SwarmDriver {
                 self.work_volumes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(name.to_string(), (volume, bus_ids, mounted));
+                    .insert(
+                        name.to_string(),
+                        WorkVolume {
+                            volume,
+                            bus_ids,
+                            mounted,
+                        },
+                    );
             }
             let ready = self.ready_buses().await?;
             let away: Vec<String> = tasks

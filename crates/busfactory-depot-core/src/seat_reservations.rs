@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::resources::format_bytes;
+use crate::stats::percentile;
 
 pub const MIN_SAMPLES: usize = 10;
 pub const SUGGEST_MARGIN: f64 = 1.25;
@@ -47,10 +48,6 @@ pub struct SeatReservationReport {
     pub observed_at_ms: u64,
     pub passengers: u32,
     pub classes: Vec<ClassSeatReservation>,
-}
-
-pub fn percentile(sorted: &[u64], percent: usize) -> u64 {
-    sorted[(sorted.len() * percent).div_ceil(100).max(1) - 1]
 }
 
 fn distribution(mut values: Vec<u64>) -> Option<Distribution> {

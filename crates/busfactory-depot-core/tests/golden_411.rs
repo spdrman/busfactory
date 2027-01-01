@@ -103,6 +103,7 @@ fn status() -> PassengerStatus {
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
+            last_borrower_at_ms: None,
             outcome: Some(PassengerOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),

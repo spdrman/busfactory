@@ -85,6 +85,7 @@ while [ $# -gt 1 ]; do
       echo "$kind $name $target" >> "$d/new";;
     --mount-add)
       dst=${value##*dst=}
+      dst=${dst%%,*}
       grep -q "^mount $dst$" "$d/new" && fail "duplicate mount point: $dst"
       echo "mount $dst" >> "$d/new";;
     *) fail "unknown flag $flag";;
