@@ -348,6 +348,12 @@ fn disk_floor_checks(config: &DepotConfig, buses: &[BusInfo]) -> Vec<Check> {
                         limits.disk_floor_percent,
                         limits.floor_bytes(disk.total.unwrap_or(0)),
                     )
+                    .or_else(|| {
+                        disk.host_below_floor(
+                            limits.disk_floor_percent,
+                            limits.floor_bytes(disk.host_total.unwrap_or(0)),
+                        )
+                    })
                     .map(|why| check("disk floor", Verdict::Warn, format!("{} is held: {why}", w.hostname))),
                 None => Some(check(
                     "disk floor",
@@ -2891,6 +2897,28 @@ mod tests {
             checks[0].detail.contains("free-space floor"),
             "{}",
             checks[0].detail
+        );
+    }
+
+    #[test]
+    fn a_host_volume_under_the_floor_is_a_warning_with_the_numbers_943() {
+        let disk = serde_json::json!({
+            "reserved": 0,
+            "free": 400u64 << 30,
+            "total": 1000u64 << 30,
+            "host_free": 2u64 << 30,
+            "host_total": 926u64 << 30,
+        });
+        let held = BusInfo {
+            disk: Some(serde_json::from_value(disk).unwrap()),
+            ..bus(true, &[])
+        };
+        let checks = disk_floor_checks(&DepotConfig::default(), &[held]);
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.verdict == Verdict::Warn && c.detail.contains("host volume")),
+            "{checks:?}"
         );
     }
 

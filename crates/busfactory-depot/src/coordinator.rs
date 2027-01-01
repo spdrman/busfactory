@@ -126,6 +126,7 @@ pub struct Coordinator {
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
     disks: Mutex<HashMap<String, (u64, u64, u64)>>,
+    host_disks: Mutex<HashMap<String, (u64, u64, u64)>>,
     load_history: Mutex<busfactory_depot_core::seats::LoadHistory>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
@@ -566,6 +567,7 @@ impl Coordinator {
             pulls: Mutex::default(),
             loads: Mutex::default(),
             disks: Mutex::default(),
+            host_disks: Mutex::default(),
             load_history: Mutex::default(),
             hold_log: Default::default(),
             mem_available: Mutex::default(),
@@ -2539,10 +2541,15 @@ impl Coordinator {
     fn floor_hold(&self, bus: &BusInfo) -> Option<String> {
         let limits = &self.config().limits;
         let disk = bus.disk?;
-        let mut why = disk.below_floor(
+        let Some(mut why) = disk.below_floor(
             limits.disk_floor_percent,
             limits.floor_bytes(disk.total.unwrap_or(0)),
-        )?;
+        ) else {
+            return disk.host_below_floor(
+                limits.disk_floor_percent,
+                limits.floor_bytes(disk.host_total.unwrap_or(0)),
+            );
+        };
         if let Some(cache) = bus.disk_cache_bytes {
             why.push_str(&format!(
                 ", {} of it held by saved build caches",
@@ -2556,6 +2563,7 @@ impl Coordinator {
         let config = self.config();
         let now = self.clock.now_ms();
         let reports = lock(&self.disks).clone();
+        let host_reports = lock(&self.host_disks).clone();
         let cached = self
             .readers
             .get()
@@ -2582,9 +2590,21 @@ impl Coordinator {
                 seen.free = Some(*free);
                 seen.total = Some(*total);
             }
+            if let Some((free, total, _)) = host_reports
+                .get(&w.id)
+                .filter(|(_, _, at)| now.saturating_sub(*at) <= LOAD_TTL_MS)
+            {
+                seen.host_free = Some(*free);
+                seen.host_total = Some(*total);
+            }
             w.disk_note = (seen.free.is_none() || seen.total.is_none())
                 .then(|| "disk not reported".to_owned());
-            if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
+            if budget.is_none()
+                && reserved == 0
+                && seen.free.is_none()
+                && seen.total.is_none()
+                && seen.host_free.is_none()
+            {
                 continue;
             }
             let disk = DiskInfo {
@@ -2682,6 +2702,10 @@ impl Coordinator {
 
     pub fn report_disk(&self, bus: &str, free: u64, total: u64) {
         lock(&self.disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
+    }
+
+    pub fn report_host_disk(&self, bus: &str, free: u64, total: u64) {
+        lock(&self.host_disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
     }
 
     pub fn report_load(&self, bus: &str, load: BusLoad) {
