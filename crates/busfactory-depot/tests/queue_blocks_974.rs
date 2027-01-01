@@ -422,3 +422,47 @@ fn list_and_status_show_the_queue_name_and_stay_as_they_were_for_the_default_que
         "{unnamed:#?}"
     );
 }
+
+#[test]
+fn two_queues_still_print_the_head_of_the_queue_with_its_scores_and_blockers_974() {
+    let mut two = reply(vec![
+        block("default", 0, Vec::new()),
+        block("bench", 100, Vec::new()),
+    ]);
+    two.head = Some(
+        serde_json::from_value(json!({
+            "queue_position": 1,
+            "buses": [
+                {"bus": "mars", "blockers": [{"kind": "cpu", "wanted_nano_cpus": 4_000_000_000u64, "free_nano_cpus": 1_000_000_000u64}]},
+                {"bus": "colima", "blockers": [], "score": {"room_permille": 500, "total_permille": 400}}
+            ]
+        }))
+        .unwrap(),
+    );
+    let lines = queue_lines(&two);
+    let head = at(&lines, "head of the queue:");
+    assert!(head > at(&lines, "queue bench"), "{lines:#?}");
+    let mars = &lines[at(&lines, "bus     mars:")];
+    assert!(mars.contains("cpu"), "{mars}");
+    let colima = &lines[at(&lines, "bus     colima:")];
+    assert!(colima.contains("score 400"), "{colima}");
+}
+
+#[test]
+fn a_bus_in_default_only_and_lent_to_nobody_prints_no_queues_and_the_rest_is_two_spaces_apart_974()
+{
+    let lines = bus_lines(&buses(vec![
+        bus_json(
+            "solo",
+            json!({"queues": [{"queue": "default", "standing": "member"}]}),
+        ),
+        bus_json(
+            "split",
+            json!({"queues": [{"queue": "bench", "standing": "member"}]}),
+        ),
+    ]));
+    let solo = lines.iter().find(|l| l.starts_with("solo")).unwrap();
+    assert!(!solo.contains("queues"), "{solo}");
+    let split = lines.iter().find(|l| l.starts_with("split")).unwrap();
+    assert!(split.contains("  queues bench"), "{split}");
+}
