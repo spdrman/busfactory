@@ -172,9 +172,10 @@ fn cache_drop_older_than_names_no_key_and_carries_the_age_principal_and_platform
 }
 
 #[test]
-fn cache_drop_dry_run_is_sent_and_a_bad_age_is_refused_945() {
+fn a_dry_run_never_reaches_the_endpoint_that_deletes_945() {
     let fake = FakeClient::default();
     fake.set_cache(status());
+    assert_eq!(run(&fake, &["cache", "drop", "pr-42", "--dry-run"]), 0);
     assert_eq!(
         run(
             &fake,
@@ -182,12 +183,49 @@ fn cache_drop_dry_run_is_sent_and_a_bad_age_is_refused_945() {
         ),
         0
     );
-    assert_eq!(
-        serde_json::to_value(&fake.dropped()[0]).unwrap()["dry_run"],
-        true
-    );
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
+}
+
+#[test]
+fn an_age_without_a_unit_is_refused_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_ne!(run(&fake, &["cache", "drop", "--older-than", "14"]), 0);
     assert_ne!(run(&fake, &["cache", "drop", "--older-than", "soon"]), 0);
-    assert_eq!(fake.dropped().len(), 1);
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
+}
+
+#[test]
+fn the_filters_of_a_bulk_drop_cannot_be_combined_with_one_key_945() {
+    let refused = |args: &[&str]| {
+        DepotCli::try_parse_from(
+            ["depot", "cache", "drop"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .is_err()
+    };
+    assert!(refused(&["pr-42", "--platform", "arm64"]));
+    assert!(refused(&["pr-42", "--principal", "local"]));
+    assert!(refused(&["pr-42", "--older-than", "7d"]));
+    assert!(refused(&["--platform", "arm64"]));
+    assert!(refused(&["--dry-run", "--forget-bus", "mars"]));
+}
+
+#[test]
+fn a_bulk_drop_that_skipped_keys_says_which_and_why_945() {
+    let done: CacheDropped = serde_json::from_value(serde_json::json!({
+        "keys": ["b"],
+        "volumes": 1,
+        "bytes": 10,
+        "skipped": ["a: could not remove v on mars: no engine"]
+    }))
+    .unwrap();
+    let line = dropped_line(&done);
+    assert!(
+        line.contains("skipped") && line.contains("a: could not remove"),
+        "{line}"
+    );
 }
 
 #[test]

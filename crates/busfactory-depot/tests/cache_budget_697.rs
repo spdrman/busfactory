@@ -735,31 +735,6 @@ async fn drop_older_than_with_nothing_that_old_answers_empty_and_removes_nothing
 }
 
 #[tokio::test]
-async fn a_dry_run_reports_what_would_go_and_removes_nothing_945() {
-    let (rig, engine) = budget_rig(|_| {}).await;
-    two_ages(&rig, &engine).await;
-    let done = rig
-        .coordinator
-        .cache_drop(
-            &person("local", false),
-            &older(7200, json!({ "dry_run": true })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(done.keys, ["old-key"]);
-    assert_eq!((done.volumes, done.bytes), (1, 5000));
-    assert_eq!(key_rows(&rig), ["new-key", "old-key"]);
-    assert_eq!(copies(&rig).len(), 2);
-    assert!(engine.removed.lock().unwrap().is_empty());
-    assert!(rig
-        .coordinator
-        .audit_since(0)
-        .unwrap()
-        .iter()
-        .all(|e| e.kind != "cache_drop"));
-}
-
-#[tokio::test]
 async fn drop_older_than_skips_a_key_a_passenger_holds_945() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "idle-key", 5000).await;
@@ -880,4 +855,113 @@ async fn a_limit_of_keys_is_counted_per_principal_945() {
     held(&rig, &engine, "a", "mine", 1000).await;
     rig.tick().await;
     assert_eq!(key_rows(&rig), ["a1", "b1", "mine"]);
+}
+
+async fn plan(rig: &Rig, body: Value) -> (reqwest::StatusCode, Value) {
+    let token = std::fs::read_to_string(
+        rig.coordinator
+            .config()
+            .server
+            .state_dir
+            .join("client.token"),
+    )
+    .unwrap();
+    let reply = rig
+        .http
+        .post(format!("{}/v1/cache/drop-plan", rig.url))
+        .bearer_auth(token.trim())
+        .header("depot-protocol", "3")
+        .body(serde_json::to_vec(&body).unwrap())
+        .send()
+        .await
+        .unwrap();
+    let status = reply.status();
+    let body = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap_or(Value::Null);
+    (status, body)
+}
+
+fn no_cache_drop_in_audit(rig: &Rig) -> bool {
+    rig.coordinator
+        .audit_since(0)
+        .unwrap()
+        .iter()
+        .all(|e| e.kind != "cache_drop")
+}
+
+#[tokio::test]
+async fn the_plan_of_an_age_drop_names_what_would_go_and_removes_nothing_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    two_ages(&rig, &engine).await;
+    let (status, body) = plan(&rig, json!({ "older_than_seconds": 7200 })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["keys"], json!(["old-key"]));
+    assert_eq!(
+        (body["volumes"].as_u64(), body["bytes"].as_u64()),
+        (Some(1), Some(5000))
+    );
+    assert_eq!(key_rows(&rig), ["new-key", "old-key"]);
+    assert_eq!(copies(&rig).len(), 2);
+    assert!(engine.removed.lock().unwrap().is_empty());
+    assert!(no_cache_drop_in_audit(&rig));
+}
+
+#[tokio::test]
+async fn the_plan_of_one_named_key_removes_nothing_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    two_ages(&rig, &engine).await;
+    let (status, body) = plan(&rig, json!({ "key": "old-key" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["keys"], json!(["old-key"]));
+    assert_eq!(body["volumes"], 1);
+    assert_eq!(key_rows(&rig), ["new-key", "old-key"]);
+    assert!(engine.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_plan_of_a_named_key_a_passenger_holds_is_refused_like_the_drop_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let _busy = started(&rig, &engine, "one", "busy-key", json!({})).await;
+    let (status, body) = plan(&rig, json!({ "key": "busy-key" })).await;
+    assert_eq!(status, 409, "{body}");
+    let real = rig
+        .coordinator
+        .cache_drop(
+            &person("local", false),
+            &serde_json::from_value(json!({ "key": "busy-key" })).unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(real.code, ErrorCode::InvalidState);
+}
+
+#[tokio::test]
+async fn the_plan_of_a_merged_drop_counts_the_passengers_it_would_cancel_and_cancels_none_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let busy = started(&rig, &engine, "one", "busy-key", json!({})).await;
+    let before = rig.state(busy.passenger);
+    let (status, body) = plan(&rig, json!({ "key": "busy-key", "reason": "merged" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["passengers_cancelled"], 1);
+    assert_eq!(rig.state(busy.passenger), before);
+    assert_eq!(key_rows(&rig), ["busy-key"]);
+}
+
+#[tokio::test]
+async fn an_age_drop_goes_on_past_a_key_whose_copy_cannot_be_removed_and_names_it_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "a-held", 5000).await;
+    plant(&rig, "local", "amd64", "z-bare");
+    engine.failing.store(true, Ordering::SeqCst);
+    rig.clock.advance(DAY);
+    let done = rig
+        .coordinator
+        .cache_drop(&person("local", false), &older(3600, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(done.keys, ["z-bare"]);
+    let sent = serde_json::to_value(&done).unwrap();
+    let skipped = sent["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{sent}");
+    assert!(skipped[0].as_str().unwrap().contains("a-held"), "{sent}");
+    assert_eq!(key_rows(&rig), ["a-held"]);
 }
