@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::bootstrap::word;
 use async_trait::async_trait;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::outcome::exit;
@@ -105,6 +106,7 @@ pub fn gib(bytes: u64) -> String {
 }
 
 struct Reference<'a> {
+    host: Option<&'a str>,
     digest: Option<&'a str>,
     repo: &'a str,
     tag: Option<&'a str>,
@@ -115,24 +117,32 @@ fn reference(text: &str) -> Reference<'_> {
         Some((name, digest)) => (name, Some(digest)),
         None => (text, None),
     };
-    let path = match name.split_once('/') {
-        Some((host, rest)) if host.contains(['.', ':']) || host == "localhost" => rest,
-        _ => name,
+    let (host, path) = match name.split_once('/') {
+        Some((host, rest)) if host.contains(['.', ':']) || host == "localhost" => {
+            (Some(host), rest)
+        }
+        _ => (None, name),
     };
     let (repo, tag) = match path.rfind(':') {
         Some(at) if !path[at..].contains('/') => (&path[..at], Some(&path[at + 1..])),
         _ => (path, None),
     };
-    Reference { digest, repo, tag }
+    Reference {
+        host,
+        digest,
+        repo,
+        tag,
+    }
 }
 
 fn protects(protected: &[Reference<'_>], repo: &str, manifest: &Manifest) -> bool {
     protected.iter().any(|p| {
-        p.digest == Some(manifest.digest.as_str())
-            || (p.digest.is_none()
-                && p.repo == repo
-                && p.tag
-                    .is_some_and(|tag| manifest.tags.iter().any(|t| t == tag)))
+        p.digest.is_some_and(|d| {
+            d == manifest.digest || manifest.children.iter().any(|child| child == d)
+        }) || (p.digest.is_none()
+            && p.repo == repo
+            && p.tag
+                .is_some_and(|tag| manifest.tags.iter().any(|t| t == tag)))
     })
 }
 
@@ -149,6 +159,7 @@ pub fn plan(repos: &[Repo], keep: &Keep, in_use: &[String]) -> Result<Plan, Stri
     let mut all: BTreeMap<&str, u64> = BTreeMap::new();
     let mut kept_blobs: BTreeMap<&str, u64> = BTreeMap::new();
     let mut drop = Vec::new();
+    let mut unpinned: Vec<Unpinned> = Vec::new();
     for repo in repos {
         let mut newest: Vec<&Manifest> = repo.manifests.iter().collect();
         newest.sort_by(|a, b| {
@@ -174,6 +185,23 @@ pub fn plan(repos: &[Repo], keep: &Keep, in_use: &[String]) -> Result<Plan, Stri
             .flat_map(|m| m.children.iter().map(String::as_str))
             .collect();
         kept.extend(listed);
+        for wanted in &protected {
+            let Some(digest) = wanted.digest else {
+                continue;
+            };
+            let ours = wanted.host == Some(keep.registry.as_str()) && wanted.repo == repo.name;
+            if ours
+                && !kept.contains(digest)
+                && !unpinned
+                    .iter()
+                    .any(|u| u.repo == repo.name && u.digest == digest)
+            {
+                unpinned.push(Unpinned {
+                    repo: repo.name.clone(),
+                    digest: digest.to_owned(),
+                });
+            }
+        }
         for manifest in &repo.manifests {
             let blobs = manifest.blobs.iter().map(|(d, s)| (d.as_str(), *s));
             all.extend(blobs.clone());
@@ -190,7 +218,7 @@ pub fn plan(repos: &[Repo], keep: &Keep, in_use: &[String]) -> Result<Plan, Stri
     }
     Ok(Plan {
         drop,
-        unpinned: Vec::new(),
+        unpinned,
         total_bytes: all.values().sum(),
         kept_bytes: kept_blobs.values().sum(),
     })
@@ -218,13 +246,20 @@ async fn lines(
 }
 
 pub async fn in_use_images(shell: &dyn HostShell, host: &HostSpec) -> Result<Vec<String>, String> {
-    let mut images = lines(
-        shell,
-        host,
-        "docker service ls -q | xargs -r docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'",
-    )
-    .await
-    .map_err(|e| format!("cannot list the images the services run (is this the Swarm manager?): {e}"))?;
+    let ids = service_ids(shell, host).await?;
+    let mut images = Vec::new();
+    if !ids.is_empty() {
+        images = lines(
+            shell,
+            host,
+            &format!(
+                "docker service inspect --format '{{{{.Spec.TaskTemplate.ContainerSpec.Image}}}}' {}",
+                ids.join(" ")
+            ),
+        )
+        .await
+        .map_err(|e| format!("cannot read the images the services run: {e}"))?;
+    }
     images.extend(
         lines(shell, host, "docker ps --format '{{.Image}}'")
             .await
@@ -235,63 +270,224 @@ pub async fn in_use_images(shell: &dyn HostShell, host: &HostSpec) -> Result<Vec
     Ok(images)
 }
 
-pub async fn collect_garbage(
+async fn service_ids(shell: &dyn HostShell, host: &HostSpec) -> Result<Vec<String>, String> {
+    let ids = lines(shell, host, "docker service ls -q")
+        .await
+        .map_err(|e| {
+            format!("cannot list the Swarm services, so I cannot tell what is in use: {e}")
+        })?;
+    match ids.iter().find(|id| !safe_name(id)) {
+        Some(odd) => Err(format!(
+            "the service id {odd:?} is not one I will put in a command"
+        )),
+        None => Ok(ids),
+    }
+}
+
+async fn starting_tasks(shell: &dyn HostShell, host: &HostSpec) -> Result<usize, String> {
+    let ids = service_ids(shell, host).await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let states = lines(
+        shell,
+        host,
+        &format!(
+            "docker service ps --filter desired-state=running --format '{{{{.CurrentState}}}}' {}",
+            ids.join(" ")
+        ),
+    )
+    .await
+    .map_err(|e| format!("cannot read the state of the services' tasks: {e}"))?;
+    Ok(states.iter().filter(|s| !s.starts_with("Running")).count())
+}
+
+pub async fn inspect_container(
+    shell: &dyn HostShell,
+    host: &HostSpec,
+    name: &str,
+) -> Result<Container, String> {
+    if !safe_name(name) {
+        return Err(format!("{name:?} is not a container name"));
+    }
+    let out = shell
+        .run(host, &format!("docker inspect {name}"))
+        .await
+        .map_err(|e| format!("no container {name} answers on this host, so run this on the registry's host or pass --container: {e}"))?;
+    let parsed: Value =
+        serde_json::from_str(&out).map_err(|e| format!("docker inspect {name}: {e}"))?;
+    let found = &parsed[0];
+    let strings = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    let image = found["Config"]["Image"]
+        .as_str()
+        .ok_or_else(|| format!("docker inspect {name} shows no image"))?
+        .to_owned();
+    let mounts = found["Mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let volume = m["Type"].as_str() == Some("volume");
+            Mount {
+                source: m[if volume { "Name" } else { "Source" }]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                destination: m["Destination"].as_str().unwrap_or_default().to_owned(),
+                volume,
+                writable: m["RW"].as_bool().unwrap_or(true),
+            }
+        })
+        .collect();
+    let ports = found["HostConfig"]["PortBindings"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(inside, bound)| {
+            Some((
+                bound[0]["HostPort"].as_str()?.to_owned(),
+                inside.split('/').next()?.to_owned(),
+            ))
+        })
+        .collect();
+    Ok(Container {
+        name: name.to_owned(),
+        image,
+        cmd: strings(&found["Config"]["Cmd"]),
+        env: strings(&found["Config"]["Env"]),
+        mounts,
+        ports,
+        restart: found["HostConfig"]["RestartPolicy"]["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    })
+}
+
+pub fn recreate_command(container: &Container) -> Result<String, String> {
+    if !container
+        .mounts
+        .iter()
+        .any(|m| m.destination == "/var/lib/registry")
+    {
+        return Err(format!(
+            "{} keeps its images in no volume or bind mount, so recreating it would lose them; copy /var/lib/registry out first",
+            container.name
+        ));
+    }
+    let mut command = format!(
+        "docker rm -f {name} && docker run -d --name {name}",
+        name = word(&container.name)
+    );
+    if !matches!(container.restart.as_str(), "" | "no") {
+        command.push_str(&format!(" --restart {}", word(&container.restart)));
+    }
+    for (outside, inside) in &container.ports {
+        command.push_str(&format!(" -p {}", word(&format!("{outside}:{inside}"))));
+    }
+    for mount in &container.mounts {
+        let spec = format!(
+            "{}:{}{}",
+            mount.source,
+            mount.destination,
+            if mount.writable { "" } else { ":ro" }
+        );
+        command.push_str(&format!(" -v {}", word(&spec)));
+    }
+    let mut env: Vec<&str> = container
+        .env
+        .iter()
+        .map(String::as_str)
+        .filter(|e| e.starts_with("REGISTRY_"))
+        .collect();
+    if !env
+        .iter()
+        .any(|e| e.starts_with("REGISTRY_STORAGE_DELETE_ENABLED="))
+    {
+        env.push("REGISTRY_STORAGE_DELETE_ENABLED=true");
+    }
+    for entry in env {
+        command.push_str(&format!(" -e {}", word(entry)));
+    }
+    command.push_str(&format!(" {}", word(&container.image)));
+    Ok(command)
+}
+
+fn is_registry_3(image: &str) -> bool {
+    let name = image.split('@').next().unwrap_or(image);
+    match name.rsplit_once(':') {
+        Some((_, tag)) if !tag.contains('/') => tag.trim_start_matches('v').starts_with('3'),
+        _ => false,
+    }
+}
+
+async fn preflight(
     shell: &dyn HostShell,
     host: &HostSpec,
     container: &str,
+) -> Result<Container, String> {
+    let manager = shell
+        .run(host, "docker info -f '{{.Swarm.ControlAvailable}}'")
+        .await
+        .map_err(|e| format!("cannot ask docker whether this host is a Swarm manager: {e}"))?;
+    if manager.trim() != "true" {
+        return Err("this host is not a Swarm manager, so it cannot see what the services run; run this on the manager".into());
+    }
+    inspect_container(shell, host, container).await
+}
+
+pub async fn collect_garbage(
+    shell: &dyn HostShell,
+    host: &HostSpec,
+    container: &Container,
 ) -> Result<(), String> {
-    if !safe_name(container) {
-        return Err(format!("{container:?} is not a container name"));
+    let name = word(&container.name);
+    let config = container
+        .cmd
+        .last()
+        .filter(|c| safe_name(c))
+        .ok_or_else(|| format!("{name} shows no config file path in its command"))?;
+    if !safe_name(&container.image) {
+        return Err(format!("{name} has an image I will not put in a command"));
     }
-    let facts = shell
-        .run(
-            host,
-            &format!(
-                "docker inspect -f '{{{{.Config.Image}}}} {{{{range .Config.Cmd}}}}{{{{.}}}} {{{{end}}}}' {container}"
-            ),
-        )
-        .await
-        .map_err(|e| format!("cannot inspect the container {container}: {e}"))?;
-    let words: Vec<&str> = facts.split_whitespace().collect();
-    let (Some(image), Some(config)) = (words.first(), words.last().filter(|_| words.len() > 1))
-    else {
-        return Err(format!(
-            "{container} shows no image or config file: {facts:.80}"
-        ));
+    let script = format!(
+        "trap '' INT TERM HUP; docker stop {name} >/dev/null 2>&1; s=$?; if [ $s -eq 0 ]; then g=$(docker run --rm --volumes-from {name} --entrypoint registry {image} garbage-collect --delete-untagged {config} 2>&1); gs=$?; else g=; gs=skipped; fi; docker start {name} >/dev/null 2>&1; a=$?; r=$(docker inspect -f '{{{{.State.Running}}}}' {name} 2>/dev/null); echo \"stop=$s gc=$gs start=$a running=$r\"; echo \"$g\" | tail -5",
+        image = container.image
+    );
+    let out = shell.run(host, &script).await.map_err(|e| {
+        format!("the collection script did not finish ({e}); check docker ps and run docker start {name} if it is down")
+    })?;
+    let (marks, detail) = out.split_once('\n').unwrap_or((out.as_str(), ""));
+    let mark = |key: &str| {
+        marks
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(key))
+            .unwrap_or("?")
     };
-    if !safe_name(image) || !safe_name(config) {
+    if mark("start=") != "0" || mark("running=") != "true" {
         return Err(format!(
-            "{container} has an image or config path I will not put in a command"
+            "{name} is NOT running after the collection: run docker start {name} now ({marks})"
         ));
     }
-    shell
-        .run(host, &format!("docker stop {container}"))
-        .await
-        .map_err(|e| format!("cannot stop {container}, so nothing was collected: {e}"))?;
-    let collected = shell
-        .run(
-            host,
-            &format!(
-                "docker run --rm --volumes-from {container} --entrypoint registry {image} garbage-collect --delete-untagged {config}"
-            ),
-        )
-        .await;
-    let started = shell.run(host, &format!("docker start {container}")).await;
-    let running = shell
-        .run(
-            host,
-            &format!("docker inspect -f '{{{{.State.Running}}}}' {container}"),
-        )
-        .await;
-    let up = matches!(&running, Ok(text) if text.trim() == "true");
-    if started.is_err() || !up {
+    if mark("stop=") != "0" {
         return Err(format!(
-            "{container} is not running after the collection, run docker start {container} now"
+            "docker stop {name} failed, so nothing was collected; {name} was started again"
         ));
     }
-    collected
-        .map(drop)
-        .map_err(|e| format!("the garbage collection failed ({e}); {container} was started again"))
+    if mark("gc=") != "0" {
+        return Err(format!(
+            "the garbage collection failed ({}); {name} was started again",
+            detail.trim()
+        ));
+    }
+    Ok(())
 }
 
 pub async fn prune(
@@ -303,7 +499,22 @@ pub async fn prune(
     dry_run: bool,
     collect: bool,
 ) -> Result<Report, String> {
+    let found = preflight(shell, host, container).await?;
+    if collect && !is_registry_3(&found.image) {
+        return Err(format!(
+            "{container} runs {}; registry garbage-collect --delete-untagged deletes the platform manifests of multi-arch images on anything older than registry:3 (distribution#3004), so recreate it on registry:3 (DEPLOY.md step 4) or pass --no-collect",
+            found.image
+        ));
+    }
     let in_use = in_use_images(shell, host).await?;
+    if collect && !dry_run {
+        let starting = starting_tasks(shell, host).await?;
+        if starting > 0 {
+            return Err(format!(
+                "{starting} tasks are still starting and may be pulling from the registry; run this again when they are up, or pass --no-collect"
+            ));
+        }
+    }
     let repos = api.repos().await?;
     let plan = plan(&repos, keep, &in_use)?;
     let mut report = Report {
@@ -313,11 +524,21 @@ pub async fn prune(
     if dry_run {
         return Ok(report);
     }
+    for wanted in &report.plan.unpinned {
+        api.pin(&wanted.repo, &wanted.digest).await.map_err(|e| {
+            format!(
+                "cannot keep {}@{}, an approved or running image no tag lists that the collection would delete: {e}",
+                wanted.repo, wanted.digest
+            )
+        })?;
+        report.pinned += 1;
+    }
     for doomed in &report.plan.drop {
         match api.delete(&doomed.repo, &doomed.digest).await {
             Ok(()) => report.deleted += 1,
             Err(RegistryError::DeletesOff) => {
-                return Err(format!("the registry refuses deletes: recreate {container} with -e REGISTRY_STORAGE_DELETE_ENABLED=true (the volume keeps the images; docs/depot/DEPLOY.md step 4), then run this again"));
+                let how = recreate_command(&found).unwrap_or_else(|why| why);
+                return Err(format!("the registry refuses deletes, {container} was started without REGISTRY_STORAGE_DELETE_ENABLED=true. Recreate it with this command, which keeps the volume it mounts now, then run this again:\n{how}"));
             }
             Err(RegistryError::Failed(why)) => {
                 report
@@ -326,8 +547,8 @@ pub async fn prune(
             }
         }
     }
-    if collect {
-        collect_garbage(shell, host, container).await?;
+    if collect && report.deleted > 0 {
+        collect_garbage(shell, host, &found).await?;
         report.collected = true;
     }
     Ok(report)
@@ -335,6 +556,7 @@ pub async fn prune(
 
 struct Got {
     digest: Option<String>,
+    content_type: Option<String>,
     next: Option<String>,
     body: Vec<u8>,
 }
@@ -381,6 +603,12 @@ fn unix_seconds(text: &str) -> Option<u64> {
 }
 
 impl HttpRegistry {
+    pub fn host(&self) -> &str {
+        self.base
+            .split_once("://")
+            .map_or(self.base.as_str(), |(_, h)| h)
+    }
+
     pub fn new(base: &str, ca_pem: Option<&str>) -> Result<Self, String> {
         let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(60));
         if let Some(pem) = ca_pem {
@@ -413,6 +641,7 @@ impl HttpRegistry {
                 .map(str::to_owned)
         };
         let digest = header("Docker-Content-Digest");
+        let content_type = header("Content-Type");
         let next = header("Link")
             .and_then(|v| v.split_once('<').map(|(_, rest)| rest.to_owned()))
             .and_then(|rest| rest.split_once('>').map(|(target, _)| target.to_owned()));
@@ -421,14 +650,20 @@ impl HttpRegistry {
             .await
             .map_err(|e| format!("{path}: {e}"))?
             .to_vec();
-        Ok(Got { digest, next, body })
+        Ok(Got {
+            digest,
+            content_type,
+            next,
+            body,
+        })
     }
 
     async fn image(
         &self,
         repo: &str,
         body: &Value,
-    ) -> Result<(u64, BTreeMap<String, u64>), String> {
+        want_created: bool,
+    ) -> Result<(Option<u64>, BTreeMap<String, u64>), String> {
         let mut blobs = BTreeMap::new();
         let size = |v: &Value| v["size"].as_u64().unwrap_or(0);
         if let Some(config) = body["config"]["digest"].as_str() {
@@ -439,7 +674,7 @@ impl HttpRegistry {
                 blobs.insert(layer_digest.to_owned(), size(layer));
             }
         }
-        let created = match body["config"]["digest"].as_str() {
+        let created = match body["config"]["digest"].as_str().filter(|_| want_created) {
             Some(config) => {
                 let raw = self
                     .get(&format!("/v2/{repo}/blobs/{config}"), false)
@@ -447,9 +682,8 @@ impl HttpRegistry {
                 serde_json::from_slice::<Value>(&raw.body)
                     .ok()
                     .and_then(|v| v["created"].as_str().and_then(unix_seconds))
-                    .unwrap_or(u64::MAX)
             }
-            None => u64::MAX,
+            None => None,
         };
         Ok((created, blobs))
     }
@@ -464,27 +698,32 @@ impl HttpRegistry {
         let parsed: Value =
             serde_json::from_slice(body).map_err(|e| format!("{repo}@{digest}: {e}"))?;
         let mut children = Vec::new();
-        let mut created = 0;
+        let mut created = None;
         let mut blobs = BTreeMap::new();
         if let Some(listed) = parsed["manifests"].as_array() {
-            for child in listed.iter().filter_map(|c| c["digest"].as_str()) {
+            for entry in listed {
+                let Some(child) = entry["digest"].as_str() else {
+                    continue;
+                };
+                let attestation = entry["platform"]["os"].as_str() == Some("unknown")
+                    || entry["annotations"]["vnd.docker.reference.type"].is_string();
                 let raw = self
                     .get(&format!("/v2/{repo}/manifests/{child}"), true)
                     .await?;
                 let value: Value = serde_json::from_slice(&raw.body)
                     .map_err(|e| format!("{repo}@{child}: {e}"))?;
-                let (made, own) = self.image(repo, &value).await?;
+                let (made, own) = self.image(repo, &value, !attestation).await?;
                 created = created.max(made);
                 blobs.extend(own);
                 children.push(child.to_owned());
             }
         } else {
-            (created, blobs) = self.image(repo, &parsed).await?;
+            (created, blobs) = self.image(repo, &parsed, true).await?;
         }
         Ok(Manifest {
             digest: digest.to_owned(),
             tags,
-            created,
+            created: created.unwrap_or(u64::MAX),
             children,
             blobs,
         })
@@ -543,8 +782,32 @@ impl RegistryApi for HttpRegistry {
         Ok(repos)
     }
 
-    async fn pin(&self, _repo: &str, _digest: &str) -> Result<(), String> {
-        Err("not built".into())
+    async fn pin(&self, repo: &str, digest: &str) -> Result<(), String> {
+        let got = self
+            .get(&format!("/v2/{repo}/manifests/{digest}"), true)
+            .await?;
+        let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+        let tag = format!("keep-{}", hex.get(..12).unwrap_or(hex));
+        let reply = self
+            .client
+            .put(format!("{}/v2/{repo}/manifests/{tag}", self.base))
+            .header(
+                "Content-Type",
+                got.content_type
+                    .unwrap_or_else(|| "application/vnd.oci.image.manifest.v1+json".into()),
+            )
+            .body(got.body)
+            .send()
+            .await
+            .map_err(|e| format!("{repo}@{digest}: {e}"))?;
+        if reply.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{repo}@{digest}: the registry answered {} to tagging it {tag}",
+                reply.status()
+            ))
+        }
     }
 
     async fn delete(&self, repo: &str, digest: &str) -> Result<(), RegistryError> {
@@ -604,22 +867,30 @@ impl HostShell for LocalShell {
     }
 }
 
-pub async fn inspect_container(
-    _shell: &dyn HostShell,
-    _host: &HostSpec,
-    _name: &str,
-) -> Result<Container, String> {
-    Err("not built".into())
+pub fn remember(dir: &Path, plan: &Plan) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let _ = std::fs::write(
+        dir.join("registry-summary.json"),
+        serde_json::json!({"at": at, "total": plan.total_bytes, "kept": plan.kept_bytes})
+            .to_string(),
+    );
 }
 
-pub fn recreate_command(_container: &Container) -> Result<String, String> {
-    Err("not built".into())
-}
-
-pub fn remember(_dir: &Path, _plan: &Plan) {}
-
-pub fn remembered(_dir: &Path, _max_age_secs: u64) -> Option<Plan> {
-    None
+pub fn remembered(dir: &Path, max_age_secs: u64) -> Option<Plan> {
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("registry-summary.json")).ok()?)
+            .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    (now.saturating_sub(saved["at"].as_u64()?) <= max_age_secs).then(|| Plan {
+        total_bytes: saved["total"].as_u64().unwrap_or(0),
+        kept_bytes: saved["kept"].as_u64().unwrap_or(0),
+        ..Plan::default()
+    })
 }
 
 pub fn keep_for(
@@ -628,22 +899,42 @@ pub fn keep_for(
     keep_last: Option<usize>,
 ) -> Result<Keep, String> {
     let mut approved: Vec<String> = images.values().map(|i| i.reference.clone()).collect();
-    let setup = config
+    let mut guards = None;
+    if let Some(file) = config
         .source
         .as_deref()
         .and_then(Path::parent)
         .map(|dir| dir.join("setup.toml"))
-        .and_then(|file| std::fs::read_to_string(file).ok())
-        .and_then(|text| crate::setup_config::SetupSettings::parse(&text).ok());
-    if let Some(setup) = setup {
-        approved.extend(setup.guard_images.into_values());
-        approved.extend(setup.guard_image);
+    {
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                let setup = crate::setup_config::SetupSettings::parse(&text).map_err(|e| {
+                    format!(
+                        "{} does not parse ({e}); its guard_images are approved images, so fix it or move it away before pruning",
+                        file.display()
+                    )
+                })?;
+                let named: Vec<String> = setup
+                    .guard_images
+                    .into_values()
+                    .chain(setup.guard_image)
+                    .collect();
+                guards = Some(named.len());
+                approved.extend(named);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+        }
     }
+    let hosts: BTreeSet<&str> = approved.iter().filter_map(|r| reference(r).host).collect();
     Ok(Keep {
+        registry: match hosts.len() {
+            1 => hosts.first().copied().unwrap_or_default().to_owned(),
+            _ => String::new(),
+        },
         approved,
         keep_last: keep_last.unwrap_or(config.cleanup.registry_keep_last as usize),
-        registry: String::new(),
-        guards: None,
+        guards,
     })
 }
 
@@ -695,29 +986,6 @@ pub fn open(
     HttpRegistry::new(&base, pem.as_deref())
 }
 
-pub async fn read_plan(
-    config: &DepotConfig,
-    images: &BTreeMap<String, Image>,
-) -> Result<Plan, String> {
-    let api = open(config, images, None, None)?;
-    let keep = keep_for(config, images, None)?;
-    let report = tokio::time::timeout(
-        Duration::from_secs(60),
-        prune(
-            &api,
-            &LocalShell,
-            &local_host(),
-            &keep,
-            "depot-registry",
-            true,
-            false,
-        ),
-    )
-    .await
-    .map_err(|_| "the registry took over a minute to answer".to_owned())??;
-    Ok(report.plan)
-}
-
 pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool) -> u8 {
     let crate::cli::RegistryAction::Prune {
         dry_run,
@@ -754,6 +1022,8 @@ pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool
     };
     let outcome =
         open(&config, &config.images, registry.as_deref(), ca.as_deref()).and_then(|api| {
+            let mut keep = keep.clone();
+            keep.registry = api.host().to_owned();
             runtime.block_on(prune(
                 &api,
                 &LocalShell,
@@ -783,6 +1053,9 @@ pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool
             serde_json::json!({
                 "dry_run": dry_run,
                 "dropped": dropped,
+                "unpinned": report.plan.unpinned.iter().map(|u| serde_json::json!({"repo": u.repo, "digest": u.digest})).collect::<Vec<_>>(),
+                "pinned": report.pinned,
+                "guard_images": keep.guards,
                 "deleted": report.deleted,
                 "failed": report.failed,
                 "collected": report.collected,
@@ -791,6 +1064,21 @@ pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool
             })
         );
     } else {
+        match keep.guards {
+            Some(n) => println!("{n} guard images from setup.toml count as approved"),
+            None => println!("no setup.toml beside the config: guard images are kept only while a service runs them"),
+        }
+        for u in &report.plan.unpinned {
+            println!(
+                "{} {}@{}: approved or running, but no tag lists it, so the collection would delete it",
+                if dry_run { "would tag" } else { "tagged" },
+                u.repo,
+                u.digest
+            );
+        }
+        if dry_run {
+            println!("the collection also removes every manifest no tag lists (the registry cannot list them)");
+        }
         for d in &report.plan.drop {
             println!(
                 "{} {}@{} ({})",

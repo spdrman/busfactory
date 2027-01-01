@@ -1402,12 +1402,41 @@ pub async fn examine(config: &DepotConfig) -> Report {
     }
 
     if local.is_ok() && !approved.is_empty() {
-        checks.push(
-            match crate::registry_prune::read_plan(config, approved).await {
-                Ok(plan) => registry_check(Ok(&plan)),
-                Err(why) => registry_check(Err(&why)),
-            },
-        );
+        let dir = &config.server.state_dir;
+        let summary = match crate::registry_prune::remembered(dir, 3600) {
+            Some(plan) => Ok(plan),
+            None => {
+                let fresh = async {
+                    let api = crate::registry_prune::open(config, approved, None, None)?;
+                    let mut keep = crate::registry_prune::keep_for(config, approved, None)?;
+                    keep.registry = api.host().to_owned();
+                    let report = tokio::time::timeout(
+                        std::time::Duration::from_secs(60),
+                        crate::registry_prune::prune(
+                            &api,
+                            &crate::registry_prune::LocalShell,
+                            &crate::registry_prune::local_host(),
+                            &keep,
+                            "depot-registry",
+                            true,
+                            false,
+                        ),
+                    )
+                    .await
+                    .map_err(|_| "the registry took over a minute to answer".to_owned())??;
+                    Ok::<_, String>(report.plan)
+                }
+                .await;
+                if let Ok(plan) = &fresh {
+                    crate::registry_prune::remember(dir, plan);
+                }
+                fresh
+            }
+        };
+        checks.push(match &summary {
+            Ok(plan) => registry_check(Ok(plan)),
+            Err(why) => registry_check(Err(why)),
+        });
     }
 
     let state_dir = &config.server.state_dir;
