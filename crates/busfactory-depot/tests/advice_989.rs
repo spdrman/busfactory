@@ -92,7 +92,7 @@ impl Journal {
     }
 }
 
-fn open(dir: &Path, at: u64, cpus: u64) -> Arc<Coordinator> {
+fn open(dir: &Path, at: u64, cpus: u64) -> (Arc<Coordinator>, Arc<FakeClock>) {
     let clock = Arc::new(FakeClock::at(at));
     let backend = Arc::new(FakeDriver::new(clock.clone()));
     backend.add_bus(
@@ -113,10 +113,17 @@ fn open(dir: &Path, at: u64, cpus: u64) -> Arc<Coordinator> {
             toolchains: Vec::new(),
         },
     );
-    Coordinator::open(config, None, backend, clock).unwrap()
+    (
+        Coordinator::open(config, None, backend, clock.clone()).unwrap(),
+        clock,
+    )
 }
 
 async fn advice_of(cpus: u64, fill: impl FnOnce(&mut Journal)) -> (Advice, Advice) {
+    advice_after(cpus, 0, fill).await
+}
+
+async fn advice_after(cpus: u64, ticks: u64, fill: impl FnOnce(&mut Journal)) -> (Advice, Advice) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("state")).unwrap();
     let path = dir.path().join("state/journal.sqlite");
@@ -133,9 +140,13 @@ async fn advice_of(cpus: u64, fill: impl FnOnce(&mut Journal)) -> (Advice, Advic
     fill(&mut journal);
     journal.db.execute_batch("COMMIT").unwrap();
     drop(journal);
-    let coordinator = open(dir.path(), BASE + 7 * DAY, cpus);
+    let (coordinator, clock) = open(dir.path(), BASE + 7 * DAY, cpus);
     coordinator.buses().await;
     coordinator.sample().unwrap();
+    for _ in 0..ticks {
+        clock.advance(MINUTE);
+        coordinator.sample().unwrap();
+    }
     let load = coordinator.queue().await.unwrap().load.unwrap();
     let own = load.queues["default"].advice.clone();
     (load.advice, own)
@@ -175,11 +186,50 @@ async fn one_hundred_and_nineteen_busy_minutes_give_no_number_989() {
 }
 
 #[tokio::test]
-async fn six_hundred_busy_minutes_in_one_busy_period_give_no_number_989() {
-    let (advice, _) = advice_of(8, |j| j.period(BASE + DAY + 2 * HOUR, 600, 8, PLAIN, 0)).await;
+async fn two_hundred_busy_minutes_in_one_unbroken_stretch_give_no_number_989() {
+    let (advice, _) = advice_of(8, |j| j.period(BASE + DAY + 2 * HOUR, 200, 8, PLAIN, 0)).await;
     assert_eq!(advice.evidence, Evidence::NotEnoughData, "{advice:?}");
-    assert_eq!((advice.busy_minutes, advice.busy_periods), (600, 1));
+    assert_eq!((advice.busy_minutes, advice.busy_periods), (200, 2));
     assert_eq!(advice.seats, None);
+}
+
+#[tokio::test]
+async fn a_fleet_that_stays_saturated_for_ten_hours_still_gets_a_number_989() {
+    let (advice, _) = advice_of(8, |j| j.period(BASE + DAY + 2 * HOUR, 600, 8, PLAIN, 0)).await;
+    assert_eq!(advice.evidence, Evidence::Measured, "{advice:?}");
+    assert_eq!((advice.busy_minutes, advice.busy_periods), (600, 5));
+    assert_eq!(advice.seats.unwrap().p50, 8);
+}
+
+#[tokio::test]
+async fn the_advice_after_a_restart_equals_the_advice_a_tick_and_an_hour_later_989() {
+    let fill = |j: &mut Journal| {
+        for day in 0..4 {
+            j.period(BASE + day * DAY + 2 * HOUR, 100, 8, PLAIN, 3);
+        }
+    };
+    let (first, first_queue) = advice_after(8, 0, fill).await;
+    assert_eq!(first.evidence, Evidence::Measured, "{first:?}");
+    assert_eq!(first.nominal_seats, Some(8));
+    assert_eq!((first.groups, first.agents), (3, Some(3)));
+    for ticks in [1, 61] {
+        let (later, later_queue) = advice_after(8, ticks, fill).await;
+        assert_eq!(later, first, "{ticks} ticks");
+        assert_eq!(later_queue, first_queue, "{ticks} ticks");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_evidence_word_from_a_newer_coordinator_reads_as_unknown_989() {
+    let advice: Advice = serde_json::from_value(serde_json::json!({
+        "evidence": "a_word_from_a_later_build",
+        "busy_minutes": 0,
+        "busy_periods": 0,
+        "apart": false,
+        "groups": 0,
+    }))
+    .unwrap();
+    assert_eq!(advice.evidence, Evidence::Unknown);
 }
 
 #[tokio::test]

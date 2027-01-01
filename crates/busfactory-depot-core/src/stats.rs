@@ -352,6 +352,7 @@ pub enum Evidence {
     NotEnoughData,
     Measured,
     NoQueue,
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
