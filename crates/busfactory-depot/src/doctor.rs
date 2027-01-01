@@ -2391,9 +2391,9 @@ mod tests {
     fn the_registry_row_shows_its_size_and_what_the_config_does_not_need_1026() {
         let gib = 1u64 << 30;
         let plan = |total: u64, kept: u64| crate::registry_prune::Plan {
-            drop: Vec::new(),
             total_bytes: total * gib,
             kept_bytes: kept * gib,
+            ..Default::default()
         };
         let big = registry_check(Ok(&plan(16, 10)));
         assert_eq!(big.id, "registry-unused");

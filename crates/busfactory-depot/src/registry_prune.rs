@@ -28,6 +28,33 @@ pub struct Repo {
 pub struct Keep {
     pub approved: Vec<String>,
     pub keep_last: usize,
+    pub registry: String,
+    pub guards: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unpinned {
+    pub repo: String,
+    pub digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mount {
+    pub source: String,
+    pub destination: String,
+    pub volume: bool,
+    pub writable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    pub name: String,
+    pub image: String,
+    pub cmd: Vec<String>,
+    pub env: Vec<String>,
+    pub mounts: Vec<Mount>,
+    pub ports: Vec<(String, String)>,
+    pub restart: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +67,7 @@ pub struct Doomed {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub drop: Vec<Doomed>,
+    pub unpinned: Vec<Unpinned>,
     pub total_bytes: u64,
     pub kept_bytes: u64,
 }
@@ -60,12 +88,14 @@ pub enum RegistryError {
 pub trait RegistryApi: Send + Sync {
     async fn repos(&self) -> Result<Vec<Repo>, String>;
     async fn delete(&self, repo: &str, digest: &str) -> Result<(), RegistryError>;
+    async fn pin(&self, repo: &str, digest: &str) -> Result<(), String>;
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub plan: Plan,
     pub deleted: usize,
+    pub pinned: usize,
     pub failed: Vec<String>,
     pub collected: bool,
 }
@@ -160,6 +190,7 @@ pub fn plan(repos: &[Repo], keep: &Keep, in_use: &[String]) -> Result<Plan, Stri
     }
     Ok(Plan {
         drop,
+        unpinned: Vec::new(),
         total_bytes: all.values().sum(),
         kept_bytes: kept_blobs.values().sum(),
     })
@@ -512,6 +543,10 @@ impl RegistryApi for HttpRegistry {
         Ok(repos)
     }
 
+    async fn pin(&self, _repo: &str, _digest: &str) -> Result<(), String> {
+        Err("not built".into())
+    }
+
     async fn delete(&self, repo: &str, digest: &str) -> Result<(), RegistryError> {
         let reply = self
             .client
@@ -569,11 +604,29 @@ impl HostShell for LocalShell {
     }
 }
 
+pub async fn inspect_container(
+    _shell: &dyn HostShell,
+    _host: &HostSpec,
+    _name: &str,
+) -> Result<Container, String> {
+    Err("not built".into())
+}
+
+pub fn recreate_command(_container: &Container) -> Result<String, String> {
+    Err("not built".into())
+}
+
+pub fn remember(_dir: &Path, _plan: &Plan) {}
+
+pub fn remembered(_dir: &Path, _max_age_secs: u64) -> Option<Plan> {
+    None
+}
+
 pub fn keep_for(
     config: &DepotConfig,
     images: &BTreeMap<String, Image>,
     keep_last: Option<usize>,
-) -> Keep {
+) -> Result<Keep, String> {
     let mut approved: Vec<String> = images.values().map(|i| i.reference.clone()).collect();
     let setup = config
         .source
@@ -586,10 +639,12 @@ pub fn keep_for(
         approved.extend(setup.guard_images.into_values());
         approved.extend(setup.guard_image);
     }
-    Keep {
+    Ok(Keep {
         approved,
         keep_last: keep_last.unwrap_or(config.cleanup.registry_keep_last as usize),
-    }
+        registry: String::new(),
+        guards: None,
+    })
 }
 
 pub fn open(
@@ -645,7 +700,7 @@ pub async fn read_plan(
     images: &BTreeMap<String, Image>,
 ) -> Result<Plan, String> {
     let api = open(config, images, None, None)?;
-    let keep = keep_for(config, images, None);
+    let keep = keep_for(config, images, None)?;
     let report = tokio::time::timeout(
         Duration::from_secs(60),
         prune(
@@ -690,7 +745,13 @@ pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool
             return exit::INFRASTRUCTURE;
         }
     };
-    let keep = keep_for(&config, &config.images, keep_last.map(|n| n as usize));
+    let keep = match keep_for(&config, &config.images, keep_last.map(|n| n as usize)) {
+        Ok(keep) => keep,
+        Err(why) => {
+            eprintln!("depot: {why}");
+            return exit::VALIDATION;
+        }
+    };
     let outcome =
         open(&config, &config.images, registry.as_deref(), ca.as_deref()).and_then(|api| {
             runtime.block_on(prune(
