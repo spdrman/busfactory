@@ -206,8 +206,17 @@ fn the_filters_of_a_bulk_drop_cannot_be_combined_with_one_key_945() {
         )
         .is_err()
     };
-    assert!(refused(&["pr-42", "--platform", "arm64"]));
-    assert!(refused(&["pr-42", "--principal", "local"]));
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_ne!(
+        run(&fake, &["cache", "drop", "pr-42", "--platform", "arm64"]),
+        0
+    );
+    assert_ne!(
+        run(&fake, &["cache", "drop", "pr-42", "--principal", "local"]),
+        0
+    );
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
     assert!(refused(&["pr-42", "--older-than", "7d"]));
     assert!(refused(&["--platform", "arm64"]));
     assert!(refused(&["--dry-run", "--forget-bus", "mars"]));

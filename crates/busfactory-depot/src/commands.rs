@@ -856,6 +856,12 @@ async fn act(
                                 ),
                             )
                         })?;
+                    if older_than_seconds.is_none() && (principal.is_some() || platform.is_some()) {
+                        return Err(DepotError::new(
+                            ErrorCode::InvalidArgument,
+                            "--principal and --platform narrow an --older-than drop; a single key is named by its key",
+                        ));
+                    }
                     let drop = busfactory_depot_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
