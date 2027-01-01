@@ -152,7 +152,7 @@ pub fn create(project: &Path, at: &Path) -> Result<WorktreeInfo, String> {
             &["rev-parse", "--verify", &format!("{branch}^{{commit}}")],
         )?;
         if let Some(parent) = at.parent() {
-            create_private_dir(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            create_private_dir(parent).map_err(|e| e.to_string())?;
             let inside = parent.canonicalize().ok().zip(repo.canonicalize().ok());
             if inside.is_some_and(|(p, r)| p.starts_with(r)) {
                 return Err(format!("{} is inside the repository", at.display()));
@@ -344,7 +344,7 @@ fn record(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     let dir = Path::new(&common).join("busfactory/attempts");
-    create_private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    create_private_dir(&dir).map_err(|e| e.to_string())?;
     let json = serde_json::json!({
         "id": id, "decision": decision, "by": by, "base": r.base,
         "patch_sha256": r.patch_sha256, "files": r.files, "merge_commit": merged,

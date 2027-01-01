@@ -415,7 +415,7 @@ pub fn write(
         _ => return Err(SaveError::Changed(name.to_owned())),
     }
     let io = |at: &Path, e: std::io::Error| SaveError::Io(format!("{}: {e}", at.display()));
-    create_private_dir(dir).map_err(|e| io(dir, e))?;
+    create_private_dir(dir).map_err(|e| SaveError::Io(e.to_string()))?;
     write_atomic(&path, text).map_err(|e| io(&path, e))?;
     Ok(content_hash(text))
 }

@@ -212,6 +212,7 @@ snapshot_every_secs = 30
 commit_history_cap = 4096
 session_retention_days = 30
 log_files_kept = 7
+disk_warn_free = 5368709120
 
 [ui]
 theme = "recording"
