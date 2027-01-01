@@ -318,8 +318,12 @@ pub(crate) const HELP: [&str; 9] = [
 ];
 
 /// What is known of the passenger, above its output.
-pub fn estimate_lines(_passenger: &PassengerStatus) -> Vec<String> {
-    Vec::new()
+pub fn estimate_lines(passenger: &PassengerStatus) -> Vec<String> {
+    passenger
+        .estimate
+        .iter()
+        .map(|estimate| format!("estimate: {}", estimate.line()))
+        .collect()
 }
 
 fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now: u64, th: &Theme) {
@@ -383,6 +387,11 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now
             line.push_str(&format!(": {}", clean(m, 200)));
         }
         body.line(buf, &line, fg);
+    }
+    for line in estimate_lines(s) {
+        let over = s.estimate.as_ref().is_some_and(|e| e.over_asked);
+        let style = if over { Style::new().fg(th.warn) } else { dim };
+        body.line(buf, &clean(&line, 400), style);
     }
 }
 

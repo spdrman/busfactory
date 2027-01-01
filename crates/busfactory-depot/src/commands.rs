@@ -1656,6 +1656,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     if let Some(usec) = passenger.trip.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
     }
+    if let Some(estimate) = &passenger.estimate {
+        say(&format!("estimate {}", estimate.line()));
+    }
     if let Some(start) = passenger.trip.cache_start {
         say(&format!("cache    {}", start.as_str()));
     }
@@ -2018,6 +2021,9 @@ async fn send(
     if let Some(said) = fell_back {
         eprintln!("depot: {said}");
     }
+    if let Some(hint) = &reply.hint {
+        eprintln!("depot: {}", plain(hint));
+    }
     Ok((reply, shown))
 }
 
@@ -2177,6 +2183,9 @@ async fn run_passenger(
     let finished = |waited: &WaitResponse| {
         if json {
             say_json(&register::with_registered(waited, registered));
+        }
+        if let Some(estimate) = &waited.passenger.estimate {
+            eprintln!("depot: estimate: {}", plain(&estimate.line()));
         }
         let outcome = waited.passenger.trip.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());

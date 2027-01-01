@@ -26,6 +26,7 @@ use busfactory_depot_core::driver::{
     LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
 };
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
+use busfactory_depot_core::estimates::Estimate;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -1755,7 +1756,13 @@ impl Coordinator {
         }
         let queue = resolve_queue(&self.config(), request)?;
         self.config().admit_to_queue(&queue, &who.name, request)?;
-        let hint = hint_from(&peaks, &starved, request);
+        let hint = [
+            hint_from(&peaks, &starved, request),
+            busfactory_depot_core::estimates::ask_line(&peaks, request.resources.memory_bytes),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(|said, more| format!("{said}; {more}"));
         let tx = db.transaction().map_err(internal)?;
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
             if !luggage_known(&tx, digest)? {
@@ -2045,6 +2052,10 @@ impl Coordinator {
             let (peaks, starved) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
             status.hint = hint_from(&peaks, &starved, &status.request);
+        } else {
+            let (peaks, _) =
+                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.estimate = Estimate::of(&status.request, &status.trip, &peaks);
         }
         if matches!(
             status.state,

@@ -114,6 +114,12 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | exited task containers of finished trips sit on a bus and cleanup.reap is report | `reapable` | run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = "on" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself |
 <!-- doctor-checks:end -->
 
+## How well passengers estimate
+
+When a passenger finishes, `depot run` and `depot status` print one line: what it asked for, its `peak_anon`, its `peak_memory` (labelled as including cache, so it climbs to the limit and says nothing about need), the cpu asked against the cpu used, and a suggested size (the anon P95 of its class plus 25%, rounded up to 64MiB). At submit the coordinator adds `this profile usually needs about N; you asked M` to the hint when the ask is over twice the class's anon P95 (five or more measured runs), and the client prints it on stderr. Nothing is clamped: the coordinator never changes an ask.
+
+`busfactory depot estimates [--days N]` groups finished passengers by profile, class and submitter, flags asks over twice the anon P95 and lists the worst; `depot report` carries the same section. `--submitter NAME` on `run` and `submit` is recorded in the passenger's request in the journal, so the report can name who over-asks (the principal alone is shared). `doctor --depot` warns (`over-ask`) when more than `fleet.over_ask_warn_percent` (default 30) of the measured passengers in the window asked over twice their class's anon P95.
+
 ## Slow passes
 
 A reconcile pass that runs past `limits.pass_budget_ms` is logged as "reconcile pass was slow". Once passes have stayed over the budget for five minutes, `busfactory depot queue` and `doctor` show a warning that says where the latest slow pass spent its time:

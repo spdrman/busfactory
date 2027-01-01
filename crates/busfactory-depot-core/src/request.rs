@@ -498,6 +498,13 @@ impl PassengerRequest {
                 ));
             }
         }
+        if let Some(submitter) = &self.submitter {
+            if !is_name(submitter) {
+                return invalid(format!(
+                    "submitter {submitter:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
         if let Some(queue) = &self.queue {
             if !is_name(queue) {
                 return invalid(format!(

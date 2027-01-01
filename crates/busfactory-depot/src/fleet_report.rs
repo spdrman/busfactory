@@ -647,6 +647,10 @@ impl FleetReport {
                 .last_ms
                 .map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms"))
         ));
+        if let Some(estimates) = &self.estimates {
+            lines.push("estimates (what passengers asked for against what they used):".into());
+            lines.extend(estimates.render().into_iter().map(|l| format!("  {l}")));
+        }
         lines.extend(self.unavailable.iter().map(|u| format!("not read: {u}")));
         lines
     }
