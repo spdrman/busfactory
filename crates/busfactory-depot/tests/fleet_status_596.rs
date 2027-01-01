@@ -31,7 +31,7 @@ async fn the_fleet_status_counts_the_queue_and_times_the_waits_596() {
             status.queue_wait_ms_hour.p50,
             status.queue_wait_ms_hour.p95
         ),
-        (3, 0, 300_000)
+        (4, None, None)
     );
     assert_eq!(status.queue_wait_ms_day, status.queue_wait_ms_hour);
     assert_eq!(

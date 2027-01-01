@@ -158,7 +158,7 @@ fn spread_text(label: &str, spread: Option<Spread>) -> String {
 
 pub fn render(days: u64, tuning: &Tuning) -> String {
     let mut text = format!("last {days} days: {} trips\n", tuning.trips);
-    text.push_str(&spread_text("queue wait", tuning.queue_wait));
+    text.push_str(&spread_text("time to placement", tuning.queue_wait));
     text.push_str(&spread_text("time to running", tuning.to_running));
     text.push_str(&spread_text("report latency", tuning.report_latency));
     for r in &tuning.recommendations {

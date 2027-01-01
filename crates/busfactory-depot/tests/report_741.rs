@@ -219,9 +219,14 @@ fn buses_come_out_sorted_by_hostname_so_two_reports_diff_cleanly_741() {
 #[test]
 fn queue_waits_and_run_times_sit_side_by_side_741() {
     let spread = |p50, p95| Spread { count: 4, p50, p95 };
+    let waited = |p50, p95| busfactory_depot_core::stats::Spread {
+        count: 4,
+        p50: Some(p50),
+        p95: Some(p95),
+    };
     let fleet = FleetStatus {
-        queue_wait_ms_hour: spread(1_000, 9_000),
-        queue_wait_ms_day: spread(2_000, 8_000),
+        queue_wait_ms_hour: waited(1_000, 9_000),
+        queue_wait_ms_day: waited(2_000, 8_000),
         run_time_ms_hour: spread(60_000, 90_000),
         run_time_ms_day: spread(70_000, 95_000),
         oldest_pending_age_ms: Some(12_345),
@@ -235,8 +240,8 @@ fn queue_waits_and_run_times_sit_side_by_side_741() {
         None,
         &[],
     );
-    assert_eq!(report.waits.queue_wait_ms_hour, spread(1_000, 9_000));
-    assert_eq!(report.waits.queue_wait_ms_day, spread(2_000, 8_000));
+    assert_eq!(report.waits.queue_wait_ms_hour, waited(1_000, 9_000));
+    assert_eq!(report.waits.queue_wait_ms_day, waited(2_000, 8_000));
     assert_eq!(report.waits.run_time_ms_hour, spread(60_000, 90_000));
     assert_eq!(report.waits.run_time_ms_day, spread(70_000, 95_000));
     assert_eq!(report.queue.oldest_pending_age_ms, Some(12_345));

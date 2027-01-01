@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use busfactory_depot_core::api::{BusUse, FleetStatus, GoneBus, Spread};
+use busfactory_depot_core::stats;
 use busfactory_depot_core::{
     Arch, Availability, BusInfo, DepotError, PassengerState, Platform, ResourceRequest,
 };
@@ -38,6 +39,139 @@ pub(super) fn spread(mut values: Vec<u64>) -> Spread {
 
 fn ms(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
+}
+
+struct Wait {
+    profile: String,
+    ms: u64,
+    at: u64,
+    open: bool,
+}
+
+struct Leg {
+    passenger: String,
+    accepted: u64,
+    profile: String,
+    created: u64,
+    started: Option<u64>,
+    state: String,
+    left: u64,
+    gone: bool,
+    current: bool,
+}
+
+struct Waited {
+    first: Vec<Wait>,
+    later: Vec<Wait>,
+    still_waiting: u32,
+    expired_day: u32,
+}
+
+fn waited(db: &rusqlite::Connection, now: u64, day: u64) -> Result<Waited, DepotError> {
+    let mut statement = db
+        .prepare(
+            "SELECT j.id, j.created_ms, COALESCE(json_extract(j.request, '$.profile'), 'default'),
+                    t.created_ms, t.started_ms, t.state, COALESCE(t.finished_ms, t.updated_ms),
+                    t.gone, j.trip_id = t.id
+             FROM passengers j JOIN trips t ON t.ticket_id = j.id
+             WHERE j.id IN (SELECT ticket_id FROM trips WHERE updated_ms >= ?1 OR started_ms >= ?1
+                            OR state IN ('staging', 'queued', 'submitted', 'pending_capacity'))
+             ORDER BY j.id, t.number",
+        )
+        .map_err(internal)?;
+    let legs = statement
+        .query_map([int(day)], |r| {
+            Ok(Leg {
+                passenger: r.get(0)?,
+                accepted: ms(r.get(1)?),
+                profile: r.get(2)?,
+                created: ms(r.get(3)?),
+                started: r.get::<_, Option<i64>>(4)?.map(ms),
+                state: r.get(5)?,
+                left: ms(r.get(6)?),
+                gone: r.get(7)?,
+                current: r.get(8)?,
+            })
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    let mut out = Waited {
+        first: Vec::new(),
+        later: Vec::new(),
+        still_waiting: 0,
+        expired_day: 0,
+    };
+    for trips in legs.chunk_by(|a, b| a.passenger == b.passenger) {
+        let first_start = trips.iter().filter_map(|leg| leg.started).min();
+        for leg in trips {
+            let is_first_wait = match leg.started {
+                Some(started) => Some(started) == first_start,
+                None => first_start.is_none(),
+            };
+            let from = if is_first_wait {
+                leg.accepted
+            } else {
+                leg.created
+            };
+            let wait = |at: u64, open: bool| Wait {
+                profile: leg.profile.clone(),
+                ms: at.saturating_sub(from),
+                at,
+                open,
+            };
+            let sample = if let Some(started) = leg.started {
+                wait(started, false)
+            } else if !leg.current {
+                continue;
+            } else if !leg.gone
+                && matches!(
+                    leg.state.as_str(),
+                    "staging" | "queued" | "submitted" | "pending_capacity"
+                )
+            {
+                out.still_waiting += 1;
+                wait(now, true)
+            } else if matches!(leg.state.as_str(), "cancelled" | "timed_out") {
+                if leg.state == "timed_out" && leg.left >= day {
+                    out.expired_day += 1;
+                }
+                wait(leg.left, false)
+            } else {
+                continue;
+            };
+            if is_first_wait {
+                out.first.push(sample);
+            } else {
+                out.later.push(sample);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn waits_since(samples: &[Wait], from: u64) -> Vec<&Wait> {
+    samples.iter().filter(|w| w.at >= from).collect()
+}
+
+fn wait_spread(samples: &[&Wait]) -> (stats::Spread, bool) {
+    let values: Vec<u64> = samples.iter().map(|w| w.ms).collect();
+    let spread = stats::spread(&values);
+    let mut ranked: Vec<(u64, bool)> = samples.iter().map(|w| (w.ms, w.open)).collect();
+    ranked.sort_unstable();
+    let at_least = spread.p95.is_some() && stats::percentile(&ranked, 95).1;
+    (spread, at_least)
+}
+
+fn wait_spreads_by_profile(samples: &[&Wait]) -> BTreeMap<String, stats::Spread> {
+    let mut groups: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for w in samples {
+        groups.entry(&w.profile).or_default().push(w.ms);
+    }
+    groups
+        .into_iter()
+        .map(|(profile, values)| (profile.to_string(), stats::spread(&values)))
+        .collect()
 }
 
 impl Coordinator {
@@ -237,10 +371,7 @@ impl Coordinator {
                 .map_err(internal)?;
             rows.collect::<Result<_, _>>().map_err(internal)
         };
-        let waits = pairs(
-            "SELECT a.started_ms - a.created_ms, a.started_ms FROM trips a
-             WHERE a.started_ms IS NOT NULL AND a.started_ms >= ?1",
-        )?;
+        let waited = waited(&db, now, day)?;
         let runs = pairs(
             "SELECT a.finished_ms - a.started_ms, a.finished_ms FROM trips a
              WHERE a.started_ms IS NOT NULL AND a.finished_ms IS NOT NULL AND a.finished_ms >= ?1",
@@ -284,12 +415,24 @@ impl Coordinator {
             }
             percents
         };
+        let first_hour = waits_since(&waited.first, hour);
+        let first_day = waits_since(&waited.first, day);
+        let (queue_hour, queue_hour_open) = wait_spread(&first_hour);
+        let (queue_day, queue_day_open) = wait_spread(&first_day);
         Ok(FleetStatus {
             observed_at_ms: now,
             queue,
             oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(ms(created))),
-            queue_wait_ms_hour: within(&waits, hour),
-            queue_wait_ms_day: within(&waits, day),
+            queue_wait_ms_hour: queue_hour,
+            queue_wait_ms_day: queue_day,
+            queue_wait_p95_at_least_hour: queue_hour_open,
+            queue_wait_p95_at_least_day: queue_day_open,
+            queue_wait_by_profile_hour: wait_spreads_by_profile(&first_hour),
+            queue_wait_by_profile_day: wait_spreads_by_profile(&first_day),
+            requeue_wait_ms_hour: wait_spread(&waits_since(&waited.later, hour)).0,
+            requeue_wait_ms_day: wait_spread(&waits_since(&waited.later, day)).0,
+            still_waiting: waited.still_waiting,
+            expired_day: waited.expired_day,
             run_time_ms_hour: within(&runs, hour),
             run_time_ms_day: within(&runs, day),
             cancelled_before_start_day: cancelled,

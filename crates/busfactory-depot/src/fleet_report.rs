@@ -58,8 +58,8 @@ pub struct QueueReport {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitReport {
-    pub queue_wait_ms_hour: Spread,
-    pub queue_wait_ms_day: Spread,
+    pub queue_wait_ms_hour: busfactory_depot_core::stats::Spread,
+    pub queue_wait_ms_day: busfactory_depot_core::stats::Spread,
     pub run_time_ms_hour: Spread,
     pub run_time_ms_day: Spread,
 }
