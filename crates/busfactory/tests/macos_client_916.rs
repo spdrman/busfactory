@@ -128,7 +128,11 @@ fn it_runs_the_one_capped_release_build_of_the_client_916() {
         "{log}"
     );
     assert!(log.contains("commit=abc123def456"), "{log}");
-    assert_eq!(log.matches("cargo build").count(), 1, "{log}");
+    assert_eq!(
+        log.lines().filter(|l| l.starts_with("cargo build")).count(),
+        1,
+        "{log}"
+    );
 }
 
 #[test]
