@@ -19,7 +19,9 @@ use crate::request::{
     is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
     DRIVER_LABEL,
 };
-use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
+use crate::resources::{
+    format_bytes, format_cpu, format_memory, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
 
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -46,6 +48,61 @@ pub struct DepotConfig {
     pub chosen: Option<String>,
     pub buses: BTreeMap<String, Bus>,
     pub disk_groups: BTreeMap<String, DiskGroup>,
+    pub queues: BTreeMap<String, Queue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Queue {
+    pub buses: Vec<String>,
+    pub labels: Vec<String>,
+    pub priority: u32,
+    pub max_cpu: Option<String>,
+    pub max_memory: Option<String>,
+    pub max_running: u32,
+    pub max_running_per_bus: u32,
+    pub max_unfinished: u32,
+    pub max_unfinished_per_project: u32,
+    pub submitters: Vec<String>,
+    pub requires: Vec<String>,
+    pub lend_to: Vec<String>,
+    pub reclaim_grace_seconds: u64,
+    pub settle_seconds: u64,
+}
+
+pub fn asked_labels(
+    queues: &BTreeMap<String, Queue>,
+    name: &str,
+    requires: &[String],
+) -> Vec<String> {
+    let mut asked = requires.to_vec();
+    for label in queues.get(name).map_or(&[][..], |q| q.requires.as_slice()) {
+        if !asked.contains(label) {
+            asked.push(label.clone());
+        }
+    }
+    asked
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self {
+            buses: Vec::new(),
+            labels: Vec::new(),
+            priority: 50,
+            max_cpu: None,
+            max_memory: None,
+            max_running: 0,
+            max_running_per_bus: 0,
+            max_unfinished: 0,
+            max_unfinished_per_project: 0,
+            submitters: Vec::new(),
+            requires: Vec::new(),
+            lend_to: Vec::new(),
+            reclaim_grace_seconds: 120,
+            settle_seconds: 30,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -515,6 +572,8 @@ pub struct Profile {
     pub cache_key: Option<String>,
     #[serde(default)]
     pub platform: Option<ProfilePlatform>,
+    #[serde(default)]
+    pub queue: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -600,6 +659,7 @@ pub struct PassengerSpec {
     pub cache_reset: bool,
     pub branch: Option<String>,
     pub class: Option<String>,
+    pub queue: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1093,6 +1153,99 @@ impl DepotConfig {
                 )));
             }
         }
+        let queues = self.queues();
+        let mut claimed: BTreeMap<BTreeSet<&str>, &str> = BTreeMap::new();
+        for (name, queue) in &self.queues {
+            let at = |key: &str, what: String| invalid(format!("queues.{name}.{key} {what}"));
+            if !is_name(name) {
+                return Err(invalid(format!(
+                    "queues.{name}: the name must be lower case letters, digits, `.`, `_` or `-`"
+                )));
+            }
+            if queue.priority > 100 {
+                return Err(at("priority", "must be 0 to 100".into()));
+            }
+            if let Some(label) = queue.labels.iter().find(|l| !is_name(l)) {
+                return Err(at("labels", format!("{label:?} is not a plain name")));
+            }
+            let unknown = queue.buses.iter().find(|b| {
+                !(self.buses.keys().chain(&self.fleet.expected_buses))
+                    .any(|k| k.eq_ignore_ascii_case(b))
+            });
+            if let Some(bus) = unknown {
+                return Err(at(
+                    "buses",
+                    format!(
+                        "names {bus:?}, which is in neither [buses.*] nor fleet.expected_buses"
+                    ),
+                ));
+            }
+            if queues[name].buses.is_empty() && name != "default" {
+                return Err(at(
+                    "buses",
+                    "names no bus: list buses, or labels that a bus carries".into(),
+                ));
+            }
+            if let Some(target) = queue
+                .lend_to
+                .iter()
+                .find(|t| *t == name || !queues.contains_key(*t))
+            {
+                return Err(at(
+                    "lend_to",
+                    format!("names {target:?}, which is this queue or not a queue"),
+                ));
+            }
+            if let Some(label) = queue.requires.iter().find(|label| {
+                queues[name].buses.iter().any(|bus| {
+                    !self
+                        .buses
+                        .iter()
+                        .any(|(key, b)| key.eq_ignore_ascii_case(bus) && b.labels.contains(label))
+                })
+            }) {
+                return Err(at(
+                    "requires",
+                    format!("lists {label:?}, which not every bus of the queue carries"),
+                ));
+            }
+            if !queue.requires.is_empty() {
+                let set: BTreeSet<&str> = queue.requires.iter().map(String::as_str).collect();
+                if let Some(other) = claimed.insert(set, name) {
+                    return Err(at(
+                        "requires",
+                        format!("is the same set as queues.{other}.requires"),
+                    ));
+                }
+            }
+            if let Some(cpu) = &queue.max_cpu {
+                if parse_cpu(cpu).map_err(|e| at("max_cpu", e.message))? > cap.nano_cpus {
+                    return Err(at("max_cpu", format!("{cpu:?} is above limits.max_cpu")));
+                }
+            }
+            if let Some(memory) = &queue.max_memory {
+                if parse_bytes(memory).map_err(|e| at("max_memory", e.message))? > cap.memory_bytes
+                {
+                    return Err(at(
+                        "max_memory",
+                        format!("{memory:?} is above limits.max_memory"),
+                    ));
+                }
+            }
+        }
+        if !self.queues.is_empty() && queues.get("default").map_or(true, |q| q.buses.is_empty()) {
+            return Err(invalid(
+                "queues.default.buses names no bus: every bus is in another queue, so leave one out of them or list it under [queues.default]"
+                    .into(),
+            ));
+        }
+        for (name, profile) in &self.profiles {
+            if let Some(queue) = profile.queue.as_ref().filter(|q| !queues.contains_key(*q)) {
+                return Err(invalid(format!(
+                    "profiles.{name}.queue names {queue:?}, which is not a queue"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -1133,6 +1286,7 @@ impl DepotConfig {
                 image: None,
                 disk: None,
                 disk_use: DiskUse::Heavy,
+                queue: None,
                 caches: Vec::new(),
                 requires: Vec::new(),
                 gpus: 0,
@@ -1150,6 +1304,110 @@ impl DepotConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn queues(&self) -> BTreeMap<String, Queue> {
+        let mut known: Vec<&str> = Vec::new();
+        for name in self.buses.keys().chain(&self.fleet.expected_buses) {
+            if !known.iter().any(|k| k.eq_ignore_ascii_case(name)) {
+                known.push(name);
+            }
+        }
+        known.sort_unstable();
+        let canonical = |name: &str| {
+            known
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(name))
+                .map_or_else(|| name.to_string(), |k| k.to_string())
+        };
+        let exclusive_of = |name: &str| {
+            self.buses
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map_or(&[][..], |(_, bus)| bus.exclusive.as_slice())
+        };
+        let mut queues = BTreeMap::new();
+        if self.queues.is_empty() {
+            let labels: BTreeSet<&String> =
+                self.buses.values().flat_map(|b| &b.exclusive).collect();
+            for label in labels {
+                queues.insert(
+                    label.clone(),
+                    Queue {
+                        buses: known
+                            .iter()
+                            .filter(|k| exclusive_of(k).contains(label))
+                            .map(|k| k.to_string())
+                            .collect(),
+                        requires: vec![label.clone()],
+                        ..Queue::default()
+                    },
+                );
+            }
+            queues.insert(
+                "default".to_string(),
+                Queue {
+                    buses: known
+                        .iter()
+                        .filter(|k| exclusive_of(k).is_empty())
+                        .map(|k| k.to_string())
+                        .collect(),
+                    ..Queue::default()
+                },
+            );
+            return queues;
+        }
+        for (name, queue) in &self.queues {
+            let mut buses: BTreeSet<String> = queue.buses.iter().map(|b| canonical(b)).collect();
+            if !queue.labels.is_empty() {
+                buses.extend(
+                    self.buses
+                        .iter()
+                        .filter(|(_, bus)| queue.labels.iter().all(|l| bus.labels.contains(l)))
+                        .map(|(key, _)| key.clone()),
+                );
+            }
+            queues.insert(
+                name.clone(),
+                Queue {
+                    buses: buses.into_iter().collect(),
+                    ..queue.clone()
+                },
+            );
+        }
+        let named: BTreeSet<String> = queues.values().flat_map(|q| q.buses.clone()).collect();
+        let unnamed: Vec<String> = known
+            .iter()
+            .filter(|k| !named.contains(**k))
+            .map(|k| k.to_string())
+            .collect();
+        if !unnamed.is_empty() || queues.contains_key("default") {
+            let default = queues.entry("default".to_string()).or_default();
+            default.buses.extend(unnamed);
+            default.buses.sort();
+        }
+        queues
+    }
+
+    pub fn refuse_queue_removal(
+        &self,
+        next: &DepotConfig,
+        unfinished: &BTreeMap<String, u64>,
+    ) -> Result<(), DepotError> {
+        let kept = next.queues();
+        match self
+            .queues()
+            .keys()
+            .filter(|name| !kept.contains_key(*name))
+            .find_map(|name| unfinished.get(name).filter(|n| **n > 0).map(|n| (name, n)))
+        {
+            Some((name, count)) => Err(invalid(format!(
+                "queues.{name} cannot be removed while {count} passenger{} in it {} unfinished",
+                if *count == 1 { "" } else { "s" },
+                if *count == 1 { "is" } else { "are" },
+            ))),
+            None => Ok(()),
+        }
     }
 
     pub fn reloaded(&self, mut next: DepotConfig) -> Reloaded {
@@ -1404,6 +1662,7 @@ impl DepotConfig {
             cache_reset: spec.cache_reset,
             alternatives: Vec::new(),
             class: spec.class,
+            queue: spec.queue,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -1477,6 +1736,54 @@ impl DepotConfig {
         request.alternatives = found;
         request.check()?;
         Ok(request)
+    }
+
+    pub fn admit_to_queue(
+        &self,
+        queue: &str,
+        principal: &str,
+        request: &PassengerRequest,
+    ) -> Result<(), DepotError> {
+        let Some(rules) = self.queues().remove(queue) else {
+            return Ok(());
+        };
+        if !rules.submitters.is_empty() && !rules.submitters.iter().any(|s| s == principal) {
+            return Err(DepotError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "{principal} may not submit to queue {queue:?}; only the principals in queues.{queue}.submitters may"
+                ),
+            ));
+        }
+        if let Some(max) = &rules.max_cpu {
+            let max =
+                parse_cpu(max).map_err(|e| invalid(format!("queues.{queue}.max_cpu: {e}")))?;
+            if request.resources.nano_cpus > max {
+                return Err(DepotError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "cpu {} is over queues.{queue}.max_cpu of {}",
+                        format_cpu(request.resources.nano_cpus),
+                        format_cpu(max)
+                    ),
+                ));
+            }
+        }
+        if let Some(max) = &rules.max_memory {
+            let max =
+                parse_bytes(max).map_err(|e| invalid(format!("queues.{queue}.max_memory: {e}")))?;
+            if request.resources.memory_bytes > max {
+                return Err(DepotError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "memory {} is over queues.{queue}.max_memory of {}",
+                        format_memory(request.resources.memory_bytes),
+                        format_memory(max)
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.

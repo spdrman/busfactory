@@ -1,9 +1,3 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limit {
-    pub capacity: u64,
-    pub spareable: bool,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Holder {
     pub want: Vec<u64>,
@@ -36,30 +30,23 @@ pub fn hard_end(
     started_at.unwrap_or(placed_at + start_timeout) + timeout + margin
 }
 
-fn fits(limits: &[Limit], used: &[u64], want: &[u64]) -> bool {
-    limits
-        .iter()
-        .zip(used.iter().zip(want))
-        .all(|(l, (u, w))| u.saturating_add(*w) <= l.capacity)
-}
-
 fn earliest_fit(
-    limits: &[Limit],
+    capacity: &[u64],
     holders: &[Holder],
     want: &[u64],
     now: i64,
     end: impl Fn(&Holder) -> Option<i64>,
 ) -> Option<(i64, Vec<u64>, Vec<usize>)> {
-    let mut used = vec![0u64; limits.len()];
+    let mut used = vec![0u64; capacity.len()];
     for h in holders {
         for (u, w) in used.iter_mut().zip(&h.want) {
             *u += w;
         }
     }
-    let short: Vec<bool> = limits
+    let short: Vec<bool> = capacity
         .iter()
         .zip(used.iter().zip(want))
-        .map(|(l, (u, w))| u.saturating_add(*w) > l.capacity)
+        .map(|(c, (u, w))| u.saturating_add(*w) > *c)
         .collect();
     if !short.iter().any(|s| *s) {
         return Some((now, used, Vec::new()));
@@ -84,7 +71,11 @@ fn earliest_fit(
             }
             k += 1;
         }
-        if fits(limits, &used, want) {
+        if capacity
+            .iter()
+            .zip(used.iter().zip(want))
+            .all(|(c, (u, w))| u.saturating_add(*w) <= *c)
+        {
             return Some((t, used, left));
         }
     }
@@ -92,29 +83,23 @@ fn earliest_fit(
 }
 
 pub fn guaranteed_start(
-    limits: &[Limit],
+    capacity: &[u64],
     holders: &[Holder],
     want: &[u64],
     now: i64,
 ) -> Option<Start> {
-    let (at, used, waits_for) = earliest_fit(limits, holders, want, now, |h| h.hard_end)?;
-    let expected = earliest_fit(limits, holders, want, now, |h| {
+    let (at, used, waits_for) = earliest_fit(capacity, holders, want, now, |h| h.hard_end)?;
+    let expected = earliest_fit(capacity, holders, want, now, |h| {
         match (h.expected_end, h.hard_end) {
             (Some(e), Some(d)) => Some(e.min(d)),
             (e, d) => e.or(d),
         }
     })
     .map_or(at, |f| f.0.min(at));
-    let spare = limits
+    let spare = capacity
         .iter()
         .zip(used.iter().zip(want))
-        .map(|(l, (u, w))| {
-            if *w > 0 && !l.spareable {
-                0
-            } else {
-                l.capacity.saturating_sub(u + w)
-            }
-        })
+        .map(|(c, (u, w))| c.saturating_sub(u + w))
         .collect();
     Some(Start {
         at,

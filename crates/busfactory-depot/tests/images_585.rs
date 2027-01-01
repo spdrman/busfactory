@@ -41,6 +41,7 @@ fn profile_using(alias: &str) -> Profile {
         cache_key: None,
         platform: None,
         disk_use: Default::default(),
+        queue: None,
     }
 }
 

@@ -68,6 +68,7 @@ fn passenger(s: &Spec) -> PassengerStatus {
         updated_at_ms: s.ms,
         hint: None,
         placement: None,
+        queue: None,
     }
 }
 

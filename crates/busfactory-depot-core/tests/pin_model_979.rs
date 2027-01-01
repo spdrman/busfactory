@@ -1,20 +1,11 @@
 use busfactory_depot_core::pin::{
-    boarding, choose_bus, guaranteed_start, hard_end, Boarding, Holder, Limit, Start,
+    boarding, choose_bus, guaranteed_start, hard_end, Boarding, Holder, Start,
 };
 
 const MARGIN: i64 = 180;
 
-fn limits(cpu: u64, heavy: u64) -> Vec<Limit> {
-    vec![
-        Limit {
-            capacity: cpu,
-            spareable: true,
-        },
-        Limit {
-            capacity: heavy,
-            spareable: false,
-        },
-    ]
+fn limits(cpu: u64, heavy: u64) -> Vec<u64> {
+    vec![cpu, heavy]
 }
 
 fn holder(cpu: u64, heavy: u64, end: Option<i64>) -> Holder {
@@ -41,7 +32,7 @@ fn the_guaranteed_start_is_the_first_hard_end_at_which_every_limit_fits_979() {
 fn a_want_that_fits_now_starts_now_979() {
     let s = guaranteed_start(&limits(16, 3), &[holder(4, 0, Some(900))], &[8, 1], 40).unwrap();
     assert_eq!(s.at, 40);
-    assert_eq!(s.spare, vec![4, 0]);
+    assert_eq!(s.spare, vec![4, 2]);
 }
 
 #[test]
@@ -92,10 +83,19 @@ fn the_spare_is_taken_by_a_spare_boarding_and_not_by_one_that_ends_before_the_st
 }
 
 #[test]
-fn a_slot_limit_the_head_uses_has_no_spare_979() {
+fn a_heavy_slot_left_over_at_the_start_is_spare_and_boards_under_the_spare_rule_979() {
     let holders = [holder(4, 1, Some(1000)), holder(4, 1, Some(1000))];
     let s = guaranteed_start(&limits(32, 3), &holders, &[4, 2], 0).unwrap();
-    assert_eq!(s.spare, vec![28, 0]);
+    assert_eq!(s.spare, vec![28, 1]);
+    let mut spare = s.spare.clone();
+    assert_eq!(
+        boarding(s.at, &mut spare, &[2, 1], 9000, None, MARGIN),
+        Some(Boarding::Spare)
+    );
+    assert_eq!(
+        boarding(s.at, &mut spare, &[2, 1], 9000, None, MARGIN),
+        None
+    );
 }
 
 #[test]
@@ -167,10 +167,7 @@ fn accepted_boardings_never_move_the_start_later_and_the_head_fits_at_it_979() {
                 )
             })
             .collect();
-        let want = [
-            1 + rng.below(limits[0].capacity),
-            rng.below(limits[1].capacity + 1),
-        ];
+        let want = [1 + rng.below(limits[0]), rng.below(limits[1] + 1)];
         let Some(first) = guaranteed_start(&limits, &holders, &want, 0) else {
             continue;
         };
@@ -182,7 +179,7 @@ fn accepted_boardings_never_move_the_start_later_and_the_head_fits_at_it_979() {
             let used: Vec<u64> = (0..2)
                 .map(|d| holders.iter().map(|h| h.want[d]).sum())
                 .collect();
-            if (0..2).any(|d| used[d] + w[d] > limits[d].capacity) {
+            if (0..2).any(|d| used[d] + w[d] > limits[d]) {
                 continue;
             }
             let Some(how) = boarding(first.at, &mut spare, &w, end, estimate, MARGIN) else {
@@ -208,7 +205,7 @@ fn accepted_boardings_never_move_the_start_later_and_the_head_fits_at_it_979() {
             .collect();
         for d in 0..2 {
             let used: u64 = at_start.iter().map(|h| h.want[d]).sum();
-            assert!(used + want[d] <= limits[d].capacity);
+            assert!(used + want[d] <= limits[d]);
         }
     }
 }
