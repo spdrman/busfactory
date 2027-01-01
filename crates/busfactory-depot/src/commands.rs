@@ -928,6 +928,16 @@ async fn act(
                 }
             }
         }
+        Action::Estimates { days } => {
+            let report = client.estimates(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&plain(&line));
+                }
+            }
+        }
         Action::Queue => {
             let reply = client.queue().await?;
             if json {
@@ -1946,6 +1956,7 @@ async fn send(
         repo: passenger.repo,
         cache_reset: passenger.cache_reset,
         class: passenger.class,
+        submitter: passenger.submitter,
         queue: passenger.queue,
         branch,
         project: passenger.project,

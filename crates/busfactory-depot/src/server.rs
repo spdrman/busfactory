@@ -497,6 +497,13 @@ impl Api {
                 );
                 ok(&c.seat_reservations(&who, days)?)
             }
+            (&Method::GET, ["v1", "estimates"]) => {
+                let days = number("days")?.map_or(
+                    busfactory_depot_core::seat_reservations::DEFAULT_DAYS,
+                    |n| u32::try_from(n).unwrap_or(u32::MAX),
+                );
+                ok(&c.estimates(&who, days)?)
+            }
             (&Method::GET, ["metrics"]) => {
                 let mut text = c.fleet_status().await.prometheus();
                 text.push_str(&c.drive_metrics().await);

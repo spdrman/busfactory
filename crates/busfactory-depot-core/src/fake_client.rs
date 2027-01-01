@@ -330,6 +330,7 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    estimate: None,
                     queue: request.queue.clone(),
                 },
                 logs: Vec::new(),

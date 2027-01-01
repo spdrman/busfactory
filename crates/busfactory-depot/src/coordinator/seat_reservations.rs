@@ -1,3 +1,6 @@
+use busfactory_depot_core::estimates::{
+    summarize as summarize_estimates, EstimateSample, EstimatesReport,
+};
 use busfactory_depot_core::report::FinalReport;
 use busfactory_depot_core::seat_reservations::{
     summarize, SeatReservationReport, SeatReservationSample, MAX_DAYS,
@@ -11,11 +14,11 @@ use crate::store::{int, internal, measured_peak, was_starved};
 const DAY_MS: u64 = 86_400_000;
 
 impl Coordinator {
-    pub fn seat_reservations(
+    fn finished_samples(
         &self,
         who: &Principal,
         days: u32,
-    ) -> Result<SeatReservationReport, DepotError> {
+    ) -> Result<(u64, Vec<EstimateSample>), DepotError> {
         if days == 0 || days > MAX_DAYS {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
@@ -54,7 +57,7 @@ impl Coordinator {
                 continue;
             };
             let run_ms = started.map_or(0, |s| u64::try_from(finished - s).unwrap_or(0));
-            samples.push(SeatReservationSample {
+            let seat = SeatReservationSample {
                 key: request.similarity_key(),
                 profile: request.profile.clone(),
                 image: request.image.clone(),
@@ -77,13 +80,39 @@ impl Coordinator {
                     .cpu_usec
                     .filter(|_| run_ms > 0)
                     .map(|usec| usec / run_ms),
+            };
+            samples.push(EstimateSample {
+                class: request.class.clone(),
+                submitter: request.submitter.clone(),
+                asked_cpu_millicores: request.resources.nano_cpus / 1_000_000,
+                seat,
             });
         }
+        Ok((now, samples))
+    }
+
+    pub fn seat_reservations(
+        &self,
+        who: &Principal,
+        days: u32,
+    ) -> Result<SeatReservationReport, DepotError> {
+        let (now, samples) = self.finished_samples(who, days)?;
+        let seats: Vec<SeatReservationSample> = samples.into_iter().map(|s| s.seat).collect();
         Ok(SeatReservationReport {
             days,
             observed_at_ms: now,
-            passengers: u32::try_from(samples.len()).unwrap_or(u32::MAX),
-            classes: summarize(&samples),
+            passengers: u32::try_from(seats.len()).unwrap_or(u32::MAX),
+            classes: summarize(&seats),
         })
+    }
+
+    pub fn estimates(&self, who: &Principal, days: u32) -> Result<EstimatesReport, DepotError> {
+        let (now, samples) = self.finished_samples(who, days)?;
+        Ok(summarize_estimates(
+            &samples,
+            days,
+            now,
+            self.config().fleet.over_ask_warn_percent,
+        ))
     }
 }

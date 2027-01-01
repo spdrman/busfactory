@@ -318,6 +318,10 @@ pub(crate) const HELP: [&str; 9] = [
 ];
 
 /// What is known of the passenger, above its output.
+pub fn estimate_lines(_passenger: &PassengerStatus) -> Vec<String> {
+    Vec::new()
+}
+
 fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now: u64, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let head = format!("{}  trip {}  bus {bus}", s.state.as_str(), s.trip.number);

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 3_600_000;
+const ESTIMATE_DAYS: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusReport {
@@ -149,6 +150,8 @@ pub struct FleetReport {
     pub passengers: BTreeMap<String, ArchPassengers>,
     pub flags: Vec<Flag>,
     pub unavailable: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimates: Option<busfactory_depot_core::estimates::EstimatesReport>,
 }
 
 fn spread(mut values: Vec<u64>) -> Spread {
@@ -479,6 +482,7 @@ pub fn build(
             .filter(|field| !fleet.report_fields.iter().any(|sent| sent == *field))
             .map(|field| format!("{field}: this coordinator is too old to send it"))
             .collect(),
+        estimates: None,
     }
 }
 
@@ -594,6 +598,7 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
         }
     }
     report.unavailable.extend(unavailable);
+    report.estimates = client.estimates(ESTIMATE_DAYS).await.ok();
     Ok(report)
 }
 

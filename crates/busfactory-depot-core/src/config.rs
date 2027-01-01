@@ -254,6 +254,7 @@ pub struct Fleet {
     pub smartctl_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload_clear_seconds: Option<u64>,
+    pub over_ask_warn_percent: u32,
 }
 
 impl Fleet {
@@ -308,6 +309,7 @@ impl Default for Fleet {
             io_attribution_minutes: 5,
             smartctl_image: None,
             overload_clear_seconds: None,
+            over_ask_warn_percent: crate::estimates::DEFAULT_WARN_PERCENT,
         }
     }
 }
@@ -699,6 +701,7 @@ pub struct PassengerSpec {
     pub cache_reset: bool,
     pub branch: Option<String>,
     pub class: Option<String>,
+    pub submitter: Option<String>,
     pub queue: Option<String>,
 }
 
@@ -1718,6 +1721,7 @@ impl DepotConfig {
             cache_reset: spec.cache_reset,
             alternatives: Vec::new(),
             class: spec.class,
+            submitter: spec.submitter,
             queue: spec.queue,
             reserve_memory_bytes: profile
                 .as_ref()

@@ -167,6 +167,13 @@ pub enum Action {
         about = "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per arch, and what looks wrong (use --json)"
     )]
     Report,
+    #[command(
+        about = "How well passengers estimated their memory and cpu, per profile, class and submitter, and who asks for more than twice what they used"
+    )]
+    Estimates {
+        #[arg(long, value_name = "DAYS", default_value_t = busfactory_depot_core::seat_reservations::DEFAULT_DAYS)]
+        days: u32,
+    },
     /// Change the config file
     #[command(subcommand)]
     Config(ConfigAction),
@@ -637,6 +644,12 @@ pub struct PassengerArgs {
         help = "Name the kind of passenger (lower case letters, digits, . _ -), so passengers of one kind share what the queue learns about their memory"
     )]
     pub class: Option<String>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Name who asks (lower case letters, digits, . _ -), so the estimates report can say who asks for more than the passenger used"
+    )]
+    pub submitter: Option<String>,
     #[arg(
         long,
         value_name = "NAME",

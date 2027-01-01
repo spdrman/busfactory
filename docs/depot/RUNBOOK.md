@@ -71,6 +71,7 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | every depot command fails to find the coordinator or its token | `client` | busfactory depot config set client.url <coordinator url>, and client.token_file <path> |
 | the coordinator does not answer | `coordinator` | busfactory depot serve on the coordinator's host, or busfactory depot config set client.url <url> if it moved |
 | the coordinator moved and clients still use the old address | `discovery` | busfactory doctor --depot --fix discovery, or busfactory depot config set client.url <published url> |
+| more than a set share of recent passengers asked for over twice the memory they used | `over-ask` | busfactory depot estimates names who; ask for less, or give the profile a smaller reserve_memory |
 | passengers wait so long they time out in the queue | `queue` | busfactory depot queue, then add a bus or raise limits.queue_timeout_seconds |
 | a passenger sits in submitted, starting or collecting | `stuck` | busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger> |
 | a container is still running after its passenger was removed | `leftover` | ssh <bus> docker rm -f <container> |

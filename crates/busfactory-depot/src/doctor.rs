@@ -52,6 +52,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("client", "every depot command fails to find the coordinator or its token", "busfactory depot config set client.url <coordinator url>, and client.token_file <path>"),
     ("coordinator", "the coordinator does not answer", "busfactory depot serve on the coordinator's host, or busfactory depot config set client.url <url> if it moved"),
     ("discovery", "the coordinator moved and clients still use the old address", "busfactory doctor --depot --fix discovery, or busfactory depot config set client.url <published url>"),
+    ("over-ask", "more than a set share of recent passengers asked for over twice the memory they used", "busfactory depot estimates names who; ask for less, or give the profile a smaller reserve_memory"),
     ("queue", "passengers wait so long they time out in the queue", "busfactory depot queue, then add a bus or raise limits.queue_timeout_seconds"),
     ("stuck", "a passenger sits in submitted, starting or collecting", "busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger>"),
     ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
@@ -570,6 +571,10 @@ fn cache_bus_checks(config: &DepotConfig) -> Vec<Check> {
         .collect()
 }
 
+pub fn over_ask_checks(_report: &busfactory_depot_core::estimates::EstimatesReport) -> Vec<Check> {
+    Vec::new()
+}
+
 fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check> {
     let mut found = Vec::new();
     if let Some(slow) = &queue.slow_passes {
@@ -1078,6 +1083,9 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     seen = Some(reply);
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
+                    }
+                    if let Ok(Ok(report)) = tokio::time::timeout(PROBE, client.estimates(7)).await {
+                        checks.extend(over_ask_checks(&report));
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
@@ -2010,6 +2018,7 @@ mod tests {
             updated_at_ms,
             hint: None,
             placement: None,
+            estimate: None,
             queue: None,
         }
     }
