@@ -18,7 +18,7 @@ use busfactory_depot_core::io_attribution::IoTop;
 use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
-use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
+use busfactory_depot_core::request::{is_env_name, placement_labels, MAX_EXTRA_LUGGAGE};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
@@ -894,6 +894,9 @@ async fn act(
                         p.oldest_wait_ms / 1000
                     ));
                 }
+                for wait in &reply.key_waits {
+                    say(&plain(wait));
+                }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
                     for line in placement_lines(head) {
@@ -957,6 +960,19 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         } else {
             format!("{tags} only {} passengers", plain(&w.exclusive.join(",")))
         };
+        let cpu = w
+            .hardware
+            .as_ref()
+            .and_then(|h| h.cpu.as_ref())
+            .map_or_else(String::new, |cpu| {
+                let cores = cpu
+                    .cores
+                    .map_or_else(String::new, |n| format!(", {n} cores"));
+                format!(
+                    "  cpu {}{cores}",
+                    plain(cpu.model.as_deref().unwrap_or("model unknown"))
+                )
+            });
         let gpus = if w.gpus.is_none() {
             String::new()
         } else {
@@ -1057,7 +1073,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         };
         let space = format!("{space}{host_volume}");
         let driver = format!("  driver {}", plain(w.driver.as_deref().unwrap_or("swarm")));
-        let why = format!("{reason}{driver}{note}{space}{measured}{seats}{io}{gpus}{tags}");
+        let why = format!("{reason}{driver}{cpu}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -1843,7 +1859,14 @@ async fn send(
         execution_timeout_seconds: seconds(passenger.timeout)?,
         queue_timeout_seconds: seconds(passenger.queue_timeout)?,
         priority: passenger.priority,
-        requires: passenger.requires,
+        requires: passenger
+            .requires
+            .into_iter()
+            .chain(placement_labels(
+                passenger.cpu_model.as_deref(),
+                passenger.bus.as_deref(),
+            )?)
+            .collect(),
         gpus: passenger.gpus,
         retries: passenger.retries,
         retry_on_timeout: passenger.retry_on.is_some(),

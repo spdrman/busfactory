@@ -216,6 +216,8 @@ pub struct QueueResponse {
     pub slow_pass: Option<crate::slow_pass::SlowPass>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_chains: Vec<CacheChain>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_waits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
 }
@@ -278,6 +280,13 @@ impl QueueResponse {
         }
         profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
         let mut cache_chains: Vec<CacheChain> = Vec::new();
+        let key_waits: Vec<String> = queued
+            .iter()
+            .filter(|passenger| passenger.waits_on_cache_key())
+            .filter_map(|passenger| {
+                Some(format!("{}: {}", passenger.id, passenger.reason.as_ref()?))
+            })
+            .collect();
         for passenger in &queued {
             let Some(key) = &passenger.request.cache_key else {
                 continue;
@@ -340,6 +349,7 @@ impl QueueResponse {
             slow_passes: None,
             slow_pass: None,
             cache_chains,
+            key_waits,
             load: None,
         }
     }

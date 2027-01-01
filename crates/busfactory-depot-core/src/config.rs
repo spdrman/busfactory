@@ -16,8 +16,8 @@ use crate::driver::MAX_FLEET_NAME;
 use crate::error::{DepotError, ErrorCode};
 use crate::id::TicketId;
 use crate::request::{
-    is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
-    DRIVER_LABEL,
+    is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, BUS_LABEL,
+    CPU_LABEL, DEFAULT_PIDS_LIMIT, DRIVER_LABEL,
 };
 use crate::resources::{
     format_bytes, format_cpu, format_memory, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
@@ -111,6 +111,39 @@ pub struct DiskGroup {
     pub disk_slots: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskSlots {
+    Count(u32),
+    Auto,
+}
+
+impl Serialize for DiskSlots {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Count(n) => serializer.serialize_u32(*n),
+            Self::Auto => serializer.serialize_str("auto"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DiskSlots {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Count(u32),
+            Word(String),
+        }
+        match Written::deserialize(deserializer)? {
+            Written::Count(n) => Ok(Self::Count(n)),
+            Written::Word(word) if word == "auto" => Ok(Self::Auto),
+            Written::Word(word) => Err(serde::de::Error::custom(format!(
+                "disk_slots {word:?} must be a whole number or \"auto\""
+            ))),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiskUse {
@@ -177,7 +210,7 @@ pub struct Bus {
     pub disk: Option<String>,
     pub gpus: u32,
     pub work_volume: Option<BTreeMap<String, String>>,
-    pub disk_slots: Option<u32>,
+    pub disk_slots: Option<DiskSlots>,
     pub disk_group: Option<String>,
     pub drive_counters: bool,
     pub drive_tbw: BTreeMap<String, f64>,
@@ -886,7 +919,7 @@ impl DepotConfig {
             ));
         }
         for (name, bus) in &self.buses {
-            if bus.disk_slots == Some(0) {
+            if bus.disk_slots == Some(DiskSlots::Count(0)) {
                 return Err(invalid(format!(
                     "buses.{name}.disk_slots must be at least 1"
                 )));
@@ -1133,6 +1166,8 @@ impl DepotConfig {
             if let Some(label) = profile.requires.iter().find(|l| {
                 !is_label(l)
                     || !(declared.contains(l.as_str())
+                        || l.starts_with(CPU_LABEL)
+                        || l.starts_with(BUS_LABEL)
                         || l.strip_prefix(DRIVER_LABEL)
                             .is_some_and(|driver| drivers.contains(driver)))
             }) {
