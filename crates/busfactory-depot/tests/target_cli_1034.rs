@@ -105,7 +105,7 @@ fn depot_queue_prints_the_target_of_each_queue_block_head_1034() {
             ticket_id: TicketId::new(),
             profile: "pw".into(),
             waited_ms: 5_000,
-            reason: None,
+            reason: Some("waits for a bus".into()),
             target: Some(LIVE.into()),
         }),
     };
@@ -120,7 +120,7 @@ fn depot_queue_prints_the_target_of_each_queue_block_head_1034() {
     };
     let lines = queue_lines(&reply);
     assert!(
-        lines.iter().any(|l| l.contains("pw") && l.contains(LIVE)),
+        lines.iter().any(|l| l.contains("pw") && l.ends_with(LIVE)),
         "{lines:?}"
     );
 }

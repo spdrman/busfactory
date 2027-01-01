@@ -194,6 +194,34 @@ fn a_queue_that_requires_a_label_narrows_every_passenger_in_it_1034() {
     assert_eq!(said, "label bench, arm64 (1 bus)");
 }
 
+#[test]
+fn a_plain_passenger_with_no_eligible_bus_in_its_queue_says_any_with_zero_buses_1034() {
+    let plain = request(json!({"platform": {"arch": "amd64"}}));
+    assert_eq!(target(&plain, &[]), "any (0 buses)");
+    let mut out = fleet();
+    out.iter_mut().for_each(|w| w.eligible = false);
+    assert_eq!(target(&plain, &out), "any (0 buses)");
+}
+
+#[test]
+fn a_borrowing_queue_counts_the_buses_lent_to_it_1034() {
+    let mut config = DepotConfig::default();
+    config.queues.insert(
+        "main".into(),
+        serde_json::from_value(json!({
+            "buses": ["mars", "colima"],
+            "lend_to": ["batch"]
+        }))
+        .unwrap(),
+    );
+    config
+        .queues
+        .insert("batch".into(), serde_json::from_value(json!({})).unwrap());
+    let wants = request(json!({"platform": {"arch": "amd64"}}));
+    let said = target_of(&wants, &config.queues(), "batch", &fleet());
+    assert_eq!(said, "amd64 (1 bus)");
+}
+
 fn queued(wants: PassengerRequest) -> PassengerStatus {
     let trip: TripStatus = serde_json::from_value(json!({
         "id": TicketId::new(),

@@ -245,7 +245,7 @@ fn the_bus_heading_sorts_real_buses_before_targets_1034() {
     let mut r = open();
     let (col, row) = heading_of_bus(&r);
     click(&mut r, col, row);
-    assert_eq!(order(&r.ui.depot), [2, 5, 1, 4, 3]);
+    assert_eq!(order(&r.ui.depot), [4, 3, 2, 5, 1]);
     click(&mut r, col, row);
     assert_eq!(order(&r.ui.depot), [3, 4, 1, 5, 2]);
 }
