@@ -739,7 +739,7 @@ pub fn install(
             if std::fs::symlink_metadata(d).is_err() {
                 if let Err(e) = create_private_dir(d) {
                     undo(&made, &[], &[]);
-                    return Err(InstallError::Io(format!("{}: {e}", d.display())));
+                    return Err(InstallError::Io(e.to_string()));
                 }
                 made.push(d.to_path_buf());
             }

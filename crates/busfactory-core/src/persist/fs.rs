@@ -60,7 +60,8 @@ pub fn no_space_left(folder: &Path, free: Option<u64>) -> String {
 }
 
 pub fn describe(path: &Path, e: &io::Error, free: Option<u64>) -> String {
-    if e.raw_os_error() == Some(28) || e.kind() == io::ErrorKind::StorageFull {
+    let enospc = cfg!(unix) && e.raw_os_error() == Some(28);
+    if enospc || e.kind() == io::ErrorKind::StorageFull {
         return no_space_left(path.parent().unwrap_or(path), free);
     }
     format!("{}: {e}", path.display())

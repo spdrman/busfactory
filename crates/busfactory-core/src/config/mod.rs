@@ -480,6 +480,7 @@ pub struct Persist {
     pub commit_history_cap: u32,
     pub session_retention_days: u32,
     pub log_files_kept: u32,
+    pub disk_warn_free: u64,
     /// Thinking blocks go to transcripts only when this is on (09 section 4).
     pub store_thinking: bool,
 }
@@ -492,6 +493,7 @@ impl Default for Persist {
             commit_history_cap: 4096,
             session_retention_days: 30,
             log_files_kept: 7,
+            disk_warn_free: 5 << 30,
             store_thinking: false,
         }
     }

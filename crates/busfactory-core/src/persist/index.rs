@@ -34,9 +34,8 @@ CREATE TABLE IF NOT EXISTS memory_files (path TEXT PRIMARY KEY, scope TEXT, kind
     hash TEXT);
 ";
 
-const LOW_FREE: u64 = 1 << 30;
-
 pub(crate) fn index_failure(path: &Path, e: &rusqlite::Error, free: Option<u64>) -> io::Error {
+    const LOW_FREE: u64 = 1 << 30;
     let write_failed = matches!(
         e.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DiskFull)
@@ -57,16 +56,37 @@ pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
 }
 
-fn remove_unusable_sidecars(path: &Path, _why: &rusqlite::Error) {
+fn remove_unusable_sidecars(path: &Path, why: &rusqlite::Error) {
+    let dead = matches!(
+        why.sqlite_error_code(),
+        Some(
+            rusqlite::ErrorCode::CannotOpen
+                | rusqlite::ErrorCode::DiskFull
+                | rusqlite::ErrorCode::SystemIoFailure
+        )
+    );
+    if !dead {
+        return;
+    }
     const SHM_HEADER: u64 = 32 * 1024;
-    for (side, smallest_usable) in [("-wal", 1), ("-shm", SHM_HEADER)] {
+    let side = |suffix: &str| {
         let mut name = path.as_os_str().to_owned();
-        name.push(side);
-        let name = PathBuf::from(name);
-        let unusable = fs::metadata(&name).is_ok_and(|m| m.is_file() && m.len() < smallest_usable);
-        if unusable {
-            let _ = fs::remove_file(name);
-        }
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let len = |p: &Path| {
+        fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let (wal, shm) = (side("-wal"), side("-shm"));
+    let shm_unusable = len(&shm).is_none_or(|n| n < SHM_HEADER);
+    if shm_unusable && len(&wal) == Some(0) {
+        let _ = fs::remove_file(&wal);
+    }
+    if len(&shm).is_some_and(|n| n < SHM_HEADER) {
+        let _ = fs::remove_file(&shm);
     }
 }
 
@@ -133,18 +153,13 @@ impl Index {
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {
-        let opened = Self::open_unchecked(path);
-        if opened.is_err() {
-            remove_unusable_sidecars(path, &rusqlite::Error::InvalidQuery);
-        }
-        opened
-    }
-
-    fn open_unchecked(path: &Path) -> io::Result<Self> {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
-        let fail = |e: rusqlite::Error| index_failure(path, &e, free_bytes(path));
+        let fail = |e: rusqlite::Error| {
+            remove_unusable_sidecars(path, &e);
+            index_failure(path, &e, free_bytes(path))
+        };
         let damaged = |e: &rusqlite::Error| {
             matches!(
                 e.sqlite_error_code(),

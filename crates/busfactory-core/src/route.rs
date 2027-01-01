@@ -1316,7 +1316,7 @@ pub fn save(
         Ok(_) if !force => return Err(SaveError::Exists(path)),
         Ok(_) => {}
     }
-    create_private_dir(dir).map_err(|e| SaveError::Io(format!("{}: {e}", dir.display())))?;
+    create_private_dir(dir).map_err(|e| SaveError::Io(e.to_string()))?;
     let body: Vec<&str> = text
         .lines()
         .skip_while(|l| {

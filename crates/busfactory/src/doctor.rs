@@ -256,37 +256,63 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
-const DISK_WARN_FREE: u64 = 5 << 30;
+fn volume_of(dir: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        dir.ancestors()
+            .find_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
 
 fn disk_check(paths: &Paths, floor: u64) -> Check {
+    let mut volumes: Vec<(Option<u64>, Vec<(&str, &Path)>)> = Vec::new();
+    for (name, dir) in [
+        ("data", paths.data.as_path()),
+        ("state", paths.state.as_path()),
+        ("cache", paths.cache.as_path()),
+    ] {
+        let id = volume_of(dir);
+        match volumes.iter_mut().find(|(v, _)| id.is_some() && *v == id) {
+            Some((_, folders)) => folders.push((name, dir)),
+            None => volumes.push((id, vec![(name, dir)])),
+        }
+    }
     let mut seen = Vec::new();
     let mut low = Vec::new();
-    for (name, dir) in [
-        ("data", &paths.data),
-        ("state", &paths.state),
-        ("cache", &paths.cache),
-    ] {
-        match free_bytes(dir) {
+    for (_, folders) in &volumes {
+        let listed = folders
+            .iter()
+            .map(|(name, dir)| format!("{name} {}", dir.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match free_bytes(folders[0].1) {
             Some(free) => {
-                seen.push(format!(
-                    "{name} {} {} free",
-                    dir.display(),
-                    human_bytes(free)
-                ));
+                seen.push(format!("{listed}: {} free", human_bytes(free)));
                 if free < floor {
+                    let dirs = folders
+                        .iter()
+                        .map(|(_, dir)| dir.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     low.push(format!(
-                        "the disk holding {} has {} free, floor is {}",
-                        dir.display(),
+                        "the disk holding {dirs} has {} free, floor is {}",
                         human_bytes(free),
                         human_bytes(floor)
                     ));
                 }
             }
-            None => seen.push(format!("{name} {} free space unknown", dir.display())),
+            None => seen.push(format!("{listed}: free space unknown")),
         }
     }
     match low.is_empty() {
-        true => check("disk", true, seen.join(", ")),
+        true => check("disk", true, seen.join("; ")),
         false => check("disk", false, low.join("; ")),
     }
 }
@@ -494,7 +520,13 @@ pub fn doctor(
         worktree_check(&paths),
         index_check(&paths),
         dirs_check(&paths),
-        disk_check(&paths, DISK_WARN_FREE),
+        disk_check(
+            &paths,
+            cfg.as_ref()
+                .map_or(config::Persist::default().disk_warn_free, |c| {
+                    c.persist.disk_warn_free
+                }),
+        ),
         config_folders_check(&paths),
     ];
     #[cfg(target_os = "macos")]
