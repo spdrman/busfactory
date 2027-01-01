@@ -68,7 +68,7 @@ fn fleet() -> Fleet {
     backend.add_bus_info(bus("colima", Arch::Arm64, &["bench"], 4, 10));
     backend.add_bus_info(bus("mars", Arch::Amd64, &[], 16, 64));
     backend.add_bus_info(bus("docker-desktop", Arch::Arm64, &[], 8, 16));
-    let mut config = DepotConfig::default();
+    let mut config = DepotConfig::parse("[buses.colima]\nlabels = [\"bench\"]\n").unwrap();
     config.server.state_dir = dir.path().join("state");
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
         config.images.insert(

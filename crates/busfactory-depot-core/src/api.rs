@@ -468,7 +468,7 @@ impl QueueBlock {
                             .unwrap_or_else(|| "custom".to_string()),
                         waited_ms: now.saturating_sub(p.trip.created_at_ms),
                         reason: p.reason.clone(),
-                        target: None,
+                        target: Some(crate::target::target_of(&p.request, &queues, name, buses)),
                     }),
                 }
             })

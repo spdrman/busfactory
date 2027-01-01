@@ -384,7 +384,10 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
-                Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
+                Column::Bus => {
+                    let named = |j: &PassengerStatus| (shows_target(j), self.bus_name(j));
+                    directed(named(a).cmp(&named(b)))
+                }
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
                         (
@@ -422,7 +425,10 @@ impl Depot {
     /// The host a passenger is on, the bus's id when the fleet does not list it, `-` for none.
     pub(crate) fn bus_name(&self, j: &PassengerStatus) -> String {
         match &j.trip.bus_id {
-            None => "-".into(),
+            None => j
+                .target
+                .as_deref()
+                .map_or_else(|| "-".into(), |t| clean(t, 40)),
             Some(id) => clean(
                 self.buses()
                     .iter()
@@ -1064,6 +1070,10 @@ fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     }
 }
 
+fn shows_target(j: &PassengerStatus) -> bool {
+    j.trip.bus_id.is_none() && j.target.is_some()
+}
+
 fn why_not(w: &BusInfo) -> String {
     if w.eligible || w.ineligible_reasons.is_empty() {
         String::new()
@@ -1107,6 +1117,14 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         70.. => (6, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
+    let wish = list
+        .iter()
+        .filter(|j| shows_target(j))
+        .filter_map(|j| j.target.as_deref())
+        .map(|t| t.chars().count().min(28) as u16)
+        .max()
+        .unwrap_or(0);
+    let bus_w = if width >= 70 { bus_w.max(wish) } else { bus_w };
     let widths = [
         (Column::Passenger, 10),
         (Column::State, state_w),
@@ -1260,6 +1278,9 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         }
         let mut styles = [fg; 7];
         styles[2] = Style::new().fg(state_colour(j.state, th));
+        if shows_target(j) {
+            styles[4] = Style::new().fg(th.waiting);
+        }
         let before = body.cuts.len();
         columns(
             body,

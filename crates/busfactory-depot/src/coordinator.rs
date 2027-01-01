@@ -32,6 +32,7 @@ use busfactory_depot_core::report::{
 };
 use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::target::target_of;
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
     OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus,
@@ -2045,6 +2046,12 @@ impl Coordinator {
             let (peaks, starved) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
             status.hint = hint_from(&peaks, &starved, &status.request);
+            status.target = Some(target_of(
+                &status.request,
+                &self.config().queues(),
+                status.queue_name(),
+                &lock(&self.seen_buses),
+            ));
         }
         if matches!(
             status.state,
@@ -2131,6 +2138,16 @@ impl Coordinator {
                     *reason = with_position(reason, position);
                 }
             }
+        }
+        let queues = self.config().queues();
+        let buses = lock(&self.seen_buses).clone();
+        for passenger in passengers.iter_mut().filter(|p| !p.state.is_terminal()) {
+            passenger.target = Some(target_of(
+                &passenger.request,
+                &queues,
+                passenger.queue_name(),
+                &buses,
+            ));
         }
         Ok(ListPage {
             next_cursor: passengers.last().filter(|_| more).map(|j| j.id),

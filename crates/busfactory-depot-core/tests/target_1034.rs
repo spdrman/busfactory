@@ -183,7 +183,11 @@ fn a_queue_that_requires_a_label_narrows_every_passenger_in_it_1034() {
     let mut config = DepotConfig::default();
     config.queues.insert(
         "pw".into(),
-        serde_json::from_value(json!({"requires": ["bench"]})).unwrap(),
+        serde_json::from_value(json!({
+            "requires": ["bench"],
+            "buses": ["colima", "mars", "docker-desktop"]
+        }))
+        .unwrap(),
     );
     let wants = request(json!({"platform": {"arch": "arm64"}}));
     let said = target_of(&wants, &config.queues(), "pw", &fleet());
