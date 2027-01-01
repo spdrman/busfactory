@@ -67,6 +67,7 @@ mod routes;
 mod runner;
 mod seat_reservations;
 mod seats;
+mod series;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);

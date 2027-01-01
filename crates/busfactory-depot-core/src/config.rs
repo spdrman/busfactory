@@ -219,6 +219,8 @@ pub struct Fleet {
     pub io_attribution_percent: u32,
     pub io_attribution_minutes: u64,
     pub smartctl_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overload_clear_seconds: Option<u64>,
 }
 
 impl Fleet {
@@ -272,6 +274,7 @@ impl Default for Fleet {
             io_attribution_percent: 15,
             io_attribution_minutes: 5,
             smartctl_image: None,
+            overload_clear_seconds: None,
         }
     }
 }
@@ -743,6 +746,12 @@ fn invalid(message: String) -> DepotError {
 }
 
 impl DepotConfig {
+    pub fn overload_clear_seconds(&self) -> u64 {
+        self.fleet
+            .overload_clear_seconds
+            .unwrap_or_else(|| 3600.min(self.limits.queue_timeout_seconds / 2))
+    }
+
     /// Parses and validates. Unknown keys are errors, so a typo cannot silently lift a limit.
     pub fn parse(text: &str) -> Result<Self, DepotError> {
         let config: Self = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;

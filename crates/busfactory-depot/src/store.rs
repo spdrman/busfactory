@@ -1373,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_of_thirteen_thousand_passengers_migrates_to_101_in_seconds_966() {
+    fn a_journal_of_thirteen_thousand_passengers_migrates_to_102_in_seconds_966() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal.sqlite");
         {
@@ -1406,7 +1406,7 @@ mod tests {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 101);
+        assert_eq!(version, 102);
         let defaulted: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM passengers WHERE queue = 'default'",

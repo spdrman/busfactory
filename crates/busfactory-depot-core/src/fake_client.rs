@@ -540,6 +540,20 @@ impl DepotClient for FakeClient {
         })
     }
 
+    async fn series(
+        &self,
+        window: &str,
+        queue: Option<&str>,
+    ) -> Result<crate::api::SeriesResponse, DepotError> {
+        drop(self.answer("series")?);
+        Ok(crate::api::SeriesResponse {
+            window: window.to_string(),
+            observed_at_ms: self.clock.now_ms(),
+            queue: queue.map(str::to_string),
+            ..crate::api::SeriesResponse::default()
+        })
+    }
+
     async fn cache_status(&self) -> Result<crate::api::CacheStatus, DepotError> {
         Ok(self
             .answer("cache")?

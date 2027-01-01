@@ -632,6 +632,16 @@ impl DepotClient for HttpClient {
         Self::json(self.call(Method::GET, &["fleet"])).await
     }
 
+    async fn series(
+        &self,
+        window: &str,
+        queue: Option<&str>,
+    ) -> Result<busfactory_depot_core::api::SeriesResponse, DepotError> {
+        let mut query = vec![("window", window)];
+        query.extend(queue.map(|name| ("queue", name)));
+        Self::json(self.call(Method::GET, &["series"]).query(&query)).await
+    }
+
     async fn seat_reservations(
         &self,
         days: u32,

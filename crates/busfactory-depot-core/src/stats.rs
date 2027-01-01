@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 const HOUR_MS: f64 = 3_600_000.0;
@@ -50,15 +51,17 @@ pub struct TripRow {
     pub by_rule: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Level {
     pub last: u32,
     pub max: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Bucket {
     pub at_ms: u64,
+    #[serde(default)]
+    pub partial: bool,
     pub accepted: u32,
     pub started: u32,
     pub finished: u32,
@@ -71,6 +74,14 @@ pub struct Bucket {
     pub running: Level,
     pub waiting_for_room: Level,
     pub waiting_by_rule: Level,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BusPoint {
+    pub at_ms: u64,
+    pub partial: bool,
+    pub reserved_cpu_millis: Level,
+    pub measured_cpu_busy_pct: Level,
 }
 
 pub fn fold(rows: &[TripRow], from_ms: u64, bucket_ms: u64, count: usize) -> Vec<Bucket> {
@@ -181,6 +192,7 @@ pub fn downsample(buckets: &[Bucket]) -> Bucket {
     let sum = |pick: fn(&Bucket) -> u32| buckets.iter().map(pick).sum();
     Bucket {
         at_ms: buckets[0].at_ms,
+        partial: false,
         accepted: sum(|b| b.accepted),
         started: sum(|b| b.started),
         finished: sum(|b| b.finished),
@@ -196,7 +208,7 @@ pub fn downsample(buckets: &[Bucket]) -> Bucket {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Rate {
     pub events: u32,
     pub window_ms: u64,
@@ -229,7 +241,7 @@ pub fn rate(at_ms: &[u64], now_ms: u64) -> Rate {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Measured,
@@ -245,7 +257,7 @@ pub fn service_rate(finished: u32, busy_ms: u64, nominal_per_hour: f64) -> (f64,
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     #[default]
@@ -319,7 +331,7 @@ pub fn clear_ms(waiting_for_room: u32, service_per_hour: f64) -> Option<u64> {
         .then(|| (waiting_for_room as f64 / service_per_hour * HOUR_MS).round() as u64)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Load {
     pub state: State,
     pub clear_ms: Option<u64>,
@@ -335,6 +347,8 @@ pub struct Load {
     pub waiting_by_rule: u32,
     pub queue_wait_ms: Spread,
     pub run_ms: Spread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub queues: BTreeMap<String, Load>,
 }
 
 impl Load {
