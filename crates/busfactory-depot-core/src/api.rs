@@ -254,7 +254,16 @@ pub struct QueueBlock {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<QueueBus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub head: Option<String>,
+    pub head: Option<QueueHead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueHead {
+    pub ticket_id: TicketId,
+    pub profile: String,
+    pub waited_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -397,7 +406,7 @@ impl QueueBlock {
                     lend_to: queue.lend_to.clone(),
                     profiles: profile_queues(&waiting, now),
                     buses: rows,
-                    head: waiting.first().and_then(|p| p.reason.clone()),
+                    head: None,
                 }
             })
             .collect()

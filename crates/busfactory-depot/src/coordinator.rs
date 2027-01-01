@@ -13,7 +13,7 @@ use busfactory_depot_core::api::{
     SubmitResponse, WaitManyResponse, WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS, MAX_WAIT_PASSENGERS,
 };
-use busfactory_depot_core::bus::{lender_of, BusLoad, DeclaredBus, DiskInfo, Hardware};
+use busfactory_depot_core::bus::{lender_of, BusLoad, BusQueue, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
@@ -3241,8 +3241,16 @@ impl Coordinator {
             .map(|mut bus| {
                 for name in queues.keys() {
                     match bus.standing_in(&queues, name) {
-                        Some((Standing::Lent, _)) => bus.lent_to.push(name.clone()),
-                        Some(_) => bus.queues.push(name.clone()),
+                        Some((standing, lent_by)) => {
+                            if standing == Standing::Lent {
+                                bus.lent_to.push(name.clone());
+                            }
+                            bus.queues.push(BusQueue {
+                                queue: name.clone(),
+                                standing,
+                                lent_by,
+                            });
+                        }
                         None => {}
                     }
                 }

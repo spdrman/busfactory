@@ -229,8 +229,19 @@ fn api_bodies() {
                 driver: None,
                 disk_note: None,
                 disk_cache_bytes: None,
-                queues: vec!["default".into()],
-                lent_to: vec!["bench".into()],
+                queues: vec![
+                    busfactory_depot_core::bus::BusQueue {
+                        queue: "bench".into(),
+                        standing: busfactory_depot_core::api::Standing::Member,
+                        lent_by: None,
+                    },
+                    busfactory_depot_core::bus::BusQueue {
+                        queue: "default".into(),
+                        standing: busfactory_depot_core::api::Standing::Lent,
+                        lent_by: Some("bench".into()),
+                    },
+                ],
+                lent_to: vec!["default".into()],
                 load: None,
             }],
             observed_at_ms: 4000,

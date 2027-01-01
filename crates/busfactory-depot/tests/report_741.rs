@@ -1197,7 +1197,13 @@ fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
         lend_to: vec!["default".into()],
         profiles: Vec::new(),
         buses: Vec::new(),
-        head: Some("waits for colima to clear".into()),
+        head: Some(busfactory_depot_core::api::QueueHead {
+            ticket_id: serde_json::from_value(json!("0195f000-0000-7000-8000-000000000001"))
+                .unwrap(),
+            profile: "custom".into(),
+            waited_ms: 5_000,
+            reason: Some("waits for colima to clear".into()),
+        }),
     };
     let queue = QueueResponse {
         queues: vec![block.clone()],
@@ -1207,7 +1213,7 @@ fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
     assert_eq!(report.queue.queues, vec![block]);
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(
-        json["queue"]["queues"][0]["head"],
+        json["queue"]["queues"][0]["head"]["reason"],
         "waits for colima to clear"
     );
     let older = serde_json::json!({"queued": 0, "outstanding": 0, "states": {}, "profiles": [], "cache_chains": [], "oldest_pending_age_ms": null});

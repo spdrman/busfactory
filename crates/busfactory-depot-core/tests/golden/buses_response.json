@@ -16,10 +16,18 @@
       "reserved": null,
       "observed_at_ms": 4000,
       "queues": [
-        "default"
+        {
+          "queue": "bench",
+          "standing": "member"
+        },
+        {
+          "queue": "default",
+          "standing": "lent",
+          "lent_by": "bench"
+        }
       ],
       "lent_to": [
-        "bench"
+        "default"
       ]
     }
   ],

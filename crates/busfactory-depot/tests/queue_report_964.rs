@@ -3,10 +3,14 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::api::{QueueResponse, Standing};
+use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::{Clock, FakeClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeDriver;
-use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId};
+use busfactory_depot_core::fake_client::FakeClient;
+use busfactory_depot_core::{
+    Availability, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 const ALIGNED_MS: u64 = 1_800_000_000_000;
@@ -54,6 +58,7 @@ struct OldQueue {
 
 struct Fleet {
     _dir: tempfile::TempDir,
+    backend: Arc<FakeDriver>,
     clock: Arc<FakeClock>,
     coordinator: Arc<Coordinator>,
 }
@@ -89,9 +94,10 @@ fn fleet(config: &str, buses: &[(&str, u64)]) -> Fleet {
             toolchains: Vec::new(),
         },
     );
-    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Fleet {
         _dir: dir,
+        backend,
         clock,
         coordinator,
     }
@@ -195,7 +201,7 @@ async fn a_lent_bus_shows_in_both_blocks_with_the_right_standing_964() {
             .unwrap()
     };
     let owner = row("bench", "colima");
-    assert_eq!(owner.standing, Standing::Kept);
+    assert_eq!(owner.standing, Standing::Member);
     assert_eq!(owner.lent_by, None);
     let borrowed = row("default", "colima");
     assert_eq!(borrowed.standing, Standing::Lent);
@@ -206,16 +212,15 @@ async fn a_lent_bus_shows_in_both_blocks_with_the_right_standing_964() {
 
     let buses = fleet.coordinator.buses().await.buses;
     let of = |host: &str| buses.iter().find(|b| b.hostname == host).unwrap();
-    assert_eq!(of("colima").queues, ["bench"]);
     assert_eq!(of("colima").lent_to, ["default"]);
-    assert_eq!(of("plain").queues, ["default"]);
     assert!(of("plain").lent_to.is_empty());
 }
 
 #[tokio::test]
-async fn the_head_reason_equals_the_journalled_reason_964() {
+async fn the_head_is_the_first_queued_passenger_with_the_journalled_reason_964() {
     let fleet = borrowing_fleet().await;
     let bench = fleet.submit("bench", "bench", 1);
+    fleet.clock.advance(5_000);
     let late = fleet.submit("late", "", 1);
     fleet.tick().await;
     let reply = fleet.coordinator.queue().await.unwrap();
@@ -225,10 +230,17 @@ async fn the_head_reason_equals_the_journalled_reason_964() {
             .iter()
             .find(|q| q.name == name)
             .and_then(|q| q.head.clone())
+            .unwrap()
     };
     assert!(fleet.reason(bench).contains("waits for colima to clear"));
-    assert_eq!(head("bench"), Some(fleet.reason(bench)));
-    assert_eq!(head("default"), Some(fleet.reason(late)));
+    let first = head("bench");
+    assert_eq!(first.ticket_id, bench);
+    assert_eq!(first.profile, "custom");
+    assert!(first.waited_ms >= 5_000, "{}", first.waited_ms);
+    assert_eq!(first.reason, Some(fleet.reason(bench)));
+    let second = head("default");
+    assert_eq!(second.ticket_id, late);
+    assert_eq!(second.reason, Some(fleet.reason(late)));
 }
 
 #[tokio::test]
@@ -317,4 +329,141 @@ async fn before_the_first_tick_a_queue_entry_has_its_config_side_and_no_counts_9
     let default = reply.queues.iter().find(|q| q.name == "default").unwrap();
     assert!(default.derived);
     assert_eq!((default.queued, default.running), (None, None));
+}
+
+fn standing_of(reply: &QueueResponse, queue: &str, host: &str) -> (Standing, Option<String>) {
+    let row = reply
+        .queues
+        .iter()
+        .find(|q| q.name == queue)
+        .unwrap()
+        .buses
+        .iter()
+        .find(|b| b.hostname == host)
+        .unwrap();
+    (row.standing, row.lent_by.clone())
+}
+
+#[tokio::test]
+async fn an_idle_lender_lends_its_bus_and_keeps_the_member_row_964() {
+    let fleet = borrowing_fleet().await;
+    let reply = fleet.coordinator.queue().await.unwrap();
+    assert_eq!(
+        standing_of(&reply, "bench", "colima"),
+        (Standing::Member, None)
+    );
+    assert_eq!(
+        standing_of(&reply, "default", "colima"),
+        (Standing::Lent, Some("bench".into()))
+    );
+    assert_eq!(
+        standing_of(&reply, "default", "plain"),
+        (Standing::Member, None)
+    );
+}
+
+#[tokio::test]
+async fn a_busy_lender_keeps_its_bus_and_the_borrower_block_says_kept_for_it_964() {
+    let fleet = borrowing_fleet().await;
+    fleet.submit("bench", "bench", 1);
+    fleet.tick().await;
+    let reply = fleet.coordinator.queue().await.unwrap();
+    assert_eq!(
+        standing_of(&reply, "bench", "colima"),
+        (Standing::Member, None)
+    );
+    assert_eq!(
+        standing_of(&reply, "default", "colima"),
+        (Standing::Kept, Some("bench".into()))
+    );
+    let buses = fleet.coordinator.buses().await.buses;
+    let colima = buses.iter().find(|b| b.hostname == "colima").unwrap();
+    assert!(colima.lent_to.is_empty());
+    let of_default = colima.queues.iter().find(|q| q.queue == "default").unwrap();
+    assert_eq!(of_default.standing, Standing::Kept);
+    assert_eq!(of_default.lent_by.as_deref(), Some("bench"));
+}
+
+#[tokio::test]
+async fn a_paused_lent_bus_is_kept_for_its_lender_not_lent_964() {
+    let fleet = fleet(LENDING, &[("plain", 1), ("colima", 4)]);
+    fleet
+        .backend
+        .set_availability("colima", Availability::Draining);
+    fleet.tick().await;
+    let reply = fleet.coordinator.queue().await.unwrap();
+    assert_eq!(
+        standing_of(&reply, "default", "colima"),
+        (Standing::Kept, Some("bench".into()))
+    );
+}
+
+#[tokio::test]
+async fn the_bus_list_carries_the_standing_per_queue_and_the_queues_it_is_lent_to_964() {
+    let fleet = borrowing_fleet().await;
+    let buses = fleet.coordinator.buses().await.buses;
+    let of = |host: &str| buses.iter().find(|b| b.hostname == host).unwrap();
+    let rows: Vec<_> = of("colima")
+        .queues
+        .iter()
+        .map(|q| (q.queue.as_str(), q.standing, q.lent_by.as_deref()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("bench", Standing::Member, None),
+            ("default", Standing::Lent, Some("bench"))
+        ]
+    );
+    assert_eq!(of("colima").lent_to, ["default"]);
+    assert_eq!(of("plain").queues.len(), 1);
+    assert_eq!(of("plain").queues[0].standing, Standing::Member);
+    assert!(of("plain").lent_to.is_empty());
+}
+
+#[tokio::test]
+async fn the_blocks_come_default_first_then_by_name_964() {
+    let config = format!("{LENDING}\n[queues.alpha]\nbuses = [\"plain\"]\n");
+    let fleet = fleet(&config, &[("plain", 1), ("colima", 4)]);
+    let reply = fleet.coordinator.queue().await.unwrap();
+    let names: Vec<&str> = reply.queues.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(names, ["default", "alpha", "bench"]);
+    let status = fleet.coordinator.fleet_status().await;
+    let names: Vec<&str> = status.queues.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(names, ["default", "alpha", "bench"]);
+}
+
+#[tokio::test]
+async fn the_fake_client_counts_a_starting_passenger_on_a_bus_row_like_the_coordinator_964() {
+    let client = FakeClient::new(DepotConfig::default());
+    client.set_buses(vec![serde_json::from_value(serde_json::json!({
+        "id": "id-mars",
+        "hostname": "mars",
+        "platform": {"arch": "amd64"},
+        "eligible": true,
+        "availability": "ready",
+        "total": {"nano_cpus": 4_000_000_000u64, "memory_bytes": 16 * GIB},
+        "reserved": null,
+        "observed_at_ms": 1,
+        "load": null,
+    }))
+    .unwrap()]);
+    let request: PassengerRequest = serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "k",
+    }))
+    .unwrap();
+    let id = client.submit(&request).await.unwrap().ticket_id;
+    client
+        .set_state(id, PassengerState::Submitted, None)
+        .unwrap();
+    client
+        .set_state(id, PassengerState::Starting, None)
+        .unwrap();
+    client.set_bus(id, "id-mars").unwrap();
+    let reply = client.queue().await.unwrap();
+    assert_eq!(reply.queues[0].buses[0].running, 1);
 }
