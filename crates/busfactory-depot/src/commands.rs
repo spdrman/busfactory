@@ -833,19 +833,25 @@ async fn act(
                 } => {
                     let older_than_seconds = older_than
                         .as_deref()
-                        .map(|age| match age.trim().strip_suffix('d') {
-                            Some(days) => {
-                                busfactory_depot_core::config::parse_duration_seconds(days)
-                                    .map(|n| n.saturating_mul(86_400))
+                        .map(|age| {
+                            let age = age.trim();
+                            if !age.ends_with(['s', 'm', 'h', 'd']) {
+                                return Err(DepotError::new(ErrorCode::InvalidArgument, ""));
                             }
-                            None => busfactory_depot_core::config::parse_duration_seconds(age),
+                            match age.strip_suffix('d') {
+                                Some(days) => {
+                                    busfactory_depot_core::config::parse_duration_seconds(days)
+                                        .map(|n| n.saturating_mul(86_400))
+                                }
+                                None => busfactory_depot_core::config::parse_duration_seconds(age),
+                            }
                         })
                         .transpose()
                         .map_err(|_| {
                             DepotError::new(
                                 ErrorCode::InvalidArgument,
                                 format!(
-                                    "--older-than {:?} is not like 90, 45s, 30m, 2h or 7d",
+                                    "--older-than {:?} needs a unit, like 45s, 30m, 2h or 7d",
                                     older_than.as_deref().unwrap_or_default()
                                 ),
                             )
@@ -859,18 +865,22 @@ async fn act(
                         older_than_seconds,
                         principal: principal.clone(),
                         platform: platform.clone(),
-                        dry_run: *dry_run,
                     };
-                    let done = client.cache_drop(&drop).await?;
+                    let done = if *dry_run {
+                        client.cache_drop_plan(&drop).await?
+                    } else {
+                        client.cache_drop(&drop).await?
+                    };
                     if json {
                         say_json(&done);
                     } else if *dry_run {
                         say(&format!(
-                            "dry run, nothing removed: would drop {} key(s) ({}): {} volumes, {} freed",
+                            "dry run, nothing removed: would drop {} key(s) ({}): {} volumes, {} freed, {} passengers cancelled",
                             done.keys.len(),
                             done.keys.join(", "),
                             done.volumes,
-                            format_bytes(done.bytes)
+                            format_bytes(done.bytes),
+                            done.passengers_cancelled
                         ));
                     } else {
                         say(&dropped_line(&done));
@@ -1364,19 +1374,28 @@ fn size(r: &ResourceRequest) -> String {
 }
 
 pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
-    if done.keys.is_empty() {
+    let skipped = if done.skipped.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; skipped {}: {}",
+            done.skipped.len(),
+            done.skipped.join("; ")
+        )
+    };
+    if done.keys.is_empty() && done.skipped.is_empty() {
         return "no cache key matched, nothing dropped".to_string();
     }
     if done.destroying.is_empty() {
         return format!(
-            "dropped {}: {} volumes, {} freed",
+            "dropped {}: {} volumes, {} freed{skipped}",
             done.keys.join(", "),
             done.volumes,
             format_bytes(done.bytes)
         );
     }
     format!(
-        "destroying {}: {} volumes ({}) not removed yet because a bus has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone",
+        "destroying {}: {} volumes ({}) not removed yet because a bus has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone{skipped}",
         done.destroying.join(", "),
         done.volumes,
         format_bytes(done.bytes)

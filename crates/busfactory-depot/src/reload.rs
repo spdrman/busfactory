@@ -170,6 +170,12 @@ impl DepotClient for ReloadingClient {
     async fn cache_status(&self) -> Result<busfactory_depot_core::api::CacheStatus, DepotError> {
         through!(self, cache_status())
     }
+    async fn cache_drop_plan(
+        &self,
+        drop: &busfactory_depot_core::api::CacheDrop,
+    ) -> Result<busfactory_depot_core::api::CacheDropped, DepotError> {
+        through!(self, cache_drop_plan(drop))
+    }
     async fn cache_drop(
         &self,
         drop: &busfactory_depot_core::api::CacheDrop,

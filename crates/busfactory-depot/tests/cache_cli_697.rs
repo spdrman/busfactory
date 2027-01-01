@@ -79,6 +79,7 @@ fn a_drop_still_waiting_on_a_bus_says_destroying_and_not_freed_697() {
         bytes: 2048,
         passengers_cancelled: 0,
         destroying: vec!["pr-42".into()],
+        skipped: Vec::new(),
     };
     let waiting = dropped_line(&done);
     assert!(

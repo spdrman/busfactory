@@ -209,6 +209,91 @@ impl Coordinator {
         if let Some(bus) = &drop.forget_bus {
             return self.forget_bus(who, bus).await;
         }
+        let (matching, busy) = self.select_drop(who, drop)?;
+        if let Some(reason @ ("merged" | "closed")) = drop.reason.as_deref() {
+            return self
+                .start_destroy(&matching, reason, "command", &who.name)
+                .await;
+        }
+        if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
+            return Err(DepotError::new(
+                ErrorCode::InvalidState,
+                format!("cache key {} has a passenger queued or running; cancel it or wait, then drop the key", key.key),
+            ));
+        }
+        let (mut volumes, mut bytes) = (0u32, 0u64);
+        let (mut dropped, mut skipped) = (Vec::new(), Vec::new());
+        for key in matching {
+            match self
+                .drop_key(&who.name, "cache_drop", drop.reason.as_deref(), &key)
+                .await
+            {
+                Ok((key_volumes, key_bytes)) => {
+                    volumes += key_volumes;
+                    bytes += key_bytes;
+                    dropped.push(key.key);
+                }
+                Err(e) if drop.older_than_seconds.is_some() => {
+                    skipped.push(format!("{}: {}", key.key, e.message));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(CacheDropped {
+            keys: dropped,
+            volumes,
+            bytes,
+            passengers_cancelled: 0,
+            destroying: Vec::new(),
+            skipped,
+        })
+    }
+
+    pub fn cache_drop_plan(
+        &self,
+        who: &Principal,
+        drop: &CacheDrop,
+    ) -> Result<CacheDropped, DepotError> {
+        if drop.forget_bus.is_some() {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                "forgetting a bus has no dry run",
+            ));
+        }
+        let (mut matching, busy) = self.select_drop(who, drop)?;
+        let mut passengers_cancelled = 0u32;
+        if matches!(drop.reason.as_deref(), Some("merged" | "closed")) {
+            matching.retain(|k| k.state != "destroying");
+            for key in &matching {
+                passengers_cancelled +=
+                    u32::try_from(self.passengers_on(key)?.len()).unwrap_or(u32::MAX);
+            }
+        } else if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
+            return Err(DepotError::new(
+                ErrorCode::InvalidState,
+                format!("cache key {} has a passenger queued or running; cancel it or wait, then drop the key", key.key),
+            ));
+        }
+        Ok(CacheDropped {
+            volumes: u32::try_from(matching.iter().map(|k| k.copies.len()).sum::<usize>())
+                .unwrap_or(u32::MAX),
+            bytes: matching
+                .iter()
+                .flat_map(|k| &k.copies)
+                .map(|c| c.bytes)
+                .sum(),
+            keys: matching.into_iter().map(|k| k.key).collect(),
+            passengers_cancelled,
+            destroying: Vec::new(),
+            skipped: Vec::new(),
+        })
+    }
+
+    fn select_drop(
+        &self,
+        who: &Principal,
+        drop: &CacheDrop,
+    ) -> Result<(Vec<CacheKeyInfo>, HashSet<Identity>), DepotError> {
         let by_age = drop.older_than_seconds.is_some();
         if drop.key.is_none() && drop.pr.is_none() && !by_age {
             return Err(DepotError::new(
@@ -248,51 +333,7 @@ impl Coordinator {
         if matching.is_empty() && !by_age {
             return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
         }
-        if drop.dry_run {
-            return Ok(CacheDropped {
-                volumes: u32::try_from(matching.iter().map(|k| k.copies.len()).sum::<usize>())
-                    .unwrap_or(u32::MAX),
-                bytes: matching
-                    .iter()
-                    .flat_map(|k| &k.copies)
-                    .map(|c| c.bytes)
-                    .sum(),
-                keys: matching.into_iter().map(|k| k.key).collect(),
-                passengers_cancelled: 0,
-                destroying: Vec::new(),
-            });
-        }
-        if let Some(reason @ ("merged" | "closed")) = drop.reason.as_deref() {
-            let actor = if who.operator {
-                who.name.as_str()
-            } else {
-                &who.name
-            };
-            return self
-                .start_destroy(&matching, reason, "command", actor)
-                .await;
-        }
-        if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
-            return Err(DepotError::new(
-                ErrorCode::InvalidState,
-                format!("cache key {} has a passenger queued or running; cancel it or wait, then drop the key", key.key),
-            ));
-        }
-        let (mut volumes, mut bytes) = (0u32, 0u64);
-        for key in &matching {
-            let (key_volumes, key_bytes) = self
-                .drop_key(&who.name, "cache_drop", drop.reason.as_deref(), key)
-                .await?;
-            volumes += key_volumes;
-            bytes += key_bytes;
-        }
-        Ok(CacheDropped {
-            keys: matching.into_iter().map(|k| k.key).collect(),
-            volumes,
-            bytes,
-            passengers_cancelled: 0,
-            destroying: Vec::new(),
-        })
+        Ok((matching, busy))
     }
 
     async fn drop_key(
@@ -396,6 +437,7 @@ impl Coordinator {
             bytes: 0,
             passengers_cancelled: 0,
             destroying: Vec::new(),
+            skipped: Vec::new(),
         })
     }
 
@@ -488,6 +530,7 @@ impl Coordinator {
             bytes,
             passengers_cancelled: cancelled,
             destroying,
+            skipped: Vec::new(),
         })
     }
 

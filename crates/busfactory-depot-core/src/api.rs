@@ -869,8 +869,6 @@ pub struct CacheDrop {
     pub principal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub dry_run: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -882,4 +880,6 @@ pub struct CacheDropped {
     pub passengers_cancelled: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destroying: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }

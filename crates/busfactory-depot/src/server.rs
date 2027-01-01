@@ -424,6 +424,11 @@ impl Api {
                 self.take_load(bus, request).await
             }
             (&Method::GET, ["v1", "cache"]) => ok(&c.cache_status(&who).await?),
+            (&Method::POST, ["v1", "cache", "drop-plan"]) => {
+                let drop: busfactory_depot_core::api::CacheDrop =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                ok(&c.cache_drop_plan(&who, &drop)?)
+            }
             (&Method::POST, ["v1", "cache", "drop"]) => {
                 let drop: busfactory_depot_core::api::CacheDrop =
                     read_json(request.into_body(), MAX_JSON_BYTES).await?;
