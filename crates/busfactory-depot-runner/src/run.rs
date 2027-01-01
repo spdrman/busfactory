@@ -681,13 +681,9 @@ async fn parcels(
             sha256,
         });
     }
-    for (count, (pattern, matches)) in counts.iter_mut().zip(&patterns) {
+    for (count, (_, matches)) in counts.iter_mut().zip(&patterns) {
         count.kept = report.parcels.iter().filter(|a| matches(&a.name)).count() as u64;
-        if count.matched == 0 && !pattern.required {
-            problems.push(format!("{} matched no files", pattern.glob));
-        }
     }
-    report.parcel_counts = counts;
     report.missing_parcels = manifest
         .parcels
         .iter()
@@ -697,6 +693,15 @@ async fn parcels(
         })
         .map(|a| a.glob.clone())
         .collect();
+    if report.missing_parcels.is_empty() {
+        problems.extend(
+            counts
+                .iter()
+                .filter(|count| count.matched == 0)
+                .map(|count| format!("{} matched no files", count.glob)),
+        );
+    }
+    report.parcel_counts = counts;
     if !problems.is_empty() {
         problems.truncate(8);
         report.collection_error = Some(problems.join("; "));
