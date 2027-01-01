@@ -856,6 +856,7 @@ async fn the_key_limit_counts_a_busy_key_but_never_drops_it_945() {
     rig.coordinator
         .submit(&person("local", true), &keyed("a", "busy-old", json!({})))
         .unwrap();
+    rig.clock.advance(120_000);
     rig.coordinator.cache_upkeep().await.unwrap();
     assert_eq!(key_rows(&rig), ["busy-old", "k3"]);
 }
