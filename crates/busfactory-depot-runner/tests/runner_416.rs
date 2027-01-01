@@ -775,6 +775,33 @@ fn a_glob_that_matched_nothing_is_counted_and_said_in_the_report_911() {
 }
 
 #[test]
+fn a_missing_required_parcel_next_to_an_empty_optional_one_stays_a_command_failure_911() {
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![
+            ParcelPattern {
+                glob: "need/**".into(),
+                required: true,
+            },
+            ParcelPattern {
+                glob: "opt/**".into(),
+                required: false,
+            },
+        ]
+    });
+    let (code, report) = passenger.run();
+    assert_eq!(code, 0);
+    let outcome = report.outcome();
+    assert_eq!(
+        outcome.outcome,
+        OutcomeKind::CommandFailed,
+        "{outcome:?} {:?}",
+        report.collection_error
+    );
+    assert_eq!(outcome.error_code, Some(ErrorCode::ParcelMissing));
+}
+
+#[test]
 fn a_glob_that_kept_everything_adds_no_warning_911() {
     let passenger = Passenger::new(&["sh", "-c", "mkdir out; echo x > out/a"], false);
     passenger.edit(|m| {
