@@ -107,27 +107,31 @@ impl Coordinator {
 
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
             + luggage.iter().map(|l| l.bytes).sum::<u64>();
-        let volume = [config.server.state_dir.as_path(), config.server.blob_dir()]
-            .into_iter()
-            .filter_map(crate::commands::disk_figures)
-            .min_by_key(|(free, _)| *free)
-            .map(|(free, total)| {
-                let limits = &config.limits;
+        let limits = &config.limits;
+        let measured = |path: &std::path::Path| {
+            crate::commands::disk_figures(path).map(|(free, total)| {
                 let floor = limits
                     .floor_bytes(total)
                     .max((u128::from(total) * u128::from(limits.disk_floor_percent) / 100) as u64);
-                StateVolume {
-                    free_bytes: free,
-                    total_bytes: total,
-                    floor_bytes: floor,
-                    ceiling_bytes: configured_ceiling.min((held + free).saturating_sub(floor)),
-                    configured_ceiling_bytes: configured_ceiling,
-                    below_floor: free < floor,
-                }
+                (free, total, floor)
+            })
+        };
+        let blob_volume = measured(config.server.blob_dir());
+        let ceiling = blob_volume.map_or(configured_ceiling, |(free, _, floor)| {
+            configured_ceiling.min((held + free).saturating_sub(floor))
+        });
+        let volume = [measured(&config.server.state_dir), blob_volume]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(free, _, floor)| i128::from(*free) - i128::from(*floor))
+            .map(|(free, total, floor)| StateVolume {
+                free_bytes: free,
+                total_bytes: total,
+                floor_bytes: floor,
+                ceiling_bytes: ceiling,
+                configured_ceiling_bytes: configured_ceiling,
+                below_floor: free < floor,
             });
-        let ceiling = volume
-            .as_ref()
-            .map_or(configured_ceiling, |v| v.ceiling_bytes);
         let over_now = held > ceiling;
         let target = ceiling / 10 * 9;
         let started_ms = db
