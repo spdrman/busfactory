@@ -2048,7 +2048,7 @@ impl Coordinator {
             status.hint = hint_from(&peaks, &starved, &status.request);
             status.target = Some(target_of(
                 &status.request,
-                &self.config().queues(),
+                &queues,
                 status.queue_name(),
                 &lock(&self.seen_buses),
             ));

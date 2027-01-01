@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::bus::BusInfo;
+use crate::bus::{lender_of, BusInfo};
 use crate::config::{asked_labels, Queue};
 use crate::request::{PassengerRequest, BUS_LABEL, CPU_LABEL, DRIVER_LABEL};
 
@@ -13,7 +13,9 @@ pub fn target_of(
     let asked = asked_labels(queues, queue, &request.requires);
     let serving: Vec<&BusInfo> = buses
         .iter()
-        .filter(|w| w.eligible && w.serves(queues, queue))
+        .filter(|w| {
+            w.eligible && (w.serves(queues, queue) || lender_of(queues, w, queue).is_some())
+        })
         .collect();
     let arms = request.arms();
     let count = serving
@@ -46,7 +48,8 @@ pub fn target_of(
         parts.push("size".to_string());
     }
     if parts.is_empty() {
-        return "any".to_string();
+        let none = count == 0;
+        return String::from(if none { "any (0 buses)" } else { "any" });
     }
     let buses = if count == 1 { "bus" } else { "buses" };
     format!("{} ({count} {buses})", parts.join(", "))

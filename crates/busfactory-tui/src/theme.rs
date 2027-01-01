@@ -19,7 +19,6 @@ pub struct Theme {
     pub instructor: Color,
     pub ok: Color,
     pub warn: Color,
-    /// A passenger that waits, and the bus cell that says where it could go.
     pub waiting: Color,
     pub error: Color,
     pub split: Color,

@@ -1066,12 +1066,12 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
                     head.ticket_id,
                     plain(&head.profile),
                     head.waited_ms / 1000,
-                    head.target
-                        .as_deref()
-                        .map_or_else(String::new, |t| format!("  target {}", plain(t))),
                     head.reason
                         .as_deref()
-                        .map_or_else(String::new, |why| format!("  {}", plain(why)))
+                        .map_or_else(String::new, |why| format!("  {}", plain(why))),
+                    head.target
+                        .as_deref()
+                        .map_or_else(String::new, |t| format!("  target {}", plain(t)))
                 ));
             }
         }

@@ -384,10 +384,9 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
-                Column::Bus => {
-                    let named = |j: &PassengerStatus| (shows_target(j), self.bus_name(j));
-                    directed(named(a).cmp(&named(b)))
-                }
+                Column::Bus => shows_target(a)
+                    .cmp(&shows_target(b))
+                    .then_with(|| directed(self.bus_name(a).cmp(&self.bus_name(b)))),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
                         (
