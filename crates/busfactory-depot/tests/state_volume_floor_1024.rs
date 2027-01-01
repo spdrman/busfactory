@@ -50,7 +50,7 @@ fn logged(text: &str) -> Vec<String> {
 async fn volume_with_floor(floor_bytes: impl FnOnce(u64) -> u64) -> Rig {
     rig_with(|config, dir| {
         let (free, _) = disk_figures(dir).expect("the scratch volume reports its space");
-        config.cleanup.state_dir_ceiling = "100GiB".into();
+        config.cleanup.state_dir_ceiling = "1GiB".into();
         config.limits.disk_floor_percent = 0;
         config.limits.disk_floor_bytes = Some(format!("{}B", floor_bytes(free)));
     })
@@ -159,7 +159,7 @@ async fn the_status_carries_free_total_floor_and_the_ceiling_in_force_1024() {
     assert!(volume["free_bytes"].as_u64().unwrap() > 0);
     assert!(volume["total_bytes"].as_u64().unwrap() >= volume["free_bytes"].as_u64().unwrap());
     assert!(volume["floor_bytes"].as_u64().unwrap() > volume["free_bytes"].as_u64().unwrap());
-    assert!(volume["ceiling_bytes"].as_u64().unwrap() < 100 * GIB);
+    assert!(volume["ceiling_bytes"].as_u64().unwrap() < GIB);
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn the_status_says_the_volume_is_fine_when_the_floor_is_far_off_1024() {
         "no state_volume in the status: {volume}"
     );
     assert_eq!(volume["below_floor"], false);
-    assert_eq!(volume["ceiling_bytes"].as_u64().unwrap(), 100 * GIB);
+    assert_eq!(volume["ceiling_bytes"].as_u64().unwrap(), GIB);
 }
 
 #[tokio::test]
