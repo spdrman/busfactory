@@ -1,8 +1,8 @@
-use busfactory_depot_core::api::{BusUse, BusesResponse, FleetStatus};
+use busfactory_depot_core::api::{BusUse, BusesResponse, FleetStatus, ListPage, QueueHead};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::report::{FinalReport, PassengerManifest};
 use busfactory_depot_core::slow_pass::SlowPass;
-use busfactory_depot_core::ErrorCode;
+use busfactory_depot_core::{ErrorCode, PassengerStatus};
 
 fn golden(name: &str) -> String {
     std::fs::read_to_string(
@@ -83,4 +83,50 @@ fn answers_with_the_driver_field_and_fields_from_later_builds_still_read_and_old
     assert_eq!(slow.backend_calls, 4);
     let older: SlowPass = serde_json::from_value(serde_json::json!({"duration_ms": 3})).unwrap();
     assert_eq!((older.driver, older.backend_calls), (None, 0));
+}
+
+#[test]
+fn the_target_text_is_read_by_a_client_with_or_without_it_and_never_enters_the_stored_request_1034()
+{
+    let old: PassengerStatus = serde_json::from_str(&golden("passenger_status.json")).unwrap();
+    assert_eq!(old.target, None);
+    let mut status = serde_json::to_value(&old).unwrap();
+    assert!(status.get("target").is_none());
+    status["target"] = "label bench, arm64 (1 bus)".into();
+    status["from_a_later_build"] = 1.into();
+    let read: PassengerStatus = serde_json::from_value(status).unwrap();
+    assert_eq!(read.target.as_deref(), Some("label bench, arm64 (1 bus)"));
+    let written = serde_json::to_value(&read).unwrap();
+    assert!(written["request"].get("target").is_none());
+    assert_eq!(
+        serde_json::from_value::<busfactory_depot_core::PassengerRequest>(
+            written["request"].clone()
+        )
+        .unwrap(),
+        old.request
+    );
+
+    let mut page = serde_json::from_str::<serde_json::Value>(&golden("list_page.json")).unwrap();
+    assert!(serde_json::from_value::<ListPage>(page.clone())
+        .unwrap()
+        .passengers[0]
+        .target
+        .is_none());
+    page["passengers"][0]["target"] = "any".into();
+    let page: ListPage = serde_json::from_value(page).unwrap();
+    assert_eq!(page.passengers[0].target.as_deref(), Some("any"));
+
+    let head = serde_json::json!({
+        "ticket_id": "019a0000-0000-7000-8000-000000000001",
+        "profile": "pw",
+        "waited_ms": 1,
+    });
+    let without: QueueHead = serde_json::from_value(head.clone()).unwrap();
+    assert_eq!(without.target, None);
+    assert_eq!(serde_json::to_value(&without).unwrap(), head);
+    let mut with = head;
+    with["target"] = "arm64 (2 buses)".into();
+    with["from_a_later_build"] = 1.into();
+    let read: QueueHead = serde_json::from_value(with).unwrap();
+    assert_eq!(read.target.as_deref(), Some("arm64 (2 buses)"));
 }
