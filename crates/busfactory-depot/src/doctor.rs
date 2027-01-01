@@ -2212,6 +2212,67 @@ mod tests {
         assert!(quiet.iter().all(|c| c.id != "pass-over-budget"));
     }
 
+    fn block_with(
+        name: &str,
+        queued: u32,
+        startable: u32,
+    ) -> busfactory_depot_core::api::QueueBlock {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "priority": 0,
+            "queued": queued,
+            "profiles": [{"profile": "pw", "queued": queued, "oldest_wait_ms": 1000}],
+            "startable_within_timeout": startable,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn doctor_names_the_queue_that_is_over_what_its_buses_can_start_974() {
+        let mut queue = queue_with(None, None);
+        queue.queue_timeout_seconds = 1800;
+        queue.queued = 8;
+        queue.startable_within_timeout = 100;
+        queue.queues = vec![block_with("default", 2, 5), block_with("bench", 6, 2)];
+        let found = queue_checks(&queue);
+        let over: Vec<&Check> = found
+            .iter()
+            .filter(|c| c.id == "queue" && c.verdict == Verdict::Warn)
+            .collect();
+        assert_eq!(
+            over.len(),
+            1,
+            "{:?}",
+            found.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
+        let detail = &over[0].detail;
+        assert!(detail.contains("queue bench"), "{detail}");
+        assert!(detail.contains("6 passengers are queued"), "{detail}");
+        assert!(
+            detail.contains("can start about 2 of them within the queue timeout of 30 minutes"),
+            "{detail}"
+        );
+        assert!(!detail.contains("queue default"), "{detail}");
+    }
+
+    #[test]
+    fn one_queue_keeps_the_fleet_check_and_its_sentence_974() {
+        let mut queue = queue_with(None, None);
+        queue.queued = 8;
+        queue.startable_within_timeout = 2;
+        queue.queue_timeout_seconds = 1800;
+        queue.queues = vec![block_with("default", 8, 2)];
+        let found = queue_checks(&queue);
+        let check = found.iter().find(|c| c.id == "queue").expect("queue");
+        assert!(check.verdict == Verdict::Warn, "{}", check.detail);
+        assert!(
+            check.detail.contains("can start about 2 of them"),
+            "{}",
+            check.detail
+        );
+        assert!(!check.detail.contains("queue default"), "{}", check.detail);
+    }
+
     #[test]
     fn a_long_cache_chain_makes_the_queue_check_warn_741() {
         let mut queue = queue_with(None, None);

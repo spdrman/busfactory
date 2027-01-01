@@ -255,6 +255,8 @@ pub struct QueueBlock {
     pub buses: Vec<QueueBus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<QueueHead>,
+    #[serde(default)]
+    pub startable_within_timeout: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -423,6 +425,7 @@ impl QueueBlock {
                     lend_to: queue.lend_to.clone(),
                     profiles: profile_queues(&waiting, now),
                     buses: rows,
+                    startable_within_timeout: 0,
                     head: waiting.first().map(|p| QueueHead {
                         ticket_id: p.id,
                         profile: p
