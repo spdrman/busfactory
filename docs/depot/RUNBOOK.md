@@ -215,3 +215,7 @@ DELETE FROM meta WHERE key = 'queue_backfill';
 The last statement is what makes a later upgrade resolve the unfinished passengers into their queues again. Remove a `[queues]` table from the config before starting the older build, because it refuses a config with a table it doesn't know.
 
 Upgrading Docker on a bus: remove its label, wait, upgrade, check `doctor`, label it again. Stay on Engine 29.
+
+## The repo column
+
+Each passenger records the git repo it came from: `owner/name` taken from origin (credentials and host dropped), or the workspace folder name when there is no origin. The client sends it in the `x-busfactory-repo` header on submit. The coordinator accepts letters, digits, `.`, `_` and `-` (at most one `/`, 100 characters at most) and answers 400 to anything else. The value lives in a `git_repo` column on `passengers`, which is added when the journal opens if it is missing. The journal version does not change, so a 102 journal with the column opens on the 102 build, and going back needs no extra statements. An older coordinator ignores the header and never reports the field. The queue list, `describe`, the TUI fleet table and the MCP passenger replies show it.

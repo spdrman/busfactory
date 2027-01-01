@@ -158,9 +158,6 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
     ALTER TABLE passengers ADD COLUMN submit_group TEXT;
 ",
-    "
-    ALTER TABLE passengers ADD COLUMN git_repo TEXT;
-",
 ];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
@@ -312,6 +309,17 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
         tx.pragma_update(None, "user_version", run)
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
+    }
+    let has_repo_column: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name = 'git_repo'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if has_repo_column == 0 {
+        db.execute("ALTER TABLE passengers ADD COLUMN git_repo TEXT", [])
+            .map_err(internal)?;
     }
     db.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
