@@ -256,37 +256,39 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
-fn volume_of(dir: &Path) -> Option<u64> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        dir.ancestors()
-            .find_map(|p| std::fs::metadata(p).ok())
-            .map(|m| m.dev())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        None
-    }
-}
-
 fn disk_check(paths: &Paths, floor: u64) -> Check {
-    let mut volumes: Vec<(Option<u64>, Vec<(&str, &Path)>)> = Vec::new();
+    let volume = |dir: &Path| -> Option<u64> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            dir.ancestors()
+                .find_map(|p| std::fs::metadata(p).ok())
+                .map(|m| m.dev())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+            None
+        }
+    };
+    let mut volumes: Vec<Vec<(&str, &Path)>> = Vec::new();
     for (name, dir) in [
         ("data", paths.data.as_path()),
         ("state", paths.state.as_path()),
         ("cache", paths.cache.as_path()),
     ] {
-        let id = volume_of(dir);
-        match volumes.iter_mut().find(|(v, _)| id.is_some() && *v == id) {
-            Some((_, folders)) => folders.push((name, dir)),
-            None => volumes.push((id, vec![(name, dir)])),
+        let id = volume(dir);
+        match volumes
+            .iter_mut()
+            .find(|folders| id.is_some() && volume(folders[0].1) == id)
+        {
+            Some(folders) => folders.push((name, dir)),
+            None => volumes.push(vec![(name, dir)]),
         }
     }
     let mut seen = Vec::new();
     let mut low = Vec::new();
-    for (_, folders) in &volumes {
+    for folders in &volumes {
         let listed = folders
             .iter()
             .map(|(name, dir)| format!("{name} {}", dir.display()))
