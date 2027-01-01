@@ -26,7 +26,7 @@ Source only reaches buses on a fleet with runners (`server.bus_url`, see [RESULT
 | `--env KEY=VALUE` | set a variable for the command (not for secrets, it's stored with the passenger) |
 | `--parcel GLOB`, `--require-parcel GLOB` | bring files back; a required one that matches nothing fails the passenger |
 | `--workspace DIR` | send another directory; it has to be inside the current worktree, or inside `client.workspace_roots` when that is set |
-| `--no-git` | with `--workspace`, send every file under the directory as it is, tracked or not, with the secret patterns still applied, even when a `.git` above it cannot be read (`client.no_git = true` does it for every submit) |
+| `--no-git` | with `--workspace`, send every file under the directory as it is, tracked or not, with the secret patterns still applied, even when a `.git` above it cannot be read (`client.no_git = true` does it for every submit, but an older client refuses a config with that key, so prefer the flag in a shared config) |
 | `--cwd DIR` | start there, relative to what's sent |
 | `--idempotency-key KEY` | asking twice with the same key and the same content gives the same passenger |
 | `--register[=optional]` | tell the open busfactory session about the passenger once it is submitted; with no live session, or one that refuses, nothing is submitted (exit 210, 211, 212). `=optional` submits anyway and says on stderr that the session was not told. `--json` carries `registered` |

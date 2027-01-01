@@ -128,6 +128,14 @@ pub fn pack(root: &Path, archive: &Path, options: &PackOptions) -> Result<Packed
         })?;
     }
     let secrets = builder.build().map_err(|e| invalid(e.to_string()))?;
+    let mut user = GitignoreBuilder::new(&root);
+    user.case_insensitive(true)
+        .map_err(|e| invalid(e.to_string()))?;
+    for line in options.exclude {
+        user.add_line(None, line)
+            .map_err(|e| invalid(e.to_string()))?;
+    }
+    let user = user.build().map_err(|e| invalid(e.to_string()))?;
 
     let mut trip = 1;
     loop {
@@ -136,9 +144,8 @@ pub fn pack(root: &Path, archive: &Path, options: &PackOptions) -> Result<Packed
             .create_new(true)
             .open(archive)
             .map_err(|e| io_error(archive, &e))?;
-        let result = pack_once(&root, file, &secrets, options);
+        let result = pack_once(&root, file, &secrets, &user, options);
         if let Err(error) = &result {
-            // Ours: `create_new` above made it.
             let _ = fs::remove_file(archive);
             if error.code == ErrorCode::LuggageChanged && trip < TRIPS {
                 trip += 1;
@@ -153,11 +160,10 @@ fn pack_once(
     root: &Path,
     file: File,
     secrets: &Gitignore,
+    user: &Gitignore,
     options: &PackOptions,
 ) -> Result<Packed, DepotError> {
-    let (stamps, excluded) = survey(root, secrets, options.no_git)?;
-
-    // Refuse on shape and size before reading any content.
+    let (stamps, excluded) = survey(root, secrets, user, options.no_git)?;
     let unread = "0".repeat(64);
     let mut manifest = LuggageManifest::new(
         stamps
@@ -231,9 +237,7 @@ fn pack_once(
         .and_then(zstd::Encoder::finish)
         .and_then(|mut w| w.flush())
         .map_err(out)?;
-
-    // The same files, with the same stamps, as before the first byte was read.
-    let (after, _) = survey(root, secrets, options.no_git)?;
+    let (after, _) = survey(root, secrets, user, options.no_git)?;
     if after != stamps {
         let path = stamps
             .keys()
@@ -248,6 +252,7 @@ fn pack_once(
 fn survey(
     root: &Path,
     secrets: &Gitignore,
+    user: &Gitignore,
     no_git: bool,
 ) -> Result<(BTreeMap<String, Stamp>, Vec<String>), DepotError> {
     let mut paths = BTreeSet::new();
@@ -265,25 +270,69 @@ fn survey(
         {
             continue;
         }
-        let references_only = path
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
+        let secret = secrets
+            .matched_path_or_any_parents(&path, false)
+            .is_ignore();
+        let user_excluded = user.matched_path_or_any_parents(&path, false).is_ignore();
+        let credential = |text: &str| {
+            [
+                "token",
+                "auth",
+                "password",
+                "pass",
+                "secret",
+                "key",
+                "npm_",
+                "ghp_",
+                "gho_",
+                "github_pat_",
+                "glpat-",
+            ]
+            .iter()
+            .any(|word| text.contains(word))
+        };
+        let references_only = secret
+            && !user_excluded
+            && path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(".npmrc"))
             && !path.rsplit_once('/').is_some_and(|(parent, _)| {
                 secrets
                     .matched_path_or_any_parents(parent, true)
                     .is_ignore()
             })
             && fs::read_to_string(root.join(&path)).is_ok_and(|text| {
+                let text = text.trim_start_matches('\u{feff}').to_ascii_lowercase();
+                let mut unreferenced = String::new();
+                let mut rest = text.as_str();
+                while let Some(start) = rest.find("${") {
+                    unreferenced.push_str(&rest[..start]);
+                    let Some(end) = rest[start..].find('}') else {
+                        rest = &rest[start..];
+                        break;
+                    };
+                    rest = &rest[start + end + 1..];
+                }
+                unreferenced.push_str(rest);
                 text.len() <= 64 * 1024
-                    && text.lines().map(str::trim).all(|line| {
-                        let Some((key, value)) = line.split_once('=') else {
-                            return true;
-                        };
-                        if line.starts_with(['#', ';']) {
+                    && ["npm_", "ghp_", "gho_", "github_pat_", "glpat-"]
+                        .iter()
+                        .all(|prefix| !unreferenced.contains(prefix))
+                    && text.split(['\r', '\n']).map(str::trim).all(|line| {
+                        if line.is_empty() {
                             return true;
                         }
-                        let (key, value) = (key.to_ascii_lowercase(), value.trim());
+                        if line.starts_with(['#', ';']) || line.starts_with('[') {
+                            return !credential(line) && !line.contains('@');
+                        }
+                        let Some((key, value)) = line.split_once('=') else {
+                            return false;
+                        };
+                        let (key, value) = (key.trim(), value.trim());
+                        if key.trim_start_matches('@').contains('@') {
+                            return false;
+                        }
                         let reference = value
                             .strip_prefix("${")
                             .and_then(|rest| rest.strip_suffix('}'))
@@ -293,22 +342,13 @@ fn survey(
                                     && !name.is_empty()
                                     && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                             });
-                        let sensitive = ["auth", "pass", "token", "secret", "key"]
-                            .iter()
-                            .any(|word| key.contains(word));
-                        let userinfo = value.split_once("://").is_some_and(|(_, rest)| {
-                            rest.split('/')
-                                .next()
-                                .is_some_and(|host| host.contains('@'))
-                        });
-                        !userinfo && (!sensitive || reference || matches!(value, "true" | "false"))
+                        if reference || matches!(value, "true" | "false") {
+                            return true;
+                        }
+                        !credential(key) && !credential(value) && !value.contains('@')
                     })
             });
-        if !references_only
-            && secrets
-                .matched_path_or_any_parents(&path, false)
-                .is_ignore()
-        {
+        if secret && !references_only {
             if root.join(&path).symlink_metadata().is_ok() {
                 excluded.push(path);
             }
