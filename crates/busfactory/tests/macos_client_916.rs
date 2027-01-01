@@ -115,7 +115,7 @@ impl Bench {
 }
 
 fn staged(bench: &Bench) -> bool {
-    fs::read_dir(bench.path("out")).map_or(false, |dir| {
+    fs::read_dir(bench.path("out")).is_ok_and(|dir| {
         dir.flatten().any(|e| {
             e.file_name()
                 .to_string_lossy()
