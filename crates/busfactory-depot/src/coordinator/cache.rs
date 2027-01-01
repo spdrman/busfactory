@@ -758,17 +758,25 @@ impl Coordinator {
                 && !busy.contains(&identity(&key))
                 && now.saturating_sub(key.last_used_ms) > idle_ms
             {
-                store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
-                self.audit(
-                    "coordinator",
-                    "cache_key_expired",
+                let forgotten = store::forget_idle_cache_key(
+                    &lock(&self.db),
+                    &key.principal,
+                    &key.platform,
                     &key.key,
-                    serde_json::json!({
-                        "principal": key.principal,
-                        "platform": key.platform,
-                        "generation": key.generation,
-                    }),
-                );
+                    now.saturating_sub(idle_ms),
+                )?;
+                if forgotten {
+                    self.audit(
+                        "coordinator",
+                        "cache_key_expired",
+                        &key.key,
+                        serde_json::json!({
+                            "principal": key.principal,
+                            "platform": key.platform,
+                            "generation": key.generation,
+                        }),
+                    );
+                }
             }
         }
         Ok(())
