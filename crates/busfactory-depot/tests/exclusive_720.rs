@@ -194,7 +194,8 @@ async fn issue_720_buses_say_a_bus_takes_only_its_label_and_which() {
     let reply = fleet.coordinator.buses().await;
     let lines = bus_lines(&reply);
     let bench = lines.iter().find(|l| l.starts_with("bench")).unwrap();
-    assert!(bench.contains("[bench] only bench passengers"), "{bench}");
+    assert!(bench.contains("[bench] queues bench"), "{bench}");
+    assert!(!bench.contains("only"), "{bench}");
     let open = lines.iter().find(|l| l.starts_with("open")).unwrap();
     assert!(!open.contains("only"), "{open}");
 }

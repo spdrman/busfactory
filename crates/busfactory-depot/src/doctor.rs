@@ -577,6 +577,25 @@ fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check>
     }
     let mut rest = queue.clone();
     rest.slow_passes = None;
+    if queue.queues.len() > 1 {
+        rest.startable_within_timeout = u32::MAX;
+        for block in &queue.queues {
+            let queued: u32 = block.profiles.iter().map(|p| p.queued).sum();
+            if queued > block.startable_within_timeout {
+                found.push(check(
+                    "queue",
+                    Verdict::Warn,
+                    format!(
+                        "queue {}: {} passengers are queued and its buses can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity to the queue, raise limits.queue_timeout_seconds or hold submissions",
+                        block.name,
+                        queued,
+                        block.startable_within_timeout,
+                        queue.queue_timeout_seconds / 60
+                    ),
+                ));
+            }
+        }
+    }
     found.push(match rest.warning() {
         Some(warning) => check("queue", Verdict::Warn, warning),
         None => check("queue", Verdict::Ok, format!("{} queued", queue.queued)),
