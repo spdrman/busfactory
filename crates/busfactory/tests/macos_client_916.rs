@@ -87,6 +87,7 @@ impl Bench {
                 format!("{}:/usr/bin:/bin", self.path("bin").display()),
             )
             .env("BUSFACTORY_MAC_LOCK", self.path("lock"))
+            .env("BUSFACTORY_MAC_WRITE_ROOTS", self.root.path())
             .env("CARGO_TARGET_DIR", self.path("target"))
             .env("CARGO_HOME", self.path("cargo-home"))
             .env("BUSFACTORY_MAC_FREE_PERCENT_FILE", self.path("free"))
