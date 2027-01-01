@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-set -uo pipefail
-out=${1:?usage: tools/macos-client.sh OUT_DIR}
+set -eu
+set -o pipefail
+
+usage="usage: tools/macos-client.sh OUT_DIR [VERSION] (VERSION or BUSFACTORY_RC, for example 0.4.4-rc3)"
+out=${1:?$usage}
+version=${2:-${BUSFACTORY_RC:-}}
 threshold=15
-interval=${BUSFACTORY_MAC_WATCH_SECONDS:-60}
-if ! command -v codesign >/dev/null 2>&1; then
-  echo "macos-client: this builds on macOS only (codesign was not found)" >&2
-  exit 2
-fi
-case $out in /*) ;; *) out=$PWD/$out ;; esac
-cd "$(dirname "$0")/.."
+interval=${BUSFACTORY_MAC_WATCH_SECONDS-60}
+roots=${BUSFACTORY_MAC_WRITE_ROOTS-${HOME:-/nonexistent}/workspace/wip:/tmp:/private/tmp}
+lock=${TMPDIR:-/tmp}/busfactory-macos-client.lock
+pid=
+building=
+holding=
+
+fail() {
+  echo "macos-client: $2" >&2
+  exit "$1"
+}
 
 free_percent() {
   if [ -n "${BUSFACTORY_MAC_FREE_PERCENT_FILE:-}" ]; then
@@ -25,48 +33,150 @@ enough_free() {
   [ "$1" -ge "$threshold" ]
 }
 
-free=$(free_percent)
+under_roots() {
+  case $1 in
+    */.. | */../* | */. | */./*) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  rest=$roots
+  while [ -n "$rest" ]; do
+    root=${rest%%:*}
+    case $rest in
+      *:*) rest=${rest#*:} ;;
+      *) rest= ;;
+    esac
+    root=${root%/}
+    [ -n "$root" ] || continue
+    case $1 in
+      "$root"/*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+stop_group() {
+  [ -n "$pid" ] || return 0
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  i=0
+  while kill -0 -- "-$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ -n "$building" ]; then
+    building=
+    stop_group
+  fi
+  if [ -n "$holding" ]; then
+    holding=
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null || true
+  fi
+  exit "$status"
+}
+
+acquire_lock() {
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner=$(cat "$lock/pid" 2>/dev/null || true)
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      fail 6 "another build holds $lock (pid $owner); wait for it to finish"
+    fi
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null || true
+    mkdir "$lock" 2>/dev/null || fail 6 "another build holds $lock"
+  fi
+  echo $$ > "$lock/pid"
+  holding=1
+}
+
+if [ -z "$version" ]; then
+  fail 2 "give the version to stamp as the second argument or BUSFACTORY_RC, for example 0.4.4-rc3"
+fi
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+  fail 2 "'$version' is not a version like 0.4.4 or 0.4.4-rc3"
+fi
+case $interval in
+  '' | *[!0-9]*) fail 2 "BUSFACTORY_MAC_WATCH_SECONDS must be a whole number of seconds, not '$interval'" ;;
+esac
+[ "$interval" -ge 1 ] || fail 2 "BUSFACTORY_MAC_WATCH_SECONDS must be at least 1"
+if ! command -v codesign >/dev/null 2>&1; then
+  fail 2 "this builds on macOS only (codesign was not found)"
+fi
+case $out in
+  /*) ;;
+  *) out=$PWD/$out ;;
+esac
+cd "$(dirname "$0")/.."
+
+target=${CARGO_TARGET_DIR:-$out/target}
+cargo_home=${CARGO_HOME:-$out/cargo-home}
+for path in "$out" "$target" "$cargo_home"; do
+  under_roots "$path" || fail 2 "$path is not under one of $roots; I write nowhere else"
+done
+export CARGO_TARGET_DIR=$target CARGO_HOME=$cargo_home
+
+if git rev-parse -q --verify "refs/tags/v$version" >/dev/null 2>&1; then
+  fail 7 "v$version already exists as a tag; use the next release candidate"
+fi
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+acquire_lock
+
+if [ -n "${BUSFACTORY_MAC_FREE_PERCENT_FILE:-}" ]; then
+  echo "macos-client: WARNING: free memory is read from $BUSFACTORY_MAC_FREE_PERCENT_FILE (a test hook), not from memory_pressure" >&2
+fi
+free=$(free_percent || true)
 if ! enough_free "$free"; then
-  echo "macos-client: free memory is '$free' percent and the build needs at least $threshold percent free; not building" >&2
-  exit 3
+  fail 3 "free memory is '$free' percent and the build needs at least $threshold percent free; not building"
 fi
 
 commit=$(git rev-parse --short=12 HEAD)
-export BUSFACTORY_COMMIT=$commit
+[ -n "$commit" ] || fail 2 "git did not give a commit to stamp"
+export BUSFACTORY_COMMIT=$commit BUSFACTORY_TAG=v$version
+
 started=$(date +%s)
 lowest=$free
+set -m
 nice -n 10 cargo build --release --locked -j 2 -p busfactory &
 pid=$!
+building=1
 ticks=0
 while kill -0 "$pid" 2>/dev/null; do
   sleep 1
   ticks=$((ticks + 1))
   [ "$ticks" -ge "$interval" ] || continue
   ticks=0
-  free=$(free_percent)
+  free=$(free_percent || true)
   if enough_free "$free"; then
     [ "$free" -ge "$lowest" ] || lowest=$free
     continue
   fi
-  pkill -P "$pid" 2>/dev/null
-  kill "$pid" 2>/dev/null
-  wait "$pid" 2>/dev/null
-  echo "macos-client: free memory fell to '$free' percent, under $threshold; I stopped the cargo I started, retry with -j 1" >&2
-  exit 4
+  building=
+  stop_group
+  fail 4 "free memory fell to '$free' percent, under $threshold; I stopped the build I started and everything below it, retry with -j 1"
 done
-wait "$pid"
-status=$?
-if [ "$status" -ne 0 ]; then
-  exit "$status"
-fi
+status=0
+wait "$pid" || status=$?
+building=
+[ "$status" -eq 0 ] || exit "$status"
 elapsed=$(( $(date +%s) - started ))
 
-bin=${CARGO_TARGET_DIR:-target}/release/busfactory
-dir=$out/busfactory-macos-$commit
+dir=$out/busfactory-macos-$version-$commit
 mkdir -p "$dir"
-install -m 755 "$bin" "$dir/.busfactory.new"
+install -m 755 "$target/release/busfactory" "$dir/.busfactory.new"
 codesign --verify "$dir/.busfactory.new" 2>/dev/null || codesign --force --sign - "$dir/.busfactory.new"
 codesign --verify "$dir/.busfactory.new" || { rm -f "$dir/.busfactory.new"; exit 5; }
 mv -f "$dir/.busfactory.new" "$dir/busfactory"
 (cd "$dir" && shasum -a 256 busfactory > busfactory.sha256)
-echo "macos-client: built $commit in ${elapsed}s, lowest free memory seen $lowest percent; $("$dir/busfactory" --version); staged in $dir, install it yourself, this script does not"
+built=$("$dir/busfactory" version)
+echo "macos-client: built version $version, commit $commit, in ${elapsed}s, lowest free memory seen $lowest percent; $built; staged in $dir, install it yourself (docs/depot/DEPLOY.md has the steps), this script does not"

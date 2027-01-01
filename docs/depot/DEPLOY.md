@@ -299,9 +299,22 @@ Since --platform any is the default (#805), every job with a paired image is a p
 
 No bus can build for macOS: every bus is a Linux engine, none has an Apple SDK, and the binary links Security.framework and AppKit, so a cross link from Linux has no way to work without one (#916). So the Mac binary is built on the Mac. That is an exception to the depot rule for this one binary (the `aarch64-apple-darwin` `busfactory` client) and for nothing else, owner-approved 2027-01-01.
 
-1. From a worktree of the commit the coordinator was deployed from, with `CARGO_TARGET_DIR` under `workspace/wip`: `tools/macos-client.sh <out dir>`. It runs exactly one `nice -n 10 cargo build --release --locked -j 2 -p busfactory` with `BUSFACTORY_COMMIT` set to the 12 character commit, the same build `release.yml` does for `aarch64-apple-darwin`.
-2. It reads the Mac's free memory (`memory_pressure -Q`) before it starts and every minute while it builds. Under 15 percent free it does not start (exit 3), or it stops the cargo it started (exit 4) and says to retry with `-j 1`. Don't start it while something else heavy runs on the Mac: the 2026-10-26 crash was memory exhaustion.
-3. It stages `<out dir>/busfactory-macos-<commit>/busfactory` and `busfactory.sha256` (ad hoc signed when `codesign --verify` fails) and installs nothing. Check `busfactory version` on it prints the commit the coordinator was deployed from, then copy it over the client yourself (`/opt/homebrew/bin/busfactory`), and restart each `busfactory mcp --depot` and open depot screen.
+1. From a worktree of the commit the coordinator was deployed from: `tools/macos-client.sh <out dir> <version>`, where the version is the next release candidate (or `BUSFACTORY_RC=<version>`, for example `0.4.4-rc3`). It refuses a version that already exists as a tag `v<version>`, and it stamps `v<version>` and the 12 character commit into the build the way `release.yml` does (`BUSFACTORY_TAG`, `BUSFACTORY_COMMIT`), so `busfactory version` prints both. The crate version in Cargo.toml is not edited, so the number before the parentheses stays the manifest's (#1041).
+2. It runs exactly one `nice -n 10 cargo build --release --locked -j 2 -p busfactory`, the same build `release.yml` does for `aarch64-apple-darwin`, in its own process group. Ctrl-C, a hangup or a terminate stops the whole group, and a second build is refused while one holds `${TMPDIR:-/tmp}/busfactory-macos-client.lock`. It writes only under `~/workspace/wip`, `/tmp` and `/private/tmp` (`BUSFACTORY_MAC_WRITE_ROOTS` changes that list): the out dir, `CARGO_TARGET_DIR` and `CARGO_HOME` must sit under one of them, and unset they default to `<out dir>/target` and `<out dir>/cargo-home`. The private registry needs no token (Cargo.lock has no package from it), so a fresh `CARGO_HOME` only downloads. rustup still lives in `~/.rustup`: the toolchain 1.89 must already be installed, or rustup installs it there.
+3. It reads the Mac's free memory (`memory_pressure -Q`) before it starts and every minute while it builds. Under 15 percent free it does not start (exit 3), or it stops the whole build, cargo and everything below it, with TERM and then KILL after about 5 seconds (exit 4) and says to retry with -j 1. Don't start it while something else heavy runs on the Mac: the 2026-10-26 crash was memory exhaustion.
+4. It stages `<out dir>/busfactory-macos-<version>-<commit>/busfactory` and `busfactory.sha256` (ad hoc signed when `codesign --verify` fails), prints the version and commit, and installs nothing.
+5. The owner's step, because it writes outside `wip`: verify the hash, keep the old binary under a `.superseded` name and swap the new one in with a rename, so the processes running the old one keep their bytes. Then restart each `busfactory mcp --depot` and open depot screen.
+
+```
+H=<out dir>/busfactory-macos-<version>-<commit>
+B=/opt/homebrew/bin/busfactory
+(cd "$H" && shasum -a 256 -c busfactory.sha256) &&
+n=1; while [ -e "$B.superseded.$n" ]; do n=$((n+1)); done &&
+[ ! -e "$B.new" ] && cp -p "$H/busfactory" "$B.new" &&
+ln "$B" "$B.superseded.$n" &&
+mv -f "$B.new" "$B" &&
+"$B" version
+```
 
 Fallback, Actions are off until a release: the `aarch64-apple-darwin` archive of `.github/workflows/release.yml`. For a release candidate or release, push the version to the `release` branch as docs/RELEASE.md says and on the Mac run `BUSFACTORY_VERSION=<version> BUSFACTORY_INSTALL_DIR=/opt/homebrew/bin sh install.sh` (it checks SHA256SUMS and signs ad hoc only when `codesign --verify` fails). For an untagged tip of main, start the workflow by hand (`workflow_dispatch`, a dry run), download the `busfactory-aarch64-apple-darwin` artifact and run `codesign --force --sign -` on it.
 
