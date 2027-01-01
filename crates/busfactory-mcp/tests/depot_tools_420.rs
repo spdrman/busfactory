@@ -764,3 +764,31 @@ fn submit_takes_a_cache_reset_with_a_key_697() {
     );
     assert!(refused.map_or(true, |res| res.is_error == Some(true)));
 }
+
+#[test]
+fn a_submit_records_the_short_repo_name_of_its_workspace_1023() {
+    let r = rig();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://x-access-token:s3cret@github.com/spdrman/widgets.git",
+        ][..],
+    ] {
+        assert!(std::process::Command::new("git")
+            .args(args)
+            .current_dir(&r.project)
+            .status()
+            .unwrap()
+            .success());
+    }
+    r.ok(
+        "depot_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "repo-1023"}),
+    );
+    let listed = r.ok("depot_passengers", json!({}));
+    assert_eq!(listed["passengers"][0]["git_repo"], "spdrman/widgets");
+    assert!(!listed.to_string().contains("s3cret"));
+}
