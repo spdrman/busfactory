@@ -33,7 +33,7 @@ fn the_overload_key_is_above_zero_and_below_the_queue_timeout_and_names_itself_9
         "[fleet]\noverload_clear_seconds = 0",
         "[fleet]\noverload_clear_seconds = 14400",
         "[fleet]\noverload_clear_seconds = 20000",
-        "[limits]\nqueue_timeout_seconds = 1800\n[fleet]\noverload_clear_seconds = 1800",
+        "[limits]\nqueue_timeout_seconds = 1800\n[fleet]\npin_after_seconds = 600\noverload_clear_seconds = 1800",
     ] {
         let e = DepotConfig::parse(text).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidConfig, "{text}");
@@ -49,7 +49,10 @@ fn the_overload_key_is_above_zero_and_below_the_queue_timeout_and_names_itself_9
 #[test]
 fn the_overload_threshold_defaults_to_an_hour_and_never_breaks_a_short_queue_timeout_993() {
     assert_eq!(DepotConfig::default().overload_clear_seconds(), 3600);
-    let short = DepotConfig::parse("[limits]\nqueue_timeout_seconds = 1800").unwrap();
+    let short = DepotConfig::parse(
+        "[limits]\nqueue_timeout_seconds = 1800\n[fleet]\npin_after_seconds = 600",
+    )
+    .unwrap();
     assert_eq!(short.overload_clear_seconds(), 900);
 }
 

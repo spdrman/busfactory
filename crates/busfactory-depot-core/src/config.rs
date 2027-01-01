@@ -254,6 +254,12 @@ pub struct Fleet {
     pub smartctl_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload_clear_seconds: Option<u64>,
+    pub pins: bool,
+    pub pin_after_seconds: u64,
+    pub pin_stop_margin_seconds: u64,
+    pub pin_bus_gone_seconds: u64,
+    pub pin_drain_after_seconds: u64,
+    pub pin_move_gain_seconds: u64,
 }
 
 impl Fleet {
@@ -308,6 +314,12 @@ impl Default for Fleet {
             io_attribution_minutes: 5,
             smartctl_image: None,
             overload_clear_seconds: None,
+            pins: true,
+            pin_after_seconds: 1800,
+            pin_stop_margin_seconds: 180,
+            pin_bus_gone_seconds: 120,
+            pin_drain_after_seconds: 1800,
+            pin_move_gain_seconds: 300,
         }
     }
 }
