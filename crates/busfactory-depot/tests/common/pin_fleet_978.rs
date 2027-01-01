@@ -84,6 +84,9 @@ pub async fn fleet_sized(buses: &[(&str, Arch, u64, u64)], extra_toml: &str) -> 
     config.fleet.max_outstanding_services = 200;
     config.fleet.max_accepted_passengers = 100_000;
     config.fleet.max_passengers_per_project = 100_000;
+    if !extra_toml.contains("pins =") {
+        config.fleet.pins = true;
+    }
     if !extra_toml.contains("pin_after_seconds") {
         config.fleet.pin_after_seconds = Some(0);
     }

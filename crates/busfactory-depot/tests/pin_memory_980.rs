@@ -16,9 +16,9 @@ const BUSES: [(&str, Arch, u64, u64); 3] = [
 ];
 const SEEDS: [u64; 5] = [11, 4242, 90210, 101, 202];
 const OFF: &str = "[fleet]\npins = false\n";
-const HALF_HOUR: &str = "[fleet]\npin_after_seconds = 1800\n";
-const HOUR: &str = "[fleet]\npin_after_seconds = 3600\n";
-const TWO_HOURS: &str = "[fleet]\npin_after_seconds = 7200\n";
+const HALF_HOUR: &str = "[fleet]\npins = true\npin_after_seconds = 1800\n";
+const HOUR: &str = "[fleet]\npins = true\npin_after_seconds = 3600\n";
+const TWO_HOURS: &str = "[fleet]\npins = true\npin_after_seconds = 7200\n";
 const BIG_GIB: u64 = 10;
 const SMALL_GIB: u64 = 4;
 const POOL: [(u64, u64, u64, u64, u8); 143] = [

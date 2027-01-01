@@ -4,7 +4,7 @@ use busfactory_depot_core::config::DepotConfig;
 fn the_pin_keys_have_the_defaults_from_the_panel_980() {
     let config = DepotConfig::default();
     let fleet = config.fleet.clone();
-    assert!(fleet.pins);
+    assert!(!fleet.pins);
     assert_eq!(fleet.pin_after_seconds, None);
     assert_eq!(config.pin_after_seconds(), 3600);
     let short = DepotConfig::parse("[limits]\nqueue_timeout_seconds = 1200").unwrap();

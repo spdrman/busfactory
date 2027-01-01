@@ -41,7 +41,6 @@ fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
         backend.add_bus(id, *total);
     }
     let mut config = DepotConfig::default();
-    config.fleet.pin_after_seconds = Some(0);
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),
@@ -223,11 +222,11 @@ async fn an_early_big_passenger_is_not_starved_by_later_small_ones() {
 #[tokio::test]
 async fn a_later_passenger_fills_a_gap_only_when_it_cannot_delay_the_head() {
     let fleet = fleet(&[("w1", size(4, 8))]);
-    let small = fleet.send(request("small", 2, 3600, None));
+    let small = fleet.submit("small", 2);
     fleet.tick().await;
     fleet.clock.advance(60_000);
     let big = fleet.submit("big", 4);
-    let long = fleet.send(request("long", 2, 7200, None));
+    let long = fleet.send(request("long", 2, 600, None));
     let short = fleet.send(request("short", 2, 120, None));
     fleet.tick().await;
     assert_eq!(fleet.state(big), PassengerState::Queued);

@@ -293,7 +293,7 @@ async fn a_default_passenger_is_never_pinned_to_a_bus_its_queue_only_borrows_980
 }
 
 #[tokio::test]
-async fn with_pins_off_a_big_passenger_gets_no_pin_and_small_ones_keep_starting_980() {
+async fn with_pins_off_the_old_barrier_holds_small_ones_behind_the_head_and_no_pin_is_set_980() {
     let fleet = fleet(&[("mars", Arch::Amd64, 16)], "[fleet]\npins = false\n").await;
     fleet.send(request("holder", Arch::Amd64, 8, 7200));
     fleet.tick().await;
@@ -302,6 +302,6 @@ async fn with_pins_off_a_big_passenger_gets_no_pin_and_small_ones_keep_starting_
     let small = fleet.send(request("small", Arch::Amd64, 6, 7200));
     fleet.tick().await;
     assert_eq!(fleet.state(big), PassengerState::Queued);
-    assert_eq!(fleet.state(small), PassengerState::Running);
+    assert_eq!(fleet.state(small), PassengerState::Queued);
     assert!(fleet.audited("pin_set").is_empty());
 }

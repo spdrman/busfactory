@@ -15,6 +15,8 @@ struct Bus {
     platform: Platform,
     total: ResourceRequest,
     free: ResourceRequest,
+    held: Vec<(ResourceRequest, u64)>,
+    barrier: Option<(u64, ResourceRequest)>,
     disk_free: Option<u64>,
     load: Option<BusLoad>,
     disk_key: String,
@@ -484,6 +486,18 @@ impl Coordinator {
             }
         }
         let now = self.clock.now_ms();
+        let grace = self.runner_grace_seconds();
+        let ends = |passenger: &PassengerStatus| {
+            let limit = passenger
+                .request
+                .execution_timeout_seconds
+                .saturating_add(grace);
+            passenger
+                .trip
+                .started_at_ms
+                .unwrap_or(now)
+                .saturating_add(limit.saturating_mul(1000))
+        };
         let queued_queues: HashSet<String> = queued
             .iter()
             .map(|r| r.passenger.queue_name().to_string())
@@ -572,11 +586,13 @@ impl Coordinator {
                     .map(|r| &r.passenger)
                     .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
                     .collect();
-                let journalled = here
+                let held: Vec<(ResourceRequest, u64)> = here
                     .iter()
-                    .fold(ResourceRequest::default(), |sum, passenger| {
-                        plus(sum, passenger.request.seat_reservation())
-                    });
+                    .map(|passenger| (passenger.request.seat_reservation(), ends(passenger)))
+                    .collect();
+                let journalled = held
+                    .iter()
+                    .fold(ResourceRequest::default(), |sum, (r, _)| plus(sum, *r));
                 let seen_by_swarm = here
                     .iter()
                     .filter(|passenger| {
@@ -649,6 +665,8 @@ impl Coordinator {
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
+                    held,
+                    barrier: None,
                     disk_free: w
                         .disk
                         .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
@@ -668,6 +686,7 @@ impl Coordinator {
         };
         let mut outstanding = placed.len();
         let mut waiting = 0;
+        let mut barrier_open = !self.config().fleet.pins;
         let keys_of = |passenger: &PassengerStatus| -> Vec<(String, &'static str, String)> {
             passenger
                 .request
@@ -1109,6 +1128,11 @@ impl Coordinator {
                     .filter(|(_, n)| disk_wait(n).is_none())
                     .filter(|(_, n)| unreported_wait(n).is_none())
                     .filter(|(_, n)| overcommit_wait(n, gap).is_none())
+                    .filter(|(_, n)| {
+                        n.barrier.is_none_or(|(shadow, spare)| {
+                            ends(&passenger) <= shadow || want.fits(&spare)
+                        })
+                    })
                     .filter(|(i, _)| {
                         boarding_spares(
                             &pinned,
@@ -1162,6 +1186,42 @@ impl Coordinator {
                 let held_by_cap = queue.max_running_per_bus > 0
                     && (pick(want, gap, false, false).is_some()
                         || held_too_long && pick(whole, 0, false, false).is_some());
+                if barrier_open && !held_by_cap {
+                    barrier_open = false;
+                    let shadows: Vec<Option<(u64, ResourceRequest)>> = slots
+                        .iter()
+                        .map(|n| {
+                            if n.parked
+                                || !arches.contains(&n.platform.arch)
+                                || !carries(n)
+                                || gpus > n.gpus
+                                || !want.fits(&n.total)
+                            {
+                                return None;
+                            }
+                            let want = if held_too_long && whole.fits(&n.total) {
+                                whole
+                            } else {
+                                want
+                            };
+                            let mut held = n.held.clone();
+                            held.sort_by_key(|(_, end)| *end);
+                            let mut free = n.free;
+                            held.into_iter().find_map(|(r, end)| {
+                                free = plus(free, r);
+                                want.fits(&free).then(|| (end, minus(free, want)))
+                            })
+                        })
+                        .collect();
+                    let soonest = shadows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, s)| s.map(|s| (i, s)))
+                        .min_by_key(|(_, (end, _))| *end);
+                    if let Some((i, barrier)) = soonest {
+                        slots[i].barrier = Some(barrier);
+                    }
+                }
                 let can_hold: Vec<usize> = if pins_on {
                     self.can_hold(&slots, &queues, &passenger)
                         .into_iter()
@@ -1409,6 +1469,12 @@ impl Coordinator {
             bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             bus.gpus_free = bus.gpus_free.saturating_sub(gpus);
             bus.passengers += 1;
+            if let Some((shadow, spare)) = &mut bus.barrier {
+                if ends(&passenger) > *shadow {
+                    *spare = minus(*spare, want);
+                }
+            }
+            bus.held.push((want, ends(&passenger)));
             *running.entry(queue_name.clone()).or_insert(0) += 1;
             *running_on
                 .entry((queue_name.clone(), bus.id.clone()))

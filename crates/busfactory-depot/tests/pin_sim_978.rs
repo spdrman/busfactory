@@ -136,7 +136,7 @@ async fn simulate(
     };
     let fleet_table = match pins {
         Pins::Off => "[fleet]\npins = false\n".to_string(),
-        Pins::After(seconds) => format!("[fleet]\npin_after_seconds = {seconds}\n"),
+        Pins::After(seconds) => format!("[fleet]\npins = true\npin_after_seconds = {seconds}\n"),
     };
     let toml: String = BUSES
         .iter()
