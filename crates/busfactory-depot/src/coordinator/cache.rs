@@ -209,10 +209,11 @@ impl Coordinator {
         if let Some(bus) = &drop.forget_bus {
             return self.forget_bus(who, bus).await;
         }
-        if drop.key.is_none() && drop.pr.is_none() {
+        let by_age = drop.older_than_seconds.is_some();
+        if drop.key.is_none() && drop.pr.is_none() && !by_age {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
-                "name the cache key, or the pull request number (with --repo when more than one repository uses the fleet)",
+                "name the cache key, or the pull request number (with --repo when more than one repository uses the fleet), or --older-than",
             ));
         }
         if drop.pr.is_some() && drop.repo.is_none() {
@@ -222,9 +223,17 @@ impl Coordinator {
             ));
         }
         let busy = self.busy_keys()?;
-        let matching: Vec<CacheKeyInfo> = store::cache_overview(&*self.readers.get()?)?
+        let unused_since = drop.older_than_seconds.map(|seconds| {
+            self.clock
+                .now_ms()
+                .saturating_sub(seconds.saturating_mul(1000))
+        });
+        let mut matching: Vec<CacheKeyInfo> = store::cache_overview(&*self.readers.get()?)?
             .into_iter()
             .filter(|k| who.operator || k.principal == who.name)
+            .filter(|k| drop.principal.as_ref().is_none_or(|p| &k.principal == p))
+            .filter(|k| drop.platform.as_ref().is_none_or(|p| &k.platform == p))
+            .filter(|k| unused_since.is_none_or(|since| k.last_used_ms < since))
             .filter(|k| drop.key.as_ref().is_none_or(|key| &k.key == key))
             .filter(|k| drop.pr.is_none_or(|pr| k.pr == Some(pr)))
             .filter(|k| {
@@ -233,8 +242,25 @@ impl Coordinator {
                     .is_none_or(|repo| k.repo.as_ref() == Some(repo))
             })
             .collect();
-        if matching.is_empty() {
+        if by_age {
+            matching.retain(|k| k.state != "destroying" && !busy.contains(&identity(k)));
+        }
+        if matching.is_empty() && !by_age {
             return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
+        }
+        if drop.dry_run {
+            return Ok(CacheDropped {
+                volumes: u32::try_from(matching.iter().map(|k| k.copies.len()).sum::<usize>())
+                    .unwrap_or(u32::MAX),
+                bytes: matching
+                    .iter()
+                    .flat_map(|k| &k.copies)
+                    .map(|c| c.bytes)
+                    .sum(),
+                keys: matching.into_iter().map(|k| k.key).collect(),
+                passengers_cancelled: 0,
+                destroying: Vec::new(),
+            });
         }
         if let Some(reason @ ("merged" | "closed")) = drop.reason.as_deref() {
             let actor = if who.operator {
@@ -254,38 +280,11 @@ impl Coordinator {
         }
         let (mut volumes, mut bytes) = (0u32, 0u64);
         for key in &matching {
-            for copy in &key.copies {
-                self.remove_copy(&copy.bus, &copy.volume).await.map_err(|why| {
-                    DepotError::new(
-                        ErrorCode::BackendError,
-                        format!("could not remove {} on {}: {why}; the key stays, run the drop again", copy.volume, copy.bus),
-                    )
-                })?;
-                store::forget_cache_copy(
-                    &lock(&self.db),
-                    &key.principal,
-                    &key.platform,
-                    &key.key,
-                    &copy.bus,
-                )?;
-                volumes += 1;
-                bytes += copy.bytes;
-            }
-            store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
-            self.audit(
-                &who.name,
-                "cache_drop",
-                &key.key,
-                serde_json::json!({
-                    "principal": key.principal,
-                    "platform": key.platform,
-                    "pr": key.pr,
-                    "repo": key.repo,
-                    "volumes": key.copies.iter().map(|c| format!("{}:{}", c.bus, c.volume)).collect::<Vec<_>>(),
-                    "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
-                    "reason": drop.reason,
-                }),
-            );
+            let (key_volumes, key_bytes) = self
+                .drop_key(&who.name, "cache_drop", drop.reason.as_deref(), key)
+                .await?;
+            volumes += key_volumes;
+            bytes += key_bytes;
         }
         Ok(CacheDropped {
             keys: matching.into_iter().map(|k| k.key).collect(),
@@ -294,6 +293,54 @@ impl Coordinator {
             passengers_cancelled: 0,
             destroying: Vec::new(),
         })
+    }
+
+    async fn drop_key(
+        &self,
+        actor: &str,
+        audit_kind: &str,
+        reason: Option<&str>,
+        key: &CacheKeyInfo,
+    ) -> Result<(u32, u64), DepotError> {
+        let (mut volumes, mut bytes) = (0u32, 0u64);
+        for copy in &key.copies {
+            self.remove_copy(&copy.bus, &copy.volume)
+                .await
+                .map_err(|why| {
+                    DepotError::new(
+                        ErrorCode::BackendError,
+                        format!(
+                            "could not remove {} on {}: {why}; the key stays, run the drop again",
+                            copy.volume, copy.bus
+                        ),
+                    )
+                })?;
+            store::forget_cache_copy(
+                &lock(&self.db),
+                &key.principal,
+                &key.platform,
+                &key.key,
+                &copy.bus,
+            )?;
+            volumes += 1;
+            bytes += copy.bytes;
+        }
+        store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
+        self.audit(
+            actor,
+            audit_kind,
+            &key.key,
+            serde_json::json!({
+                "principal": key.principal,
+                "platform": key.platform,
+                "pr": key.pr,
+                "repo": key.repo,
+                "volumes": key.copies.iter().map(|c| format!("{}:{}", c.bus, c.volume)).collect::<Vec<_>>(),
+                "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
+                "reason": reason,
+            }),
+        );
+        Ok((volumes, bytes))
     }
 
     async fn forget_bus(&self, who: &Principal, bus: &str) -> Result<CacheDropped, DepotError> {
@@ -776,6 +823,42 @@ impl Coordinator {
                             "generation": key.generation,
                         }),
                     );
+                }
+            }
+        }
+        let limit = self.config().cache.max_keys_per_principal as usize;
+        if limit == 0 {
+            return Ok(());
+        }
+        let mut by_principal: BTreeMap<String, Vec<CacheKeyInfo>> = BTreeMap::new();
+        for key in store::cache_overview(&*self.readers.get()?)? {
+            if key.state != "destroying" {
+                by_principal
+                    .entry(key.principal.clone())
+                    .or_default()
+                    .push(key);
+            }
+        }
+        for mut keys in by_principal.into_values() {
+            let mut excess = keys.len().saturating_sub(limit);
+            keys.sort_by_key(|k| k.last_used_ms);
+            for key in keys.iter().filter(|k| !busy.contains(&identity(k))) {
+                if excess == 0 {
+                    break;
+                }
+                match self
+                    .drop_key(
+                        "coordinator",
+                        "cache_key_limited",
+                        Some("over cache.max_keys_per_principal"),
+                        key,
+                    )
+                    .await
+                {
+                    Ok(_) => excess -= 1,
+                    Err(e) => {
+                        tracing::warn!(key = %key.key, error = %e, "key over the per-principal limit not dropped yet");
+                    }
                 }
             }
         }

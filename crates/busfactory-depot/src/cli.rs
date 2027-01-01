@@ -373,6 +373,26 @@ pub enum CacheAction {
             help = "Forget the cache copies a bus held without asking it (operators; for a bus gone for good)"
         )]
         forget_bus: Option<String>,
+        #[arg(
+            long,
+            value_name = "AGE",
+            help = "Every key unused for this long (90, 45s, 30m, 2h or 7d) instead of one key; keys a passenger holds are skipped"
+        )]
+        older_than: Option<String>,
+        #[arg(
+            long,
+            value_name = "NAME",
+            help = "With --older-than, only this principal's keys (operators; anyone else already sees only their own)"
+        )]
+        principal: Option<String>,
+        #[arg(
+            long,
+            value_name = "ARCH",
+            help = "Only keys of this platform, such as amd64 or arm64"
+        )]
+        platform: Option<String>,
+        #[arg(long, help = "Say what would be removed and remove nothing")]
+        dry_run: bool,
     },
 }
 

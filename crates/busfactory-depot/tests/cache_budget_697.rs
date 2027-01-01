@@ -848,12 +848,15 @@ async fn a_principal_over_max_keys_loses_its_least_recently_used_keys_945() {
 #[tokio::test]
 async fn the_key_limit_counts_a_busy_key_but_never_drops_it_945() {
     let (rig, engine) = budget_rig(limited(2)).await;
-    let _busy = started(&rig, &engine, "a", "busy-old", json!({})).await;
+    plant(&rig, "local", "amd64", "busy-old");
     for (id, key) in [("b", "k2"), ("c", "k3")] {
         rig.clock.advance(3_600_000);
         held(&rig, &engine, id, key, 1000).await;
     }
-    rig.tick().await;
+    rig.coordinator
+        .submit(&person("local", true), &keyed("a", "busy-old", json!({})))
+        .unwrap();
+    rig.coordinator.cache_upkeep().await.unwrap();
     assert_eq!(key_rows(&rig), ["busy-old", "k3"]);
 }
 

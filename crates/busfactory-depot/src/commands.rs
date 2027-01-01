@@ -826,17 +826,52 @@ async fn act(
                     repo,
                     reason,
                     forget_bus,
+                    older_than,
+                    principal,
+                    platform,
+                    dry_run,
                 } => {
+                    let older_than_seconds = older_than
+                        .as_deref()
+                        .map(|age| match age.trim().strip_suffix('d') {
+                            Some(days) => {
+                                busfactory_depot_core::config::parse_duration_seconds(days)
+                                    .map(|n| n.saturating_mul(86_400))
+                            }
+                            None => busfactory_depot_core::config::parse_duration_seconds(age),
+                        })
+                        .transpose()
+                        .map_err(|_| {
+                            DepotError::new(
+                                ErrorCode::InvalidArgument,
+                                format!(
+                                    "--older-than {:?} is not like 90, 45s, 30m, 2h or 7d",
+                                    older_than.as_deref().unwrap_or_default()
+                                ),
+                            )
+                        })?;
                     let drop = busfactory_depot_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
                         repo: repo.clone(),
                         reason: Some(reason.clone()),
                         forget_bus: forget_bus.clone(),
+                        older_than_seconds,
+                        principal: principal.clone(),
+                        platform: platform.clone(),
+                        dry_run: *dry_run,
                     };
                     let done = client.cache_drop(&drop).await?;
                     if json {
                         say_json(&done);
+                    } else if *dry_run {
+                        say(&format!(
+                            "dry run, nothing removed: would drop {} key(s) ({}): {} volumes, {} freed",
+                            done.keys.len(),
+                            done.keys.join(", "),
+                            done.volumes,
+                            format_bytes(done.bytes)
+                        ));
                     } else {
                         say(&dropped_line(&done));
                     }
@@ -1329,6 +1364,9 @@ fn size(r: &ResourceRequest) -> String {
 }
 
 pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
+    if done.keys.is_empty() {
+        return "no cache key matched, nothing dropped".to_string();
+    }
     if done.destroying.is_empty() {
         return format!(
             "dropped {}: {} volumes, {} freed",
