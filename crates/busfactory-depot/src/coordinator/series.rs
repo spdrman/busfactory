@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use busfactory_depot_core::api::{FleetStatus, SeriesResponse};
-use busfactory_depot_core::stats::{self, Bucket, BusPoint, Gate, Level, Load, TripEnd, TripRow};
-use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
+use busfactory_depot_core::stats::{
+    self, Advice, Bucket, BusPoint, BusyHour, Gate, Level, Load, TripEnd, TripRow,
+};
+use busfactory_depot_core::{DepotError, ErrorCode, PassengerState, ResourceRequest};
 
 use std::sync::Arc;
 
@@ -16,7 +18,14 @@ pub(super) const TOUCHED_BY_FINISH: &str = "SELECT ticket_id FROM trips WHERE fi
 pub(super) const LEGS: &str =
     "SELECT j.id, j.created_ms, COALESCE(json_extract(j.request, '$.profile'), 'default'),
         j.queue, t.created_ms, t.started_ms, t.state, COALESCE(t.finished_ms, t.updated_ms), t.gone,
-        j.trip_id = t.id, t.reason
+        j.trip_id = t.id, t.reason,
+        COALESCE(json_extract(j.request, '$.resources.nano_cpus'), 0),
+        COALESCE(json_extract(j.request, '$.resources.memory_bytes'), 0),
+        COALESCE(
+            CASE WHEN json_extract(t.report, '$.oom_killed') = 1 THEN NULL
+                ELSE json_extract(t.report, '$.peak_anon_bytes') END,
+            json_extract(t.report, '$.peak_memory_bytes')),
+        j.submit_group
     FROM passengers j JOIN trips t ON t.ticket_id = j.id WHERE j.id = ?1 ORDER BY t.number";
 pub(super) const RUNS: &str = "SELECT a.finished_ms - a.started_ms, a.finished_ms, j.queue
     FROM trips a JOIN passengers j ON j.id = a.ticket_id
@@ -38,6 +47,7 @@ const HOURS_KEPT: usize = 168;
 struct Rings {
     minutes: VecDeque<Bucket>,
     hours: VecDeque<Bucket>,
+    busy: VecDeque<BusyHour>,
 }
 
 #[derive(Clone, Default)]
@@ -117,7 +127,7 @@ fn trip_rows(legs: &[Leg]) -> Result<Vec<(String, TripRow)>, DepotError> {
     Ok(rows)
 }
 
-fn extend(rings: &mut Rings, rows: &[TripRow], end: u64, covered_from: u64) {
+fn extend(rings: &mut Rings, rows: &[TripRow], legs: &[&Leg], end: u64, covered_from: u64) {
     let minutes_from = end.saturating_sub(DAY_MS);
     rings.minutes = stats::fold(
         rows,
@@ -128,6 +138,7 @@ fn extend(rings: &mut Rings, rows: &[TripRow], end: u64, covered_from: u64) {
     .into();
     let hour_end = end / HOUR_MS * HOUR_MS;
     rings.hours.retain(|bucket| bucket.at_ms < covered_from);
+    rings.busy.retain(|hour| hour.at_ms < covered_from);
     let hours_from = rings
         .hours
         .back()
@@ -139,9 +150,15 @@ fn extend(rings: &mut Rings, rows: &[TripRow], end: u64, covered_from: u64) {
         rings
             .hours
             .extend(stats::fold(rows, hours_from, HOUR_MS, hours as usize));
+        let mut fresh = stats::busy_hours(rows, hours_from, hours as usize);
+        annotate(&mut fresh, legs);
+        rings.busy.extend(fresh);
     }
     while rings.hours.len() > HOURS_KEPT {
         rings.hours.pop_front();
+    }
+    while rings.busy.len() > HOURS_KEPT {
+        rings.busy.pop_front();
     }
 }
 
@@ -158,6 +175,33 @@ fn mark_partial(rings: &mut Rings, outages: &[(u64, u64)]) {
     }
 }
 
+fn annotate(hours: &mut [BusyHour], legs: &[&Leg]) {
+    let Some(first) = hours.first().map(|hour| hour.at_ms) else {
+        return;
+    };
+    let index = |at: u64| {
+        at.checked_sub(first)
+            .map(|since| (since / HOUR_MS) as usize)
+    };
+    let mut grouped = BTreeSet::new();
+    for leg in legs {
+        if let Some(hour) = leg.started.and_then(index).and_then(|i| hours.get_mut(i)) {
+            let sum = hour.runs.entry(leg.profile.clone()).or_default();
+            sum.runs += 1;
+            sum.cpu_nano += leg.cpu_nano;
+            sum.memory_bytes += leg.memory_bytes;
+            sum.peaks.extend(leg.peak_bytes);
+        }
+        if let Some(group) = leg.group.as_ref() {
+            if grouped.insert(leg.passenger.as_str()) {
+                if let Some(hour) = index(leg.accepted).and_then(|i| hours.get_mut(i)) {
+                    hour.groups.push((leg.accepted, group.clone()));
+                }
+            }
+        }
+    }
+}
+
 fn scope_load(
     rings: &Rings,
     timings: &Timings,
@@ -165,6 +209,7 @@ fn scope_load(
     gate: &mut Gate,
     end: u64,
     threshold_ms: u64,
+    advice: Advice,
 ) -> Load {
     let recent: Vec<&Bucket> = rings.minutes.iter().rev().take(60).collect();
     let events = |pick: fn(&Bucket) -> u32| -> Vec<u64> {
@@ -221,6 +266,7 @@ fn scope_load(
         queue_wait_ms: timings.queue_wait,
         queue_wait_ms_day: timings.queue_wait_day,
         run_ms: timings.run,
+        advice,
         queues: BTreeMap::new(),
     }
 }
@@ -278,7 +324,8 @@ impl Coordinator {
             buses,
             ..
         } = &mut next;
-        extend(fleet, &all, end, covered_from);
+        let all_legs: Vec<&Leg> = legs.iter().collect();
+        extend(fleet, &all, &all_legs, end, covered_from);
         mark_partial(fleet, &outages);
         let expired = |queue: Option<&str>| {
             rows.iter()
@@ -290,6 +337,18 @@ impl Coordinator {
                 .count() as u32
         };
         let threshold_ms = config.overload_clear_seconds() * 1000;
+        let queue_config = config.queues();
+        let seen = lock(&self.seen_buses).clone();
+        let capacity = |queue: Option<&str>| -> Vec<(String, ResourceRequest)> {
+            let named = queue
+                .and_then(|name| queue_config.get(name))
+                .map(|queue| queue.buses.as_slice())
+                .unwrap_or_default();
+            seen.iter()
+                .filter(|bus| bus.eligible && (named.is_empty() || named.contains(&bus.id)))
+                .map(|bus| (bus.id.clone(), bus.total))
+                .collect()
+        };
         let mut by_queue = BTreeMap::new();
         for name in &names {
             let own: Vec<TripRow> = rows
@@ -298,8 +357,10 @@ impl Coordinator {
                 .map(|(_, row)| row.clone())
                 .collect();
             let rings = queues.entry(name.clone()).or_default();
-            extend(rings, &own, end, covered_from);
+            let own_legs: Vec<&Leg> = legs.iter().filter(|leg| leg.queue == *name).collect();
+            extend(rings, &own, &own_legs, end, covered_from);
             mark_partial(rings, &outages);
+            let advice = stats::advise(rings.busy.make_contiguous(), &capacity(Some(name)));
             let timings = measured.queues.get(name).cloned().unwrap_or_default();
             let gate = gates.entry(name.clone()).or_default();
             by_queue.insert(
@@ -311,9 +372,11 @@ impl Coordinator {
                     gate,
                     end,
                     threshold_ms,
+                    advice,
                 ),
             );
         }
+        let advice = stats::advise(fleet.busy.make_contiguous(), &capacity(None));
         let gate = gates.entry(String::new()).or_default();
         let mut load = scope_load(
             fleet,
@@ -322,6 +385,7 @@ impl Coordinator {
             gate,
             end,
             threshold_ms,
+            advice,
         );
         load.queues = by_queue;
 
@@ -564,6 +628,10 @@ mod tests {
             gone: false,
             current: true,
             reason: Some(reason.into()),
+            cpu_nano: 0,
+            memory_bytes: 0,
+            peak_bytes: None,
+            group: None,
         };
         let by_rule = |reason: &str| trip_rows(&[leg(reason)]).unwrap()[0].1.by_rule;
         assert!(by_rule("queue fast is at its limit of 2 running"));
