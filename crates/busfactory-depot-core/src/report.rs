@@ -21,7 +21,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use crate::api::ParcelInfo;
+use crate::api::{ParcelCount, ParcelInfo};
 use crate::error::{DepotError, ErrorCode};
 use crate::id::{TicketId, TripId};
 use crate::outcome::{OomEvidence, OutcomeKind, PassengerOutcome};
@@ -154,6 +154,8 @@ pub struct FinalReport {
     pub last_log_seq: u64,
     pub logs_truncated: bool,
     pub parcels: Vec<ParcelInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parcel_counts: Vec<ParcelCount>,
     /// Required patterns that matched nothing.
     pub missing_parcels: Vec<String>,
     /// The kernel killed something in the container for memory, read from the cgroup. The manager

@@ -45,6 +45,7 @@ impl Volume {
                 exclude: &[],
                 limits: Default::default(),
                 progress: None,
+                no_git: false,
             },
         )
         .unwrap();

@@ -519,6 +519,9 @@ pub struct PassengerArgs {
     /// The worktree to pack (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
+    /// Pack every file under the workspace, whether or not git tracks it, with the secret patterns still applied
+    #[arg(long)]
+    pub no_git: bool,
     #[arg(
         long = "extra-workspace",
         value_name = "NAME=DIR",
