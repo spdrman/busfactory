@@ -1103,8 +1103,7 @@ impl Coordinator {
             self.upkeep_loop(),
             self.reap_loop(),
             self.cleanup_loop(),
-            self.drive_loop(),
-            self.series_loop()
+            self.drive_loop()
         );
     }
 

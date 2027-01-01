@@ -671,3 +671,28 @@ async fn the_live_series_equals_a_replay_of_the_same_journal_993() {
     assert_eq!(sum(&live_hour, |p| p.accepted), 3);
     assert_eq!(sum(&live_hour, |p| p.requeued), 1);
 }
+
+#[tokio::test]
+async fn the_six_and_twenty_four_hour_points_sit_on_step_edges_and_the_open_one_is_partial_993() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    align(&fleet);
+    fleet.clock.advance(3 * 60_000);
+    fleet.coordinator.sample().unwrap();
+    for (window, step) in [("6h", 5 * 60_000), ("24h", 15 * 60_000)] {
+        let before = series(&fleet, window);
+        assert!(
+            before.points.iter().all(|p| p.at_ms % step == 0),
+            "{window}"
+        );
+        assert!(before.points.last().unwrap().partial, "{window}");
+        next_minute(&fleet);
+        fleet.coordinator.sample().unwrap();
+        let after = series(&fleet, window);
+        let shared = after
+            .points
+            .iter()
+            .filter(|p| before.points.iter().any(|b| b.at_ms == p.at_ms))
+            .count();
+        assert!(shared >= before.points.len() - 1, "{window}");
+    }
+}

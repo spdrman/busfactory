@@ -190,9 +190,9 @@ Going back, by journal version:
 **From 102** (a build with the statistics sampler, back to the one with named queues). Version 102 adds three indexes (`trips_finished`, `trips_started`, `passengers_created`) and two nullable columns on `passengers` (`expected_run_ms`, `submit_group`). It writes no `meta` row, so there is nothing else to clean up. Take the backup first, stop the coordinator, and in a container with sqlite 3.35 or newer run these statements on `journal.sqlite`:
 
 ```sql
-DROP INDEX trips_finished;
-DROP INDEX trips_started;
-DROP INDEX passengers_created;
+DROP INDEX IF EXISTS trips_finished;
+DROP INDEX IF EXISTS trips_started;
+DROP INDEX IF EXISTS passengers_created;
 ALTER TABLE passengers DROP COLUMN expected_run_ms;
 ALTER TABLE passengers DROP COLUMN submit_group;
 PRAGMA user_version = 101;

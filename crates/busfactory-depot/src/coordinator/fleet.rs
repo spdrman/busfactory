@@ -14,8 +14,8 @@ use super::{lock, Coordinator};
 use crate::audit;
 use crate::store::{int, internal};
 
-const DAY_MS: u64 = 86_400_000;
-const HOUR_MS: u64 = 3_600_000;
+pub(super) const DAY_MS: u64 = 86_400_000;
+pub(super) const HOUR_MS: u64 = 3_600_000;
 
 fn state_name(a: Availability) -> &'static str {
     match a {
@@ -66,9 +66,11 @@ pub(super) struct Leg {
     pub reason: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Timings {
+    pub oldest_pending_age_ms: Option<u64>,
     pub queue_wait: stats::Spread,
+    pub queue_wait_day: stats::Spread,
     pub run: stats::Spread,
     pub mean_run_ms: Option<u64>,
 }
@@ -374,6 +376,7 @@ impl Coordinator {
         let day = now.saturating_sub(DAY_MS);
         let mut queue = BTreeMap::new();
         let mut oldest: Option<u64> = None;
+        let mut oldest_by_queue: BTreeMap<String, u64> = BTreeMap::new();
         for leg in legs.iter().filter(|leg| leg.current && !leg.gone) {
             let state = leg.state.parse::<PassengerState>()?;
             if state.is_settled() {
@@ -388,6 +391,10 @@ impl Coordinator {
                     | PassengerState::PendingCapacity
             ) {
                 oldest = Some(oldest.map_or(leg.created, |at| at.min(leg.created)));
+                let own = oldest_by_queue
+                    .entry(leg.queue.clone())
+                    .or_insert(leg.created);
+                *own = (*own).min(leg.created);
             }
         }
         let waited = waited(legs, now, day)?;
@@ -431,8 +438,14 @@ impl Coordinator {
         let (queue_day, queue_day_open) = wait_spread(&first_day);
         let runs_hour = within(hour);
         let runs_day = within(day);
-        let timings = |waits: &[&Wait], hour_runs: &[u64], day_runs: &[u64]| Timings {
+        let timings = |waits: &[&Wait],
+                       day_waits: &[&Wait],
+                       oldest: Option<u64>,
+                       hour_runs: &[u64],
+                       day_runs: &[u64]| Timings {
+            oldest_pending_age_ms: oldest.map(|created| now.saturating_sub(created)),
             queue_wait: wait_spread(waits).0,
+            queue_wait_day: wait_spread(day_waits).0,
             run: stats::spread(hour_runs),
             mean_run_ms: (day_runs.len() >= 5)
                 .then(|| day_runs.iter().sum::<u64>() / day_runs.len() as u64),
@@ -440,7 +453,9 @@ impl Coordinator {
         let names: BTreeSet<&str> = first_hour
             .iter()
             .map(|w| w.queue.as_str())
+            .chain(first_day.iter().map(|w| w.queue.as_str()))
             .chain(runs_day.iter().map(|r| r.2.as_str()))
+            .chain(oldest_by_queue.keys().map(String::as_str))
             .collect();
         let queues = names
             .into_iter()
@@ -450,16 +465,33 @@ impl Coordinator {
                     .copied()
                     .filter(|w| w.queue == name)
                     .collect();
+                let day_waits: Vec<&Wait> = first_day
+                    .iter()
+                    .copied()
+                    .filter(|w| w.queue == name)
+                    .collect();
                 let of = |from: &[&(u64, u64, String)]| -> Vec<u64> {
                     from.iter().filter(|r| r.2 == name).map(|r| r.0).collect()
                 };
                 (
                     name.to_string(),
-                    timings(&waits, &of(&runs_hour), &of(&runs_day)),
+                    timings(
+                        &waits,
+                        &day_waits,
+                        oldest_by_queue.get(name).copied(),
+                        &of(&runs_hour),
+                        &of(&runs_day),
+                    ),
                 )
             })
             .collect();
-        let fleet = timings(&first_hour, &run_values(&runs_hour), &run_values(&runs_day));
+        let fleet = timings(
+            &first_hour,
+            &first_day,
+            oldest,
+            &run_values(&runs_hour),
+            &run_values(&runs_day),
+        );
         let status = FleetStatus {
             observed_at_ms: now,
             queue,

@@ -345,7 +345,11 @@ pub struct Load {
     pub running: u32,
     pub waiting_for_room: u32,
     pub waiting_by_rule: u32,
+    #[serde(default)]
+    pub oldest_pending_age_ms: Option<u64>,
     pub queue_wait_ms: Spread,
+    #[serde(default)]
+    pub queue_wait_ms_day: Spread,
     pub run_ms: Spread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queues: BTreeMap<String, Load>,

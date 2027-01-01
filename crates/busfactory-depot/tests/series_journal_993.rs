@@ -183,3 +183,63 @@ fn the_runbook_way_down_from_102_leaves_101_with_no_stray_rows_and_goes_up_again
     assert_eq!(names(dir.path(), "index"), indexes_at_102);
     assert_eq!(count(dir.path(), "passengers"), passengers);
 }
+
+#[test]
+fn thirty_thousand_passengers_migrate_and_fold_in_one_tick_993() {
+    let dir = previous_build(100);
+    let now: u64 = 1_800_000_000_000;
+    {
+        let db = Connection::open(journal(dir.path())).unwrap();
+        db.execute_batch("BEGIN").unwrap();
+        for n in 0..30_000u64 {
+            let created = now - 80_000_000 + n * 2_600;
+            db.execute(
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?1, '{}', ?1, ?2)",
+                rusqlite::params![format!("p{n}"), created as i64],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms, started_ms, finished_ms) VALUES (?1, ?1, 1, 'succeeded', ?2, ?3, ?4, ?3)",
+                rusqlite::params![
+                    format!("p{n}"),
+                    created as i64,
+                    (created + 5_000) as i64,
+                    (created + 1_000) as i64
+                ],
+            )
+            .unwrap();
+        }
+        db.execute_batch("COMMIT").unwrap();
+    }
+    let clock = Arc::new(FakeClock::at(now));
+    let backend = Arc::new(FakeDriver::new(clock.clone()));
+    let mut config = DepotConfig::default();
+    config.fleet.name = "home".into();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let opened = std::time::Instant::now();
+    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    eprintln!("migration of 30000 passengers took {:?}", opened.elapsed());
+    assert_eq!(version(dir.path()), 102);
+
+    let first = std::time::Instant::now();
+    coordinator.sample().unwrap();
+    eprintln!(
+        "first tick over 30000 passengers took {:?}",
+        first.elapsed()
+    );
+    clock.advance(60_000);
+    let next = std::time::Instant::now();
+    coordinator.sample().unwrap();
+    eprintln!("next tick over 30000 passengers took {:?}", next.elapsed());
+    let day = coordinator.series("24h", None).unwrap();
+    assert_eq!(day.points.iter().map(|p| p.accepted).sum::<u32>(), 30_000);
+    assert!(next.elapsed() < std::time::Duration::from_secs(30));
+}

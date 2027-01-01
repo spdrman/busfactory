@@ -4,7 +4,9 @@ use busfactory_depot_core::api::{FleetStatus, SeriesResponse};
 use busfactory_depot_core::stats::{self, Bucket, BusPoint, Gate, Level, Load, TripEnd, TripRow};
 use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
 
-use super::fleet::{Leg, Timings};
+use std::sync::Arc;
+
+use super::fleet::{Leg, Timings, DAY_MS, HOUR_MS};
 use super::{lock, Coordinator};
 use crate::store::internal;
 
@@ -28,19 +30,17 @@ pub(super) const CANCELLED: &str = "SELECT COUNT(*) FROM trips
 const OUTAGES: &str = "SELECT key, value FROM meta WHERE key >= 'outage:' AND key < 'outage;'";
 
 const MINUTE_MS: u64 = 60_000;
-const HOUR_MS: u64 = 3_600_000;
-const DAY_MS: u64 = 86_400_000;
 const WEEK_MS: u64 = 7 * DAY_MS;
 const MINUTES_KEPT: usize = 1440;
 const HOURS_KEPT: usize = 168;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rings {
     minutes: VecDeque<Bucket>,
     hours: VecDeque<Bucket>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Sampler {
     folded_to_ms: Option<u64>,
     open: BTreeSet<String>,
@@ -117,36 +117,27 @@ fn trip_rows(legs: &[Leg]) -> Result<Vec<(String, TripRow)>, DepotError> {
     Ok(rows)
 }
 
-fn folded_from(back: Option<u64>, width: u64, floor: u64) -> u64 {
-    back.map_or(floor, |at| at + width)
-}
-
 fn extend(rings: &mut Rings, rows: &[TripRow], end: u64) {
-    let minutes_from = folded_from(
-        rings.minutes.back().map(|b| b.at_ms),
+    let minutes_from = end.saturating_sub(DAY_MS);
+    rings.minutes = stats::fold(
+        rows,
+        minutes_from,
         MINUTE_MS,
-        end.saturating_sub(DAY_MS),
-    );
-    let minutes = end.saturating_sub(minutes_from) / MINUTE_MS;
-    if minutes > 0 {
-        rings
-            .minutes
-            .extend(stats::fold(rows, minutes_from, MINUTE_MS, minutes as usize));
-    }
+        ((end - minutes_from) / MINUTE_MS) as usize,
+    )
+    .into();
     let hour_end = end / HOUR_MS * HOUR_MS;
-    let hours_from = folded_from(
-        rings.hours.back().map(|b| b.at_ms),
-        HOUR_MS,
-        hour_end.saturating_sub(WEEK_MS),
-    );
+    let recent = hour_end.saturating_sub(DAY_MS);
+    rings.hours.retain(|bucket| bucket.at_ms < recent);
+    let hours_from = rings
+        .hours
+        .back()
+        .map_or(hour_end.saturating_sub(WEEK_MS), |b| b.at_ms + HOUR_MS);
     let hours = hour_end.saturating_sub(hours_from) / HOUR_MS;
     if hours > 0 {
         rings
             .hours
             .extend(stats::fold(rows, hours_from, HOUR_MS, hours as usize));
-    }
-    while rings.minutes.len() > MINUTES_KEPT {
-        rings.minutes.pop_front();
     }
     while rings.hours.len() > HOURS_KEPT {
         rings.hours.pop_front();
@@ -225,7 +216,9 @@ fn scope_load(
         running: last.running.last,
         waiting_for_room: last.waiting_for_room.last,
         waiting_by_rule: last.waiting_by_rule.last,
+        oldest_pending_age_ms: timings.oldest_pending_age_ms,
         queue_wait_ms: timings.queue_wait,
+        queue_wait_ms_day: timings.queue_wait_day,
         run_ms: timings.run,
         queues: BTreeMap::new(),
     }
@@ -252,29 +245,29 @@ impl Coordinator {
     pub fn sample(&self) -> Result<(), DepotError> {
         let now = self.clock.now_ms();
         let end = now / MINUTE_MS * MINUTE_MS;
-        let mut sampler = lock(&self.sampler);
-        if sampler.folded_to_ms.is_some_and(|done| end <= done) {
-            return Ok(());
-        }
-        if sampler
-            .folded_to_ms
-            .is_some_and(|done| end.saturating_sub(done) > DAY_MS)
-        {
-            *sampler = Sampler::default();
-        }
-        let replay = sampler.folded_to_ms.is_none();
-        let db = self.readers.get()?;
+        let mut next = {
+            let held = lock(&self.sampler);
+            match held.folded_to_ms {
+                Some(done) if end <= done => return Ok(()),
+                Some(done) if end.saturating_sub(done) <= DAY_MS => held.clone(),
+                _ => Sampler::default(),
+            }
+        };
+        let replay = next.folded_to_ms.is_none();
         let horizon = if replay { WEEK_MS } else { DAY_MS };
-        let legs = self.legs(&db, now.saturating_sub(horizon), &sampler.open)?;
-        let measured = self.measure(&db, &legs, now)?;
-        let outages = outages(&db)?;
+        let (legs, measured, outages) = {
+            let db = self.readers.get()?;
+            let legs = self.legs(&db, now.saturating_sub(horizon), &next.open)?;
+            let measured = self.measure(&db, &legs, now)?;
+            (legs, measured, outages(&db)?)
+        };
         let rows = trip_rows(&legs)?;
         tracing::debug!(legs = legs.len(), replay, "series tick");
 
         let config = self.config();
         let mut names: BTreeSet<String> = config.queues().keys().cloned().collect();
         names.extend(rows.iter().map(|(queue, _)| queue.clone()));
-        names.extend(sampler.queues.keys().cloned());
+        names.extend(next.queues.keys().cloned());
         let all: Vec<TripRow> = rows.iter().map(|(_, row)| row.clone()).collect();
         let Sampler {
             fleet,
@@ -282,7 +275,7 @@ impl Coordinator {
             gates,
             buses,
             ..
-        } = &mut *sampler;
+        } = &mut next;
         extend(fleet, &all, end);
         mark_partial(fleet, &outages);
         let expired = |queue: Option<&str>| {
@@ -305,14 +298,7 @@ impl Coordinator {
             let rings = queues.entry(name.clone()).or_default();
             extend(rings, &own, end);
             mark_partial(rings, &outages);
-            let timings = measured
-                .queues
-                .get(name)
-                .map_or_else(Timings::default, |t| Timings {
-                    queue_wait: t.queue_wait,
-                    run: t.run,
-                    mean_run_ms: t.mean_run_ms,
-                });
+            let timings = measured.queues.get(name).cloned().unwrap_or_default();
             let gate = gates.entry(name.clone()).or_default();
             by_queue.insert(
                 name.clone(),
@@ -360,7 +346,7 @@ impl Coordinator {
             }
         }
 
-        sampler.open = legs
+        next.open = legs
             .iter()
             .filter(|leg| leg.current && !leg.gone)
             .filter(|leg| {
@@ -370,9 +356,13 @@ impl Coordinator {
             })
             .map(|leg| leg.passenger.clone())
             .collect();
-        sampler.measured = Some(measured.status);
-        sampler.load = Some(load);
-        sampler.folded_to_ms = Some(end);
+        next.measured = Some(measured.status);
+        next.load = Some(load);
+        next.folded_to_ms = Some(end);
+        let mut held = lock(&self.sampler);
+        if held.folded_to_ms.is_none_or(|done| done < end) {
+            *held = next;
+        }
         Ok(())
     }
 
@@ -409,24 +399,22 @@ impl Coordinator {
                 )
             })?,
         };
-        let wanted = points * step;
-        let mut minutes: Vec<Bucket> = rings.minutes.iter().rev().take(wanted).cloned().collect();
-        minutes.reverse();
-        let oldest = minutes.first().map_or(
-            sampler.folded_to_ms.unwrap_or(0).saturating_sub(MINUTE_MS),
-            |b| b.at_ms,
-        );
-        let missing = wanted - minutes.len();
-        let mut padded: Vec<Bucket> = (0..missing)
-            .map(|n| Bucket {
-                at_ms: oldest.saturating_sub((missing - n) as u64 * MINUTE_MS),
-                partial: true,
-                ..Bucket::default()
+        let span = step as u64 * MINUTE_MS;
+        let last_bin = sampler.folded_to_ms.unwrap_or(0).saturating_sub(MINUTE_MS) / span;
+        let folded: Vec<Bucket> = (last_bin.saturating_sub(points as u64 - 1)..=last_bin)
+            .map(|bin| {
+                let inside: Vec<Bucket> = rings
+                    .minutes
+                    .iter()
+                    .filter(|b| b.at_ms / span == bin)
+                    .cloned()
+                    .collect();
+                let mut point = stats::downsample(&inside);
+                point.at_ms = bin * span;
+                point.partial |= inside.len() < step;
+                point
             })
             .collect();
-        padded.extend(minutes);
-        let folded: Vec<Bucket> = padded.chunks(step).map(stats::downsample).collect();
-        let span = step as u64 * MINUTE_MS;
         let buses = sampler
             .buses
             .iter()
@@ -480,10 +468,13 @@ impl Coordinator {
         })
     }
 
-    pub(super) async fn series_loop(&self) {
+    pub async fn series_loop(self: Arc<Self>) {
         loop {
-            if let Err(e) = self.sample() {
-                tracing::warn!(error = %e, "the series tick failed");
+            let ticking = self.clone();
+            match tokio::task::spawn_blocking(move || ticking.sample()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!(error = %e, "the series tick failed"),
+                Err(e) => tracing::warn!(error = %e, "the series tick did not finish"),
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }
@@ -530,5 +521,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_wait_reason_the_classifier_reads_is_still_written_by_the_coordinator_993() {
+        let source = include_str!("../coordinator.rs");
+        for fragment in [
+            "at a time on",
+            "is at its limit",
+            "on cache key",
+            "is unreachable",
+            "to clear (",
+            "control plane degraded",
+            "waits up to",
+            "(wants ",
+            "waits for disk",
+            "GPUs free",
+        ] {
+            assert!(
+                source.contains(fragment),
+                "{fragment} is gone from the reasons"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queued_trip_counts_by_rule_only_for_a_rule_reason_993() {
+        let leg = |reason: &str| Leg {
+            passenger: "p".into(),
+            accepted: 1,
+            profile: "default".into(),
+            queue: "default".into(),
+            created: 1,
+            started: None,
+            state: "queued".into(),
+            left: 2,
+            gone: false,
+            current: true,
+            reason: Some(reason.into()),
+        };
+        let by_rule = |reason: &str| trip_rows(&[leg(reason)]).unwrap()[0].1.by_rule;
+        assert!(by_rule("queue fast is at its limit of 2 running"));
+        assert!(by_rule(
+            "waits for passenger a on cache key k; submit without the key to run now"
+        ));
+        assert!(by_rule(
+            "held: control plane degraded (3 passes in a row over 5 s)"
+        ));
+        assert!(!by_rule("number 2 in the queue; cpu (wants 4, free 1)"));
+        assert!(!by_rule(
+            "number 2 in the queue; waits for disk on n1 (full)"
+        ));
+        assert!(!by_rule("number 2 in the queue; n1 has 0 of 2 GPUs free"));
     }
 }
