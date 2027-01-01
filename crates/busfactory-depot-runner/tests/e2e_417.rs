@@ -132,6 +132,7 @@ async fn source_goes_up_output_and_parcels_come_back() {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

@@ -152,6 +152,7 @@ async fn logs_results_and_parcels_through_a_real_swarm() {
             exclude: &[],
             limits: Default::default(),
             progress: None,
+            no_git: false,
         },
     )
     .unwrap();

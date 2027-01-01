@@ -197,7 +197,7 @@ The command runs without a shell. Ask for one with `-- sh -lc '...'`.
 
 ### What gets sent
 
-Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory. Outside a worktree, and without `--workspace`, nothing is sent.
+Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory (`--no-git` packs a plain one without asking git). A tracked `.npmrc` goes along only when it is clearly free of credentials: blank lines, `[sections]`, comments and `key=value` lines where the value is a `${VAR}` reference or `true`/`false`, or where neither the key nor the value looks like a credential (token, auth, password, secret, key, an `@`, or a prefix such as `npm_`, `ghp_`, `github_pat_`, `glpat-`). Anything else, a line it cannot read included, leaves the whole file out, and a `client.exclude` line for `.npmrc` always wins. `client.no_git` in a config shared with an older client makes that client refuse the config (unknown key), so set it per submit with `--no-git` there. Outside a worktree, and without `--workspace`, nothing is sent.
 
 By default only the current worktree may be sent. To allow other directories, or to leave more out:
 
