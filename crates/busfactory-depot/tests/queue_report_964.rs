@@ -411,8 +411,8 @@ async fn the_bus_list_carries_the_standing_per_queue_and_the_queues_it_is_lent_t
     assert_eq!(
         rows,
         [
-            ("bench", Standing::Member, None),
-            ("default", Standing::Lent, Some("bench"))
+            ("default", Standing::Lent, Some("bench")),
+            ("bench", Standing::Member, None)
         ]
     );
     assert_eq!(of("colima").lent_to, ["default"]);
@@ -423,8 +423,8 @@ async fn the_bus_list_carries_the_standing_per_queue_and_the_queues_it_is_lent_t
 
 #[tokio::test]
 async fn the_blocks_come_default_first_then_by_name_964() {
-    let config = format!("{LENDING}\n[queues.alpha]\nbuses = [\"plain\"]\n");
-    let fleet = fleet(&config, &[("plain", 1), ("colima", 4)]);
+    let config = format!("{LENDING}\n[buses.extra]\n\n[queues.alpha]\nbuses = [\"extra\"]\n");
+    let fleet = fleet(&config, &[("plain", 1), ("colima", 4), ("extra", 1)]);
     let reply = fleet.coordinator.queue().await.unwrap();
     let names: Vec<&str> = reply.queues.iter().map(|q| q.name.as_str()).collect();
     assert_eq!(names, ["default", "alpha", "bench"]);
@@ -435,7 +435,16 @@ async fn the_blocks_come_default_first_then_by_name_964() {
 
 #[tokio::test]
 async fn the_fake_client_counts_a_starting_passenger_on_a_bus_row_like_the_coordinator_964() {
-    let client = FakeClient::new(DepotConfig::default());
+    let mut config = DepotConfig::default();
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let client = FakeClient::new(config);
     client.set_buses(vec![serde_json::from_value(serde_json::json!({
         "id": "id-mars",
         "hostname": "mars",
