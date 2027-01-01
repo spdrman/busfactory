@@ -79,6 +79,7 @@ fn a_drop_still_waiting_on_a_bus_says_destroying_and_not_freed_697() {
         bytes: 2048,
         passengers_cancelled: 0,
         destroying: vec!["pr-42".into()],
+        skipped: Vec::new(),
     };
     let waiting = dropped_line(&done);
     assert!(
@@ -142,6 +143,99 @@ fn dropping_a_key_nobody_holds_fails_697() {
     let fake = FakeClient::default();
     assert_ne!(run(&fake, &["cache", "drop", "pr-1"]), 0);
     assert!(fake.dropped().is_empty());
+}
+
+#[test]
+fn cache_drop_older_than_names_no_key_and_carries_the_age_principal_and_platform_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(
+            &fake,
+            &[
+                "cache",
+                "drop",
+                "--older-than",
+                "7d",
+                "--principal",
+                "local",
+                "--platform",
+                "arm64"
+            ]
+        ),
+        0
+    );
+    let sent = serde_json::to_value(&fake.dropped()[0]).unwrap();
+    assert_eq!(sent["older_than_seconds"], 7 * 86_400);
+    assert_eq!(sent["principal"], "local");
+    assert_eq!(sent["platform"], "arm64");
+    assert!(sent.get("key").is_none(), "{sent}");
+}
+
+#[test]
+fn a_dry_run_never_reaches_the_endpoint_that_deletes_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(run(&fake, &["cache", "drop", "pr-42", "--dry-run"]), 0);
+    assert_eq!(
+        run(
+            &fake,
+            &["cache", "drop", "--older-than", "12h", "--dry-run"]
+        ),
+        0
+    );
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
+}
+
+#[test]
+fn an_age_without_a_unit_is_refused_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_ne!(run(&fake, &["cache", "drop", "--older-than", "14"]), 0);
+    assert_ne!(run(&fake, &["cache", "drop", "--older-than", "soon"]), 0);
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
+}
+
+#[test]
+fn the_filters_of_a_bulk_drop_cannot_be_combined_with_one_key_945() {
+    let refused = |args: &[&str]| {
+        DepotCli::try_parse_from(
+            ["depot", "cache", "drop"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .is_err()
+    };
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_ne!(
+        run(&fake, &["cache", "drop", "pr-42", "--platform", "arm64"]),
+        0
+    );
+    assert_ne!(
+        run(&fake, &["cache", "drop", "pr-42", "--principal", "local"]),
+        0
+    );
+    assert!(fake.dropped().is_empty(), "{:?}", fake.dropped());
+    assert!(refused(&["pr-42", "--older-than", "7d"]));
+    assert!(refused(&["--platform", "arm64"]));
+    assert!(refused(&["--dry-run", "--forget-bus", "mars"]));
+}
+
+#[test]
+fn a_bulk_drop_that_skipped_keys_says_which_and_why_945() {
+    let done: CacheDropped = serde_json::from_value(serde_json::json!({
+        "keys": ["b"],
+        "volumes": 1,
+        "bytes": 10,
+        "skipped": ["a: could not remove v on mars: no engine"]
+    }))
+    .unwrap();
+    let line = dropped_line(&done);
+    assert!(
+        line.contains("skipped") && line.contains("a: could not remove"),
+        "{line}"
+    );
 }
 
 #[test]

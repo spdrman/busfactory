@@ -30,6 +30,17 @@ fn the_budget_defaults_to_seven_idle_days_and_a_byte_cap_per_bus_697() {
 }
 
 #[test]
+fn a_cap_on_keys_per_principal_is_off_by_default_and_can_be_set_945() {
+    let value = serde_json::to_value(DepotConfig::default()).unwrap();
+    assert_eq!(value["cache"]["max_keys_per_principal"], 0);
+    let set = DepotConfig::parse("[cache]\nmax_keys_per_principal = 25\n").unwrap();
+    assert_eq!(
+        serde_json::to_value(&set).unwrap()["cache"]["max_keys_per_principal"],
+        25
+    );
+}
+
+#[test]
 fn the_forge_poller_is_off_unless_configured_and_reads_a_token_file_697() {
     let off = serde_json::to_value(DepotConfig::default()).unwrap();
     assert!(off["cache"]["forge"].is_null());

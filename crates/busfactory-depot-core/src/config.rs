@@ -461,6 +461,7 @@ pub struct Cache {
     pub affinity_wait_seconds: u64,
     pub idle_days: u32,
     pub max_bytes_per_bus: String,
+    pub max_keys_per_principal: u32,
     pub forge: Option<Forge>,
 }
 
@@ -470,6 +471,7 @@ impl Default for Cache {
             affinity_wait_seconds: 120,
             idle_days: 7,
             max_bytes_per_bus: "50GiB".into(),
+            max_keys_per_principal: 0,
             forge: None,
         }
     }

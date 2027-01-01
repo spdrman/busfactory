@@ -569,28 +569,37 @@ impl DepotClient for FakeClient {
             }))
     }
 
-    async fn cache_drop(
+    async fn cache_drop_plan(
         &self,
         drop: &crate::api::CacheDrop,
     ) -> Result<crate::api::CacheDropped, DepotError> {
-        let mut state = self.up()?;
+        let state = self.up()?;
         let known = state.cache.as_ref().is_some_and(|c| {
             c.keys.iter().any(|k| {
                 drop.key.as_ref().is_none_or(|key| &k.key == key)
                     && drop.pr.is_none_or(|pr| k.pr == Some(pr))
             })
         });
-        if !known {
+        if !known && drop.older_than_seconds.is_none() {
             return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
         }
-        state.dropped.push(drop.clone());
         Ok(crate::api::CacheDropped {
             keys: drop.key.iter().cloned().collect(),
             volumes: 0,
             bytes: 0,
             passengers_cancelled: 0,
             destroying: Vec::new(),
+            skipped: Vec::new(),
         })
+    }
+
+    async fn cache_drop(
+        &self,
+        drop: &crate::api::CacheDrop,
+    ) -> Result<crate::api::CacheDropped, DepotError> {
+        let done = self.cache_drop_plan(drop).await?;
+        self.up()?.dropped.push(drop.clone());
+        Ok(done)
     }
 
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
