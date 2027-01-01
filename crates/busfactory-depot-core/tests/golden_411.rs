@@ -82,6 +82,7 @@ fn request() -> PassengerRequest {
         alternatives: Vec::new(),
         reserve_memory_bytes: None,
         class: None,
+        submitter: None,
         queue: None,
     }
 }
@@ -121,6 +122,8 @@ fn status() -> PassengerStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        estimate: None,
+        submitter: None,
         queue: None,
     }
 }

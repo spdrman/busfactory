@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-bridge"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-extension",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-control"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-mcp",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-core"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-depot"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-depot-conformance"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "busfactory-depot-core",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-depot-core"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "busfactory-depot-conformance",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-depot-runner"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-depot",
  "busfactory-depot-core",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-extension"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-graph"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "base64 0.22.1",
  "indexmap",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-mcp"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "busfactory-core",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-otel"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "bytes",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-anthropic"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-gemini"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-http"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-provider",
  "reqwest",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-openai"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-admission"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-journal",
  "rusqlite",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-cli"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-compat"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-wf",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-journal"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "rusqlite",
  "schemars",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-launch"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-offrig"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-trust"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "base64 0.22.1",
  "busfactory-rigyard-journal",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-verify"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-rigyard-wf"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-rigyard-admission",
  "busfactory-rigyard-journal",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-supervisor"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tap"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-testkit"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-trace"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "busfactory-core",
  "fs4",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tui"
-version = "0.4.2"
+version = "0.4.4-rc3"
 dependencies = [
  "arboard",
  "async-trait",

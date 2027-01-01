@@ -9,17 +9,17 @@
  ││   nas            amd64 ready      [ unknown  ] ?/8 cpu     [ unknown  ] ?/16GiB reserved                         │
  ││   colima         amd64 ready      [ unknown  ] ?/8 cpu     [ unknown  ] ?/16GiB reserved                         │
  ││ > passengers  sort: newest  show: all                                                                            │
- ││   passenger  state             dur    bus          cpu/memory   command                                          │
+ ││   passenger  state             queue      dur    bus          cpu/memory   command                               │
  ││   queue default  1 waiting  2 running  oldest 5m  on mars, nas                                                   │
- ││ > 00000095   queued            -      -            2 4GiB       cargo test                                       │
- ││   00000094   running           5m55s  mars         2 4GiB       cargo test                                       │
- ││   00000093   running           6m55s  nas          2 4GiB       cargo test                                       │
+ ││ > 00000095   queued            -          -      -            2 4GiB       cargo test                            │
+ ││   00000094   running           -          5m55s  mars         2 4GiB       cargo test                            │
+ ││   00000093   running           -          6m55s  nas          2 4GiB       cargo test                            │
  ││   queue arm64  1 waiting  0 running  oldest 1m                                                                   │
- ││   00000099   queued            -      -            2 4GiB       cargo test                                       │
+ ││   00000099   queued            -          -      -            2 4GiB       cargo test                            │
  ││   queue bench  1 waiting  2 running  oldest 2m  on colima, mars                                                  │
- ││   00000098   queued            -      -            2 4GiB       cargo test                                       │
- ││   00000097   running           2m55s  mars         2 4GiB       cargo test                                       │
- ││   00000096   running           3m55s  colima       2 4GiB       cargo test                                       │
+ ││   00000098   queued            -          -      -            2 4GiB       cargo test                            │
+ ││   00000097   running           -          2m55s  mars         2 4GiB       cargo test                            │
+ ││   00000096   running           -          3m55s  colima       2 4GiB       cargo test                            │
  ││                                                                                                                  │
  ││                                                                                                                  │
  ││                                                                                                                  │
