@@ -62,10 +62,11 @@ for variable in 'BUS_ID={{.Node.ID}}' 'DEPOT_CONFIG=/etc/depot/config.toml'; do
   printf '%s\n' "$have" | grep -qx -F "env $variable" || set -- "$@" --env-add "$variable"
 done
 @SOCKET@
-node=$(docker service ps "$g" --filter desired-state=running --format '{{.Node}}' | head -n 1)
-if [ "$(docker node inspect --format '{{.Description.Hostname}}' "$node" 2>/dev/null)" = docker-desktop ]; then
-  printf '%s\n' "$have" | grep -qx -F 'mount /host-volume' || set -- "$@" --mount-add type=bind,src=/Users,dst=/host-volume,readonly
-fi
+node=$(docker service inspect --format '{{range .Spec.TaskTemplate.Placement.Constraints}}{{.}}{{"\n"}}{{end}}' "$g" | sed -n 's/^node.hostname *== *//p' | head -n 1)
+[ -n "$node" ] || node=$(docker service ps "$g" --no-trunc --format '{{.Node}}' | grep -v '^$' | head -n 1)
+case "$(printf %s "$node" | tr A-Z a-z)" in
+  docker-desktop) printf '%s\n' "$have" | grep -qx -F 'mount /host-volume' || set -- "$@" --mount-add type=bind,src=/Users/Shared,dst=/host-volume,readonly;;
+esac
 docker service update --detach "$@" @SEAT@@USER@--image @IMAGE@ --args "sh -c 'busfactory depot probe --bus \"\$BUS_ID\"@CARDS@'" "$g"@SILENCE@
 )"#
     .replace("@GUARD@", guard)
