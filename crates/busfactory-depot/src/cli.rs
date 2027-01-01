@@ -313,12 +313,25 @@ pub enum GuardAction {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum CacheSort {
+    Size,
+    Age,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum CacheAction {
     #[command(
         about = "Every cache key you can see: pull request, state, generation, buses and sizes"
     )]
-    List,
+    List {
+        #[arg(
+            long,
+            value_enum,
+            help = "Order the text listing by total size, biggest first, or by last use, longest unused first"
+        )]
+        sort: Option<CacheSort>,
+    },
     #[command(about = "One cache key in detail")]
     Status { key: String },
     #[command(
