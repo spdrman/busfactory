@@ -60,6 +60,25 @@ Counting rules:
 | `observed_at_ms` | ms | When the coordinator answered, in epoch milliseconds. | request | none |
 | `queue` | word | The queue a series is for, or absent for the whole fleet. | request | none |
 | `points` | buckets | The buckets of a series, oldest first, ending at the last whole minute the tick folded. | window | none |
+| `advice` | object | What the depot can say about how many passengers the fleet runs at once, inside every `Load` (the fleet's and each queue's). Read from the hourly buckets of the last 7 days, never per profile. | 7 days | see evidence |
+| `evidence` | word | measured when the floors below are met, not_enough_data when they are not, no_queue when nothing waited for room in the window (then only the nominal seats are given). | 7 days | none |
+| `busy_minutes` | minutes | Minutes of the last 7 days in which at least one passenger waited for room, at the end of the minute. | 7 days | 120 for a measured number |
+| `busy_periods` | periods | Runs of busy minutes; two busy minutes more than 15 minutes apart belong to different periods. Minutes inside one period are not separate samples. | 7 days | 3 for a measured number |
+| `seats` | passengers | How many passengers the fleet ran at once while something waited for room: p50 and p95 over the busy minutes. Absent under the floors of evidence. Read with the mix it was measured on. | 7 days | 120 busy minutes in 3 busy periods |
+| `nominal_seats` | passengers | The arithmetic: per bus the smaller of its cpus over the mean reserved cpu and its memory over the mean reserved memory of the recent mix, added over the buses of the scope. Marked nominal because nobody measured it. | recent legs | a mix with a known reservation |
+| `seats_by_peak` | passengers | The same arithmetic with the measured peak memory instead of the reservation: the p95 of the peak of a class (`peak_anon_bytes`, else the peak memory, as the reserve hint reads it) for classes with 20 runs or more, the rest counted at their reservation. The gap to nominal_seats is hardware the depot holds and nobody uses. | recent legs | 20 runs per class |
+| `binds` | map | Per bus, the limit that binds the nominal seats: cpu or memory. Ties say cpu. Absent when empty. | recent legs | none |
+| `binds_by_peak` | map | Per bus, the limit that binds seats_by_peak. Absent when empty. | recent legs | none |
+| `apart` | flag | True when seats (p50) and nominal_seats are more than 1.5 times apart either way; print both and say so. | 7 days | both present |
+| `groups` | groups | Distinct `submit_group` values of passengers accepted in busy minutes (P15 #995 writes the column; 0 until then). | 7 days | none |
+| `agents` | agents | Seats p50 over the passengers one group keeps in the system (mean in_system over busy minutes divided by groups). Only from 3 groups; under that the advice speaks in passengers. Absent otherwise. | 7 days | 3 groups |
+| `mix` | map | The classes (by profile) of the recent trips the arithmetic used, with their runs and mean reservation. Absent when empty. | recent legs | none |
+| `runs` | trips | Trips started in the class. | recent legs | none |
+| `reserved_memory_bytes` | bytes | Mean reserved memory of the class. (`reserved_cpu_millis` on a class is the mean reserved cpu, in millicpus.) | recent legs | none |
+| `p95_peak_bytes` | bytes | p95 of the measured peak memory of the class. Absent under 20 measured runs: no measured figure is printed for a small class. | recent legs | 20 runs |
+| `busy_bands` | list | Busy hours (10 busy minutes or more) grouped by their median running count: one band per count, with the number of hours and the wait of the passengers accepted in them. Absent when empty. | 7 days | none |
+| `hours` | hours | Busy hours in the band. A band under 6 hours prints this count and no percentiles. | 7 days | 6 hours for percentiles |
+| `wait_ms` | ms | Accepted to first start of the passengers accepted in the band's hours, as a spread. | 7 days | 6 hours, then 5 samples for a p50 and 20 for a p95 |
 | `buses` | map | Per bus, one point for each point of the series: reserved and measured levels, partial where the tick did not sample that bus. | window | none |
 
 ## Reserved names
@@ -73,4 +92,3 @@ These name things that do not exist yet. They are written down so later issues u
 | `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P10 (#989) |
 | `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none | P10 (#989) |
 | `size_error` | ratio | Measured over expected cpu-seconds, median of the window. | window | 5 samples | P10 (#989) |
-| `seats` | passengers | How many passengers the fleet ran at once while something waited for room, p50 and p95, with busy minutes and busy periods. | 7 days | not enough data under the floors | P10 (#989) |

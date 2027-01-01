@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use busfactory_depot_core::api::{FleetStatus, SeriesResponse};
-use busfactory_depot_core::stats::{self, Bucket, BusPoint, Gate, Level, Load, TripEnd, TripRow};
+use busfactory_depot_core::stats::{
+    self, Advice, Bucket, BusPoint, Gate, Level, Load, TripEnd, TripRow,
+};
 use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
 
 use std::sync::Arc;
@@ -221,6 +223,7 @@ fn scope_load(
         queue_wait_ms: timings.queue_wait,
         queue_wait_ms_day: timings.queue_wait_day,
         run_ms: timings.run,
+        advice: Advice::default(),
         queues: BTreeMap::new(),
     }
 }

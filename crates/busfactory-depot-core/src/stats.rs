@@ -331,6 +331,62 @@ pub fn clear_ms(waiting_for_room: u32, service_per_hour: f64) -> Option<u64> {
         .then(|| (waiting_for_room as f64 / service_per_hour * HOUR_MS).round() as u64)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Evidence {
+    #[default]
+    NotEnoughData,
+    Measured,
+    NoQueue,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Seats {
+    pub p50: u32,
+    pub p95: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Class {
+    pub runs: u32,
+    pub reserved_cpu_millis: u32,
+    pub reserved_memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_peak_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Band {
+    pub running: u32,
+    pub hours: u32,
+    pub wait_ms: Spread,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Advice {
+    pub evidence: Evidence,
+    pub busy_minutes: u32,
+    pub busy_periods: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seats: Option<Seats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nominal_seats: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seats_by_peak: Option<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub binds: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub binds_by_peak: BTreeMap<String, String>,
+    pub apart: bool,
+    pub groups: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mix: BTreeMap<String, Class>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub busy_bands: Vec<Band>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Load {
     pub state: State,
@@ -351,6 +407,8 @@ pub struct Load {
     #[serde(default)]
     pub queue_wait_ms_day: Spread,
     pub run_ms: Spread,
+    #[serde(default)]
+    pub advice: Advice,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queues: BTreeMap<String, Load>,
 }
