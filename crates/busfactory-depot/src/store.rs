@@ -146,10 +146,19 @@ const BASELINE: &str = "
     );
 ";
 
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     ALTER TABLE passengers ADD COLUMN queue TEXT NOT NULL DEFAULT 'default';
     CREATE INDEX passengers_queue ON passengers (queue);
-"];
+",
+    "
+    CREATE INDEX trips_finished ON trips (finished_ms) WHERE finished_ms IS NOT NULL;
+    CREATE INDEX trips_started ON trips (started_ms) WHERE started_ms IS NOT NULL;
+    CREATE INDEX passengers_created ON passengers (created_ms);
+    ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
+    ALTER TABLE passengers ADD COLUMN submit_group TEXT;
+",
+];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
@@ -1373,7 +1382,7 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_of_thirteen_thousand_passengers_migrates_to_101_in_seconds_966() {
+    fn a_journal_of_thirteen_thousand_passengers_migrates_to_102_in_seconds_966() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal.sqlite");
         {
@@ -1406,7 +1415,7 @@ mod tests {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 101);
+        assert_eq!(version, 102);
         let defaulted: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM passengers WHERE queue = 'default'",
