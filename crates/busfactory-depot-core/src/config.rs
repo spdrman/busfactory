@@ -372,6 +372,7 @@ pub struct Client {
     pub workspace_roots: Vec<PathBuf>,
     /// Added to the built-in secret exclusions of luggage.
     pub exclude: Vec<String>,
+    pub no_git: bool,
 }
 
 impl Default for Client {
@@ -382,6 +383,7 @@ impl Default for Client {
             ca_file: None,
             workspace_roots: Vec::new(),
             exclude: Vec::new(),
+            no_git: false,
         }
     }
 }

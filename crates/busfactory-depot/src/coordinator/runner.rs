@@ -330,6 +330,20 @@ impl Coordinator {
                 && ids.insert(a.id.clone())
                 && names.insert(a.name.clone())
         });
+        report.parcel_counts.retain_mut(|count| {
+            let Some(asked) = passenger
+                .request
+                .parcels
+                .iter()
+                .find(|a| a.glob == count.glob)
+            else {
+                return false;
+            };
+            count.kept = parcel_matcher(&asked.glob).map_or(0, |matches| {
+                report.parcels.iter().filter(|a| matches(&a.name)).count() as u64
+            });
+            true
+        });
         if report.parcels.len() < claimed && report.collection_error.is_none() {
             report.collection_error = Some(format!(
                 "{} of the reported parcels did not arrive whole",
@@ -479,9 +493,10 @@ impl Coordinator {
 
     pub fn parcels(&self, who: &Principal, passenger: TicketId) -> Result<ParcelList, DepotError> {
         let db = self.readers.get()?;
-        let record = owned(&db, who, passenger)?;
+        let trip = owned(&db, who, passenger)?.passenger.trip.id.to_string();
         Ok(ParcelList {
-            parcels: store::parcels(&db, &record.passenger.trip.id.to_string())?,
+            parcels: store::parcels(&db, &trip)?,
+            counts: store::report(&db, &trip)?.map_or_else(Vec::new, |r| r.parcel_counts),
         })
     }
 

@@ -91,6 +91,7 @@ impl Service {
             last_log_seq: self.logs.len() as u64,
             logs_truncated: self.lost_logs,
             parcels: self.parcels.clone(),
+            parcel_counts: Vec::new(),
             missing_parcels: self.missing.clone(),
             oom_killed: false,
             peak_memory_bytes: None,

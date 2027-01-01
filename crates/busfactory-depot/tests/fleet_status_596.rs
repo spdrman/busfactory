@@ -139,6 +139,7 @@ async fn the_peak_memory_a_passenger_reached_is_set_against_what_it_reserved_596
         last_log_seq: 0,
         logs_truncated: false,
         parcels: Vec::new(),
+        parcel_counts: Vec::new(),
         missing_parcels: Vec::new(),
         oom_killed: false,
         peak_memory_bytes: Some(GIB / 2),
