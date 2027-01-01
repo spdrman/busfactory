@@ -189,7 +189,7 @@ pub fn plan(repos: &[Repo], keep: &Keep, in_use: &[String]) -> Result<Plan, Stri
             let Some(digest) = wanted.digest else {
                 continue;
             };
-            let ours = wanted.host == Some(keep.registry.as_str()) && wanted.repo == repo.name;
+            let ours = wanted.host.is_some() && wanted.repo == repo.name;
             if ours
                 && !kept.contains(digest)
                 && !unpinned
@@ -1023,6 +1023,13 @@ pub fn run(action: crate::cli::RegistryAction, config: Option<&Path>, json: bool
     let outcome =
         open(&config, &config.images, registry.as_deref(), ca.as_deref()).and_then(|api| {
             let mut keep = keep.clone();
+            if !keep.registry.is_empty() && keep.registry != api.host() {
+                eprintln!(
+                    "depot: note: the approved images name {}, --registry is {}; images are matched by repository name, whatever the host is spelled",
+                    keep.registry,
+                    api.host()
+                );
+            }
             keep.registry = api.host().to_owned();
             runtime.block_on(prune(
                 &api,
