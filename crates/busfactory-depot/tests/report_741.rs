@@ -1183,3 +1183,34 @@ async fn a_caller_who_sees_only_their_own_passengers_is_told_so_and_gets_no_idle
     assert!(report.flags.is_empty(), "{:?}", report.flags);
     assert_eq!(report.passengers["amd64"].queued_now, 1);
 }
+
+#[test]
+fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
+    let block = busfactory_depot_core::api::QueueBlock {
+        name: "bench".into(),
+        priority: 100,
+        derived: false,
+        queued: Some(2),
+        running: Some(1),
+        oldest_wait_ms: Some(5_000),
+        limits: busfactory_depot_core::api::QueueLimits::default(),
+        lend_to: vec!["default".into()],
+        profiles: Vec::new(),
+        buses: Vec::new(),
+        head: Some("waits for colima to clear".into()),
+    };
+    let queue = QueueResponse {
+        queues: vec![block.clone()],
+        ..QueueResponse::default()
+    };
+    let report = build(NOW, &buses(vec![]), &queue, &current(), None, &[]);
+    assert_eq!(report.queue.queues, vec![block]);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["queue"]["queues"][0]["head"],
+        "waits for colima to clear"
+    );
+    let older = serde_json::json!({"queued": 0, "outstanding": 0, "states": {}, "profiles": [], "cache_chains": [], "oldest_pending_age_ms": null});
+    let read: busfactory_depot::fleet_report::QueueReport = serde_json::from_value(older).unwrap();
+    assert!(read.queues.is_empty());
+}

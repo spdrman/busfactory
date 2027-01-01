@@ -179,6 +179,10 @@ pub struct BusInfo {
     pub disk_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_cache_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lent_to: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

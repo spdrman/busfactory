@@ -197,6 +197,66 @@ pub struct ProfileQueue {
     pub oldest_wait_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueLimits {
+    pub max_running: u32,
+    pub max_running_per_bus: u32,
+    pub max_unfinished: u32,
+    pub max_unfinished_per_project: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    Member,
+    Lent,
+    Kept,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueBus {
+    pub bus: String,
+    pub hostname: String,
+    pub arch: String,
+    pub availability: Availability,
+    pub standing: Standing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent_by: Option<String>,
+    pub total: ResourceRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<ResourceRequest>,
+    #[serde(default)]
+    pub running: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueBlock {
+    pub name: String,
+    pub priority: u32,
+    #[serde(default)]
+    pub derived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_wait_ms: Option<u64>,
+    #[serde(default)]
+    pub limits: QueueLimits,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lend_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<ProfileQueue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<QueueBus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueResponse {
     pub queued: u32,
@@ -218,6 +278,8 @@ pub struct QueueResponse {
     pub cache_chains: Vec<CacheChain>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<QueueBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -341,6 +403,7 @@ impl QueueResponse {
             slow_pass: None,
             cache_chains,
             load: None,
+            queues: Vec::new(),
         }
     }
 
@@ -556,6 +619,8 @@ pub struct FleetStatus {
     pub report_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<QueueBlock>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
