@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    BusesResponse, ListQuery, LogPage, ParcelCount, ParcelList, SubmitResponse, WaitManyResponse,
-    WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    BusesResponse, ListQuery, LogPage, ParcelCount, ParcelList, ProfileQueue, QueueResponse,
+    Standing, SubmitResponse, WaitManyResponse, WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_depot_core::bus::{BusLoad, DiskInfo, LoadReport};
 use busfactory_depot_core::client::DepotClient;
@@ -963,25 +963,121 @@ async fn act(
     Ok(0)
 }
 
-pub fn queue_lines(reply: &busfactory_depot_core::api::QueueResponse) -> Vec<String> {
+fn standing_label(standing: Standing, lent_by: Option<&str>) -> String {
+    let by = lent_by.map_or_else(String::new, plain);
+    match standing {
+        Standing::Member => "member".to_string(),
+        Standing::Lent => format!("lent by {by}").trim_end().to_string(),
+        Standing::Kept => format!("kept for {by}").trim_end().to_string(),
+        Standing::Unknown => "standing unknown".to_string(),
+    }
+}
+
+pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
         reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
     )];
-    for p in &reply.profiles {
-        lines.push(format!(
+    let blocks = &reply.queues;
+    let summary = |p: &ProfileQueue| {
+        format!(
             "{:<16}  {:>4} queued  oldest {}s",
             plain(&p.profile),
             p.queued,
             p.oldest_wait_ms / 1000
-        ));
+        )
+    };
+    if blocks.len() < 2 {
+        lines.extend(reply.profiles.iter().map(summary));
     }
-    for wait in &reply.key_waits {
-        lines.push(plain(wait));
+    lines.extend(reply.key_waits.iter().map(|wait| plain(wait)));
+    if blocks.len() < 2 {
+        if let Some(head) = &reply.head {
+            lines.push("head of the queue:".to_string());
+            lines.extend(placement_lines(head));
+        }
     }
-    if let Some(head) = &reply.head {
-        lines.push("head of the queue:".to_string());
-        lines.extend(placement_lines(head));
+    for block in blocks {
+        if blocks.len() > 1 {
+            let count = |n: Option<u32>| n.map_or_else(|| "-".to_string(), |n| n.to_string());
+            lines.push(format!(
+                "queue {}  priority {}  queued {}  running {}  oldest {}",
+                plain(&block.name),
+                block.priority,
+                count(block.queued),
+                count(block.running),
+                block
+                    .oldest_wait_ms
+                    .map_or_else(|| "-".to_string(), |ms| format!("{}s", ms / 1000))
+            ));
+        }
+        for row in &block.buses {
+            let lent_to = blocks
+                .iter()
+                .filter(|other| other.name != block.name)
+                .find(|other| {
+                    row.standing != Standing::Lent
+                        && other
+                            .buses
+                            .iter()
+                            .any(|r| r.bus == row.bus && r.standing == Standing::Lent)
+                })
+                .map(|other| other.name.as_str());
+            let room = match (row.standing, lent_to, &row.free) {
+                (Standing::Kept, _, _) => String::new(),
+                (_, Some(queue), _) => format!("  free shown under {}", plain(queue)),
+                (_, None, Some(free)) => format!(
+                    "  free {} of {} cpu, {} of {}",
+                    format_cpu(free.nano_cpus),
+                    format_cpu(row.total.nano_cpus),
+                    format_bytes(free.memory_bytes),
+                    format_bytes(row.total.memory_bytes)
+                ),
+                (_, None, None) => format!(
+                    "  free unknown of {} cpu, {}",
+                    format_cpu(row.total.nano_cpus),
+                    format_bytes(row.total.memory_bytes)
+                ),
+            };
+            let state = if row.availability == busfactory_depot_core::Availability::Ready {
+                String::new()
+            } else {
+                format!("  {:?}", row.availability).to_lowercase()
+            };
+            let held = row
+                .held_back
+                .as_deref()
+                .map_or_else(String::new, |why| format!("  held back: {}", plain(why)));
+            lines.push(format!(
+                "  bus {}  {}  {}{room}{state}{held}  running {}",
+                plain(&row.hostname),
+                plain(&row.arch),
+                standing_label(row.standing, row.lent_by.as_deref()),
+                row.running
+            ));
+        }
+        if blocks.len() > 1 {
+            for p in &block.profiles {
+                lines.push(format!("  profile {}", summary(p)));
+            }
+            if let Some(head) = &block.head {
+                lines.push(format!(
+                    "  head {}  {}  waited {}s{}",
+                    head.ticket_id,
+                    plain(&head.profile),
+                    head.waited_ms / 1000,
+                    head.reason
+                        .as_deref()
+                        .map_or_else(String::new, |why| format!("  {}", plain(why)))
+                ));
+            }
+        }
+    }
+    if blocks.len() > 1 {
+        if let Some(head) = &reply.head {
+            lines.push("head of the queue:".to_string());
+            lines.extend(placement_lines(head));
+        }
     }
     if let Some(warning) = reply.warning() {
         lines.push(format!("warning: {warning}"));
@@ -1011,7 +1107,34 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         } else {
             format!("  [{}]", plain(&w.labels.join(",")))
         };
-        let tags = if w.exclusive.is_empty() {
+        let only_default = w
+            .queues
+            .iter()
+            .all(|q| q.queue == "default" && q.standing == Standing::Member)
+            && w.lent_to.is_empty();
+        let tags = if only_default && w.exclusive.is_empty() {
+            tags
+        } else if !w.queues.is_empty() || !w.lent_to.is_empty() {
+            let queues = w
+                .queues
+                .iter()
+                .map(|q| match q.standing {
+                    Standing::Member => plain(&q.queue),
+                    other => format!(
+                        "{} ({})",
+                        plain(&q.queue),
+                        standing_label(other, q.lent_by.as_deref())
+                    ),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let lent = if w.lent_to.is_empty() {
+                String::new()
+            } else {
+                format!("  lent to {}", plain(&w.lent_to.join(", ")))
+            };
+            format!("{tags}  queues {queues}{lent}")
+        } else if w.exclusive.is_empty() {
             tags
         } else {
             format!("{tags} only {} passengers", plain(&w.exclusive.join(",")))
@@ -1567,13 +1690,24 @@ fn blocker(b: &Blocker) -> String {
 }
 
 pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
+    let named = page.passengers.iter().any(|p| p.queue.is_some());
+    let queue_header = if named {
+        format!("{:<10}  ", "QUEUE")
+    } else {
+        String::new()
+    };
     let mut lines = vec![format!(
-        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  COMMAND",
+        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_header}COMMAND",
         "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
     )];
     for passenger in &page.passengers {
+        let queue_cell = if named {
+            format!("{:<10}  ", plain(passenger.queue_name()))
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {}",
+            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_cell}{}",
             passenger.id.to_string(),
             passenger.state.as_str(),
             plain(&passenger.principal),
@@ -1633,6 +1767,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut say = |line: &str| lines.push(line.to_string());
     say(&format!("passenger      {}", passenger.id));
     say(&format!("state    {}", passenger.state.as_str()));
+    if let Some(queue) = &passenger.queue {
+        say(&format!("queue    {}", plain(queue)));
+    }
     if let Some(reason) = &passenger.reason {
         say(&format!("reason   {}", plain(reason)));
     }

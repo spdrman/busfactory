@@ -108,8 +108,13 @@ fn depot_queue_prints_the_target_of_each_queue_block_head_1034() {
             target: Some(LIVE.into()),
         }),
     };
+    let other = QueueBlock {
+        name: "default".into(),
+        head: None,
+        ..block.clone()
+    };
     let reply = QueueResponse {
-        queues: vec![block],
+        queues: vec![block, other],
         ..QueueResponse::default()
     };
     let lines = queue_lines(&reply);
@@ -140,8 +145,13 @@ fn a_queue_block_head_from_an_older_coordinator_prints_without_a_target_1034() {
             target: None,
         }),
     };
+    let other = QueueBlock {
+        name: "default".into(),
+        head: None,
+        ..block.clone()
+    };
     let reply = QueueResponse {
-        queues: vec![block],
+        queues: vec![block, other],
         ..QueueResponse::default()
     };
     let lines = queue_lines(&reply);

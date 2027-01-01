@@ -1197,6 +1197,7 @@ fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
         lend_to: vec!["default".into()],
         profiles: Vec::new(),
         buses: Vec::new(),
+        startable_within_timeout: 0,
         head: Some(busfactory_depot_core::api::QueueHead {
             ticket_id: serde_json::from_value(json!("0195f000-0000-7000-8000-000000000001"))
                 .unwrap(),
@@ -1220,4 +1221,47 @@ fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
     let older = serde_json::json!({"queued": 0, "outstanding": 0, "states": {}, "profiles": [], "cache_chains": [], "oldest_pending_age_ms": null});
     let read: busfactory_depot::fleet_report::QueueReport = serde_json::from_value(older).unwrap();
     assert!(read.queues.is_empty());
+}
+
+fn report_block(name: &str, queued: u32) -> busfactory_depot_core::api::QueueBlock {
+    serde_json::from_value(json!({
+        "name": name, "priority": 1, "queued": queued, "running": 1, "oldest_wait_ms": 7_000
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_report_prints_one_line_per_named_queue_and_nothing_extra_for_the_default_alone_974() {
+    let named = QueueResponse {
+        queues: vec![report_block("default", 3), report_block("bench", 2)],
+        ..QueueResponse::default()
+    };
+    let lines = build(NOW, &buses(vec![]), &named, &current(), None, &[]).lines();
+    let bench = lines
+        .iter()
+        .find(|l| l.starts_with("queue bench"))
+        .expect("bench line");
+    assert!(
+        bench.contains("2 queued") && bench.contains("1 running") && bench.contains("oldest 7s"),
+        "{bench}"
+    );
+    let default = lines
+        .iter()
+        .position(|l| l.starts_with("queue default"))
+        .expect("default line");
+    assert!(
+        default
+            < lines
+                .iter()
+                .position(|l| l.starts_with("queue bench"))
+                .unwrap(),
+        "{lines:#?}"
+    );
+
+    let alone = QueueResponse {
+        queues: vec![report_block("default", 3)],
+        ..QueueResponse::default()
+    };
+    let lines = build(NOW, &buses(vec![]), &alone, &current(), None, &[]).lines();
+    assert!(lines.iter().all(|l| !l.starts_with("queue ")), "{lines:#?}");
 }
