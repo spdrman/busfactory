@@ -16,6 +16,7 @@
 //! | `GET /v1/passengers/{id}/parcels/{parcel}` | | the bytes |
 //! | `GET /v1/buses` | | [`BusesResponse`] |
 //! | `GET /v1/seat_reservations?days=` | | [`crate::seat_reservations::SeatReservationReport`] |
+//! | `GET /v1/estimates?days=` | | [`crate::estimates::EstimatesReport`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 

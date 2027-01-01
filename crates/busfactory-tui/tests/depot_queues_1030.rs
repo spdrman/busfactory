@@ -71,6 +71,8 @@ fn passenger(
         hint: None,
         placement: None,
         queue: queue.map(str::to_owned),
+        estimate: None,
+        submitter: None,
     }
 }
 

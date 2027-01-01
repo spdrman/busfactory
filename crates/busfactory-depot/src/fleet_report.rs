@@ -149,6 +149,8 @@ pub struct FleetReport {
     pub passengers: BTreeMap<String, ArchPassengers>,
     pub flags: Vec<Flag>,
     pub unavailable: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimates: Option<busfactory_depot_core::estimates::EstimatesReport>,
 }
 
 fn spread(mut values: Vec<u64>) -> Spread {
@@ -479,6 +481,7 @@ pub fn build(
             .filter(|field| !fleet.report_fields.iter().any(|sent| sent == *field))
             .map(|field| format!("{field}: this coordinator is too old to send it"))
             .collect(),
+        estimates: None,
     }
 }
 
@@ -594,6 +597,14 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
         }
     }
     report.unavailable.extend(unavailable);
+    match client
+        .estimates(busfactory_depot_core::seat_reservations::DEFAULT_DAYS)
+        .await
+    {
+        Ok(estimates) => report.estimates = Some(estimates),
+        Err(e) if e.code == ErrorCode::NotImplemented => {}
+        Err(e) => report.unavailable.push(format!("estimates: {}", e.message)),
+    }
     Ok(report)
 }
 
@@ -654,6 +665,10 @@ impl FleetReport {
                         .map_or_else(|| "-".to_string(), |ms| format!("{}s", ms / 1000))
                 ));
             }
+        }
+        if let Some(estimates) = &self.estimates {
+            lines.push("estimates (what passengers asked for against what they used):".into());
+            lines.extend(estimates.render().into_iter().map(|l| format!("  {l}")));
         }
         lines.extend(self.unavailable.iter().map(|u| format!("not read: {u}")));
         lines
