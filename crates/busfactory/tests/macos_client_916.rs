@@ -11,6 +11,8 @@ use tempfile::TempDir;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const VERSION: &str = "0.4.4-rc3";
+const HEAD_SHA: &str = "abc123def4560000000000000000000000000000";
+const OTHER_SHA: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 fn tool(dir: &Path, name: &str, body: &str) {
     fs::create_dir_all(dir).unwrap();
@@ -51,7 +53,10 @@ impl Bench {
             &bin,
             "git",
             &format!(
-                "case \"$*\" in\n  *ls-remote*) [ -e {offline} ] && exit 128; [ -e {remote} ] && printf 'abc\trefs/tags/v0.4.4-rc3\n'; exit 0 ;;\n  *refs/tags/*) [ -e {tag} ] && exit 0; exit 1 ;;\n  *--short*) [ -e {nogit} ] && exit 1; echo abc123def456 ;;\nesac\n",
+                "echo \"git $*\" >> {gitlog}\ncase \"$*\" in\n  *ls-remote*) [ -e {offline} ] && exit 128; [ -e {remote} ] && cat {remote}; exit 0 ;;\n  *describe*) [ -e {headtag} ] && cat {headtag} && exit 0; exit 128 ;;\n  *--verify*) [ -e {tag} ] && cat {tag} && exit 0; exit 1 ;;\n  *--short*) [ -e {nogit} ] && exit 1; echo abc123def456 ;;\n  *) echo {head} ;;\nesac\n",
+                gitlog = root.path().join("gitlog").display(),
+                headtag = root.path().join("headtag").display(),
+                head = HEAD_SHA,
                 offline = root.path().join("offline").display(),
                 remote = root.path().join("remote-tag").display(),
                 tag = root.path().join("tag").display(),
@@ -219,7 +224,7 @@ fn it_refuses_a_missing_or_malformed_version_916() {
 #[test]
 fn it_refuses_a_version_that_already_exists_as_a_tag_916() {
     let bench = Bench::building();
-    fs::write(bench.path("tag"), "").unwrap();
+    fs::write(bench.path("tag"), OTHER_SHA).unwrap();
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(7), "{}", said(&out));
     assert!(said(&out).contains("v0.4.4-rc3"), "{}", said(&out));
@@ -511,7 +516,11 @@ fn an_empty_pid_file_counts_as_a_held_lock_916() {
 #[test]
 fn a_version_tagged_on_the_remote_is_refused_916() {
     let bench = Bench::building();
-    fs::write(bench.path("remote-tag"), "").unwrap();
+    fs::write(
+        bench.path("remote-tag"),
+        format!("{OTHER_SHA}\trefs/tags/v0.4.4-rc3\n"),
+    )
+    .unwrap();
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(7), "{}", said(&out));
     assert_eq!(bench.log(), "");
@@ -523,6 +532,74 @@ fn an_unreachable_remote_does_not_stop_the_build_916() {
     fs::write(bench.path("offline"), "").unwrap();
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(said(&out).contains("not checked"), "{}", said(&out));
+}
+
+#[test]
+fn a_local_tag_on_the_commit_being_built_is_accepted_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("tag"), HEAD_SHA).unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(bench.log().contains("tag=v0.4.4-rc3"), "{}", bench.log());
+}
+
+#[test]
+fn a_remote_tag_on_the_commit_being_built_is_accepted_916() {
+    let bench = Bench::building();
+    fs::write(
+        bench.path("remote-tag"),
+        format!("{HEAD_SHA}\trefs/tags/v0.4.4-rc3\n"),
+    )
+    .unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+}
+
+#[test]
+fn an_annotated_remote_tag_is_judged_by_the_commit_it_peels_to_916() {
+    let bench = Bench::building();
+    fs::write(
+        bench.path("remote-tag"),
+        format!("{OTHER_SHA}\trefs/tags/v0.4.4-rc3\n{HEAD_SHA}\trefs/tags/v0.4.4-rc3^{{}}\n"),
+    )
+    .unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    fs::write(
+        bench.path("remote-tag"),
+        format!("{HEAD_SHA}\trefs/tags/v0.4.4-rc3\n{OTHER_SHA}\trefs/tags/v0.4.4-rc3^{{}}\n"),
+    )
+    .unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(7), "{}", said(&out));
+}
+
+#[test]
+fn ls_remote_is_capped_by_a_low_speed_limit_916() {
+    let bench = Bench::building();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let gitlog = fs::read_to_string(bench.path("gitlog")).unwrap();
+    let call = gitlog.lines().find(|l| l.contains("ls-remote")).unwrap();
+    assert!(call.contains("http.lowSpeedLimit=1"), "{call}");
+    assert!(call.contains("http.lowSpeedTime=10"), "{call}");
+}
+
+#[test]
+fn without_a_version_the_tag_on_head_is_used_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("headtag"), "v0.4.4-rc3\n").unwrap();
+    let out_dir = bench.path("out");
+    let out = bench.run_args(&[out_dir.to_str().unwrap()], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(bench.log().contains("tag=v0.4.4-rc3"), "{}", bench.log());
+}
+
+#[test]
+fn deploy_md_says_a_tag_on_the_commit_being_built_is_fine_916() {
+    let text = fs::read_to_string(format!("{ROOT}/docs/depot/DEPLOY.md")).unwrap();
+    assert!(text.contains("unless it points at the commit being built"));
 }
 
 #[test]
