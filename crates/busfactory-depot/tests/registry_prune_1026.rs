@@ -259,6 +259,20 @@ fn a_digest_in_use_by_a_service_whose_tag_moved_is_unpinned_and_the_tag_of_a_con
 }
 
 #[test]
+fn an_approved_digest_is_pinned_whatever_the_host_of_its_reference_is_spelled_1029() {
+    let repos = [repo(
+        "depot-rust",
+        vec![manifest(2, &["v1"], 20, &[(12, 100)])],
+    )];
+    let mut spelled = keep(&[], 2);
+    spelled.approved = vec![format!("127.0.0.1:5055/depot-rust@{}", dg(1))];
+    spelled.registry = "localhost:5055".into();
+    let planned = plan(&repos, &spelled, &[]).unwrap();
+    let unpinned: Vec<String> = planned.unpinned.iter().map(|u| u.digest.clone()).collect();
+    assert_eq!(unpinned, vec![dg(1)]);
+}
+
+#[test]
 fn an_approved_digest_that_is_the_child_of_an_index_keeps_the_index_and_needs_no_pin_1029() {
     let mut index = manifest(9, &["multi"], 5, &[(19, 10)]);
     index.children = vec![dg(7), dg(8)];
