@@ -78,6 +78,16 @@ pub trait DepotClient: Send + Sync {
         ))
     }
 
+    async fn cache_drop_plan(
+        &self,
+        _drop: &crate::api::CacheDrop,
+    ) -> Result<crate::api::CacheDropped, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot plan a cache drop",
+        ))
+    }
+
     async fn cache_drop(
         &self,
         _drop: &crate::api::CacheDrop,

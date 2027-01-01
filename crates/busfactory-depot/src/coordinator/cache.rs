@@ -209,41 +209,10 @@ impl Coordinator {
         if let Some(bus) = &drop.forget_bus {
             return self.forget_bus(who, bus).await;
         }
-        if drop.key.is_none() && drop.pr.is_none() {
-            return Err(DepotError::new(
-                ErrorCode::InvalidArgument,
-                "name the cache key, or the pull request number (with --repo when more than one repository uses the fleet)",
-            ));
-        }
-        if drop.pr.is_some() && drop.repo.is_none() {
-            return Err(DepotError::new(
-                ErrorCode::InvalidArgument,
-                "a pull request number needs its repository (repo OWNER/NAME), the same number exists in every repository",
-            ));
-        }
-        let busy = self.busy_keys()?;
-        let matching: Vec<CacheKeyInfo> = store::cache_overview(&*self.readers.get()?)?
-            .into_iter()
-            .filter(|k| who.operator || k.principal == who.name)
-            .filter(|k| drop.key.as_ref().is_none_or(|key| &k.key == key))
-            .filter(|k| drop.pr.is_none_or(|pr| k.pr == Some(pr)))
-            .filter(|k| {
-                drop.repo
-                    .as_ref()
-                    .is_none_or(|repo| k.repo.as_ref() == Some(repo))
-            })
-            .collect();
-        if matching.is_empty() {
-            return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
-        }
+        let (matching, busy) = self.select_drop(who, drop)?;
         if let Some(reason @ ("merged" | "closed")) = drop.reason.as_deref() {
-            let actor = if who.operator {
-                who.name.as_str()
-            } else {
-                &who.name
-            };
             return self
-                .start_destroy(&matching, reason, "command", actor)
+                .start_destroy(&matching, reason, "command", &who.name)
                 .await;
         }
         if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
@@ -253,47 +222,166 @@ impl Coordinator {
             ));
         }
         let (mut volumes, mut bytes) = (0u32, 0u64);
-        for key in &matching {
-            for copy in &key.copies {
-                self.remove_copy(&copy.bus, &copy.volume).await.map_err(|why| {
-                    DepotError::new(
-                        ErrorCode::BackendError,
-                        format!("could not remove {} on {}: {why}; the key stays, run the drop again", copy.volume, copy.bus),
-                    )
-                })?;
-                store::forget_cache_copy(
-                    &lock(&self.db),
-                    &key.principal,
-                    &key.platform,
-                    &key.key,
-                    &copy.bus,
-                )?;
-                volumes += 1;
-                bytes += copy.bytes;
+        let (mut dropped, mut skipped) = (Vec::new(), Vec::new());
+        for key in matching {
+            match self
+                .drop_key(&who.name, "cache_drop", drop.reason.as_deref(), &key)
+                .await
+            {
+                Ok((key_volumes, key_bytes)) => {
+                    volumes += key_volumes;
+                    bytes += key_bytes;
+                    dropped.push(key.key);
+                }
+                Err(e) if drop.older_than_seconds.is_some() => {
+                    skipped.push(format!("{}: {}", key.key, e.message));
+                }
+                Err(e) => return Err(e),
             }
-            store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
-            self.audit(
-                &who.name,
-                "cache_drop",
-                &key.key,
-                serde_json::json!({
-                    "principal": key.principal,
-                    "platform": key.platform,
-                    "pr": key.pr,
-                    "repo": key.repo,
-                    "volumes": key.copies.iter().map(|c| format!("{}:{}", c.bus, c.volume)).collect::<Vec<_>>(),
-                    "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
-                    "reason": drop.reason,
-                }),
-            );
         }
         Ok(CacheDropped {
-            keys: matching.into_iter().map(|k| k.key).collect(),
+            keys: dropped,
             volumes,
             bytes,
             passengers_cancelled: 0,
             destroying: Vec::new(),
+            skipped,
         })
+    }
+
+    pub fn cache_drop_plan(
+        &self,
+        who: &Principal,
+        drop: &CacheDrop,
+    ) -> Result<CacheDropped, DepotError> {
+        if drop.forget_bus.is_some() {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                "forgetting a bus has no dry run",
+            ));
+        }
+        let (mut matching, busy) = self.select_drop(who, drop)?;
+        let mut passengers_cancelled = 0u32;
+        if matches!(drop.reason.as_deref(), Some("merged" | "closed")) {
+            matching.retain(|k| k.state != "destroying");
+            for key in &matching {
+                passengers_cancelled +=
+                    u32::try_from(self.passengers_on(key)?.len()).unwrap_or(u32::MAX);
+            }
+        } else if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
+            return Err(DepotError::new(
+                ErrorCode::InvalidState,
+                format!("cache key {} has a passenger queued or running; cancel it or wait, then drop the key", key.key),
+            ));
+        }
+        Ok(CacheDropped {
+            volumes: u32::try_from(matching.iter().map(|k| k.copies.len()).sum::<usize>())
+                .unwrap_or(u32::MAX),
+            bytes: matching
+                .iter()
+                .flat_map(|k| &k.copies)
+                .map(|c| c.bytes)
+                .sum(),
+            keys: matching.into_iter().map(|k| k.key).collect(),
+            passengers_cancelled,
+            destroying: Vec::new(),
+            skipped: Vec::new(),
+        })
+    }
+
+    fn select_drop(
+        &self,
+        who: &Principal,
+        drop: &CacheDrop,
+    ) -> Result<(Vec<CacheKeyInfo>, HashSet<Identity>), DepotError> {
+        let by_age = drop.older_than_seconds.is_some();
+        if drop.key.is_none() && drop.pr.is_none() && !by_age {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                "name the cache key, or the pull request number (with --repo when more than one repository uses the fleet), or --older-than",
+            ));
+        }
+        if drop.pr.is_some() && drop.repo.is_none() {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                "a pull request number needs its repository (repo OWNER/NAME), the same number exists in every repository",
+            ));
+        }
+        let busy = self.busy_keys()?;
+        let unused_since = drop.older_than_seconds.map(|seconds| {
+            self.clock
+                .now_ms()
+                .saturating_sub(seconds.saturating_mul(1000))
+        });
+        let mut matching: Vec<CacheKeyInfo> = store::cache_overview(&*self.readers.get()?)?
+            .into_iter()
+            .filter(|k| who.operator || k.principal == who.name)
+            .filter(|k| drop.principal.as_ref().is_none_or(|p| &k.principal == p))
+            .filter(|k| drop.platform.as_ref().is_none_or(|p| &k.platform == p))
+            .filter(|k| unused_since.is_none_or(|since| k.last_used_ms < since))
+            .filter(|k| drop.key.as_ref().is_none_or(|key| &k.key == key))
+            .filter(|k| drop.pr.is_none_or(|pr| k.pr == Some(pr)))
+            .filter(|k| {
+                drop.repo
+                    .as_ref()
+                    .is_none_or(|repo| k.repo.as_ref() == Some(repo))
+            })
+            .collect();
+        if by_age {
+            matching.retain(|k| k.state != "destroying" && !busy.contains(&identity(k)));
+        }
+        if matching.is_empty() && !by_age {
+            return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
+        }
+        Ok((matching, busy))
+    }
+
+    async fn drop_key(
+        &self,
+        actor: &str,
+        audit_kind: &str,
+        reason: Option<&str>,
+        key: &CacheKeyInfo,
+    ) -> Result<(u32, u64), DepotError> {
+        let (mut volumes, mut bytes) = (0u32, 0u64);
+        for copy in &key.copies {
+            self.remove_copy(&copy.bus, &copy.volume)
+                .await
+                .map_err(|why| {
+                    DepotError::new(
+                        ErrorCode::BackendError,
+                        format!(
+                            "could not remove {} on {}: {why}; the key stays, run the drop again",
+                            copy.volume, copy.bus
+                        ),
+                    )
+                })?;
+            store::forget_cache_copy(
+                &lock(&self.db),
+                &key.principal,
+                &key.platform,
+                &key.key,
+                &copy.bus,
+            )?;
+            volumes += 1;
+            bytes += copy.bytes;
+        }
+        store::forget_cache_key(&lock(&self.db), &key.principal, &key.platform, &key.key)?;
+        self.audit(
+            actor,
+            audit_kind,
+            &key.key,
+            serde_json::json!({
+                "principal": key.principal,
+                "platform": key.platform,
+                "pr": key.pr,
+                "repo": key.repo,
+                "volumes": key.copies.iter().map(|c| format!("{}:{}", c.bus, c.volume)).collect::<Vec<_>>(),
+                "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
+                "reason": reason,
+            }),
+        );
+        Ok((volumes, bytes))
     }
 
     async fn forget_bus(&self, who: &Principal, bus: &str) -> Result<CacheDropped, DepotError> {
@@ -349,6 +437,7 @@ impl Coordinator {
             bytes: 0,
             passengers_cancelled: 0,
             destroying: Vec::new(),
+            skipped: Vec::new(),
         })
     }
 
@@ -441,6 +530,7 @@ impl Coordinator {
             bytes,
             passengers_cancelled: cancelled,
             destroying,
+            skipped: Vec::new(),
         })
     }
 
@@ -776,6 +866,42 @@ impl Coordinator {
                             "generation": key.generation,
                         }),
                     );
+                }
+            }
+        }
+        let limit = self.config().cache.max_keys_per_principal as usize;
+        if limit == 0 {
+            return Ok(());
+        }
+        let mut by_principal: BTreeMap<String, Vec<CacheKeyInfo>> = BTreeMap::new();
+        for key in store::cache_overview(&*self.readers.get()?)? {
+            if key.state != "destroying" {
+                by_principal
+                    .entry(key.principal.clone())
+                    .or_default()
+                    .push(key);
+            }
+        }
+        for mut keys in by_principal.into_values() {
+            let mut excess = keys.len().saturating_sub(limit);
+            keys.sort_by_key(|k| k.last_used_ms);
+            for key in keys.iter().filter(|k| !busy.contains(&identity(k))) {
+                if excess == 0 {
+                    break;
+                }
+                match self
+                    .drop_key(
+                        "coordinator",
+                        "cache_key_limited",
+                        Some("over cache.max_keys_per_principal"),
+                        key,
+                    )
+                    .await
+                {
+                    Ok(_) => excess -= 1,
+                    Err(e) => {
+                        tracing::warn!(key = %key.key, error = %e, "key over the per-principal limit not dropped yet");
+                    }
                 }
             }
         }

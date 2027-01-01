@@ -13,7 +13,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
-use super::fs::create_private_dir;
+use super::fs::{create_private_dir, free_bytes, no_space_left};
 use super::session::{read_runs, SessionMeta};
 use super::transcript::RunMeta;
 use crate::state::SCHEMA as SESSION_SCHEMA;
@@ -34,8 +34,60 @@ CREATE TABLE IF NOT EXISTS memory_files (path TEXT PRIMARY KEY, scope TEXT, kind
     hash TEXT);
 ";
 
+pub(crate) fn index_failure(path: &Path, e: &rusqlite::Error, free: Option<u64>) -> io::Error {
+    const LOW_FREE: u64 = 1 << 30;
+    let write_failed = matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DiskFull)
+            | Some(rusqlite::ErrorCode::SystemIoFailure)
+            | Some(rusqlite::ErrorCode::CannotOpen)
+    );
+    let short_of_room = free.is_some_and(|f| f < LOW_FREE);
+    let full = matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull))
+        || (write_failed && short_of_room);
+    if full {
+        let folder = path.parent().unwrap_or(path);
+        return io::Error::new(io::ErrorKind::StorageFull, no_space_left(folder, free));
+    }
+    io::Error::other(format!("{}: {e}", path.display()))
+}
+
 pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
+}
+
+fn remove_unusable_sidecars(path: &Path, why: &rusqlite::Error) {
+    let dead = matches!(
+        why.sqlite_error_code(),
+        Some(
+            rusqlite::ErrorCode::CannotOpen
+                | rusqlite::ErrorCode::DiskFull
+                | rusqlite::ErrorCode::SystemIoFailure
+        )
+    );
+    if !dead {
+        return;
+    }
+    const SHM_HEADER: u64 = 32 * 1024;
+    let side = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let len = |p: &Path| {
+        fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let (wal, shm) = (side("-wal"), side("-shm"));
+    let shm_unusable = len(&shm).is_none_or(|n| n < SHM_HEADER);
+    if shm_unusable && len(&wal) == Some(0) {
+        let _ = fs::remove_file(&wal);
+    }
+    if len(&shm).is_some_and(|n| n < SHM_HEADER) {
+        let _ = fs::remove_file(&shm);
+    }
 }
 
 fn prepare(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -104,6 +156,10 @@ impl Index {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
+        let fail = |e: rusqlite::Error| {
+            remove_unusable_sidecars(path, &e);
+            index_failure(path, &e, free_bytes(path))
+        };
         let damaged = |e: &rusqlite::Error| {
             matches!(
                 e.sqlite_error_code(),
@@ -128,11 +184,11 @@ impl Index {
                         name.push(side);
                         let _ = fs::remove_file(name);
                     }
-                    connect(path).map_err(io_err)?
+                    connect(path).map_err(fail)?
                 }
-                other => other.map_err(io_err)?,
+                other => other.map_err(fail)?,
             },
-            other => other.map_err(io_err)?,
+            other => other.map_err(fail)?,
         };
         #[cfg(unix)]
         {
@@ -342,6 +398,100 @@ mod tests {
             parts[..2] >= [3, 54][..],
             "bundled SQLite {version} is older than 3.54.0"
         );
+    }
+
+    fn sqlite(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None)
+    }
+
+    #[test]
+    fn a_full_disk_says_so_and_names_the_folder_and_the_free_space_915() {
+        let at = Path::new("/home/u/.local/share/busfactory/index.sqlite");
+        for code in [13, 10] {
+            let e = index_failure(at, &sqlite(code), Some(642 << 20));
+            let said = e.to_string();
+            assert!(
+                said.contains("no space left on the disk holding /home/u/.local/share/busfactory"),
+                "{code}: {said}"
+            );
+            assert!(said.contains("642.0 MiB free"), "{code}: {said}");
+            assert!(!said.contains("disk I/O error"), "{code}: {said}");
+        }
+    }
+
+    #[test]
+    fn an_io_error_on_a_disk_with_room_is_not_called_a_full_disk_915() {
+        let at = Path::new("/home/u/.local/share/busfactory/index.sqlite");
+        let said = index_failure(at, &sqlite(10), Some(500 << 30)).to_string();
+        assert!(
+            said.contains("/home/u/.local/share/busfactory/index.sqlite"),
+            "{said}"
+        );
+        assert!(!said.contains("no space left"), "{said}");
+    }
+
+    #[test]
+    fn a_failed_open_names_the_whole_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let e = Index::open(&at).err().unwrap();
+        assert!(e.to_string().contains(at.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn a_failed_open_removes_the_empty_wal_and_shm_it_left_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        let shm = tmp.path().join("index.sqlite-shm");
+        fs::write(&wal, "").unwrap();
+        fs::write(&shm, "abc").unwrap();
+        assert!(Index::open(&at).is_err());
+        assert!(!wal.exists() && !shm.exists());
+    }
+
+    #[test]
+    fn a_busy_or_locked_open_leaves_every_sidecar_alone_915() {
+        for code in [5, 6] {
+            let tmp = tempfile::tempdir().unwrap();
+            let at = tmp.path().join("index.sqlite");
+            let wal = tmp.path().join("index.sqlite-wal");
+            let shm = tmp.path().join("index.sqlite-shm");
+            fs::write(&wal, "").unwrap();
+            fs::write(&shm, "abc").unwrap();
+            remove_unusable_sidecars(&at, &sqlite(code));
+            assert!(wal.exists() && shm.exists(), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_database_another_connection_holds_keeps_its_empty_wal_and_shm_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        let held = Index::open(&at).unwrap();
+        held.conn()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        let shm = tmp.path().join("index.sqlite-shm");
+        assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+        assert!(fs::metadata(&shm).unwrap().len() >= 32 * 1024);
+        remove_unusable_sidecars(&at, &sqlite(10));
+        assert!(wal.exists() && shm.exists());
+        drop(held);
+    }
+
+    #[test]
+    fn a_failed_open_keeps_a_wal_that_holds_data_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join("index.sqlite");
+        fs::create_dir(&at).unwrap();
+        let wal = tmp.path().join("index.sqlite-wal");
+        fs::write(&wal, vec![1u8; 4096]).unwrap();
+        assert!(Index::open(&at).is_err());
+        assert!(wal.exists());
     }
 
     fn session(id: &str, started: &str) -> SessionMeta {

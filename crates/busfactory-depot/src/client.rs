@@ -615,6 +615,15 @@ impl DepotClient for HttpClient {
         Self::json(self.call(Method::GET, &["cache"])).await
     }
 
+    async fn cache_drop_plan(
+        &self,
+        drop: &busfactory_depot_core::api::CacheDrop,
+    ) -> Result<busfactory_depot_core::api::CacheDropped, DepotError> {
+        let body = serde_json::to_vec(drop)
+            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cache drop: {e}")))?;
+        Self::json(self.call(Method::POST, &["cache", "drop-plan"]).body(body)).await
+    }
+
     async fn cache_drop(
         &self,
         drop: &busfactory_depot_core::api::CacheDrop,

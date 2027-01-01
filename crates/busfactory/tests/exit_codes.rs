@@ -182,6 +182,7 @@ fn eight_is_a_budget_and_ten_is_everything_else_that_ended_early() {
 #[test]
 fn eleven_is_doctor_finding_a_problem_and_twelve_is_driver_validate() {
     let home = xdg_temp();
+    user_config(home.path(), "[persist]\ndisk_warn_free = 0\n");
     let ok = busfactory(home.path(), &["doctor"]);
     assert_eq!(
         code(&ok),
