@@ -707,7 +707,7 @@ impl Coordinator {
         let mut made_whole: Vec<TicketId> = Vec::new();
         let config = self.config();
         let pins_on = config.fleet.pins;
-        let after_ms = config.fleet.pin_after_seconds.saturating_mul(1000);
+        let after_ms = config.pin_after_seconds().saturating_mul(1000);
         let drain_ms = config.fleet.pin_drain_after_seconds.saturating_mul(1000);
         let gone_ms = config.fleet.pin_bus_gone_seconds.saturating_mul(1000);
         let gain = ms(config.fleet.pin_move_gain_seconds.saturating_mul(1000));

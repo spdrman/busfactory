@@ -41,7 +41,7 @@ fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
         backend.add_bus(id, *total);
     }
     let mut config = DepotConfig::default();
-    config.fleet.pin_after_seconds = 0;
+    config.fleet.pin_after_seconds = Some(0);
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),

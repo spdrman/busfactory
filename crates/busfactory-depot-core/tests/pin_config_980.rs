@@ -2,9 +2,13 @@ use busfactory_depot_core::config::DepotConfig;
 
 #[test]
 fn the_pin_keys_have_the_defaults_from_the_panel_980() {
-    let fleet = DepotConfig::default().fleet;
+    let config = DepotConfig::default();
+    let fleet = config.fleet.clone();
     assert!(fleet.pins);
-    assert_eq!(fleet.pin_after_seconds, 3600);
+    assert_eq!(fleet.pin_after_seconds, None);
+    assert_eq!(config.pin_after_seconds(), 3600);
+    let short = DepotConfig::parse("[limits]\nqueue_timeout_seconds = 1200").unwrap();
+    assert_eq!(short.pin_after_seconds(), 600);
     assert_eq!(fleet.pin_stop_margin_seconds, 180);
     assert_eq!(fleet.pin_bus_gone_seconds, 120);
     assert_eq!(fleet.pin_drain_after_seconds, 1800);
@@ -14,7 +18,6 @@ fn the_pin_keys_have_the_defaults_from_the_panel_980() {
 #[test]
 fn a_pin_age_at_or_above_the_queue_timeout_is_refused_naming_its_key_980() {
     for text in [
-        "[limits]\nqueue_timeout_seconds = 1800\n",
         "[limits]\nqueue_timeout_seconds = 3600\n[fleet]\npin_after_seconds = 3600",
         "[fleet]\npin_after_seconds = 20000",
     ] {

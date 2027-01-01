@@ -255,7 +255,8 @@ pub struct Fleet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload_clear_seconds: Option<u64>,
     pub pins: bool,
-    pub pin_after_seconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_after_seconds: Option<u64>,
     pub pin_stop_margin_seconds: u64,
     pub pin_bus_gone_seconds: u64,
     pub pin_drain_after_seconds: u64,
@@ -315,7 +316,7 @@ impl Default for Fleet {
             smartctl_image: None,
             overload_clear_seconds: None,
             pins: true,
-            pin_after_seconds: 3600,
+            pin_after_seconds: None,
             pin_stop_margin_seconds: 180,
             pin_bus_gone_seconds: 120,
             pin_drain_after_seconds: 1800,
@@ -795,6 +796,12 @@ fn invalid(message: String) -> DepotError {
 }
 
 impl DepotConfig {
+    pub fn pin_after_seconds(&self) -> u64 {
+        self.fleet
+            .pin_after_seconds
+            .unwrap_or_else(|| 3600.min(self.limits.queue_timeout_seconds / 2))
+    }
+
     pub fn overload_clear_seconds(&self) -> u64 {
         self.fleet
             .overload_clear_seconds
@@ -1127,11 +1134,13 @@ impl DepotConfig {
                 )));
             }
         }
-        if self.fleet.pin_after_seconds >= self.limits.queue_timeout_seconds {
-            return Err(invalid(format!(
-                "fleet.pin_after_seconds must be below limits.queue_timeout_seconds ({}), got {}",
-                self.limits.queue_timeout_seconds, self.fleet.pin_after_seconds
-            )));
+        if let Some(seconds) = self.fleet.pin_after_seconds {
+            if seconds >= self.limits.queue_timeout_seconds {
+                return Err(invalid(format!(
+                    "fleet.pin_after_seconds must be below limits.queue_timeout_seconds ({}), got {seconds}",
+                    self.limits.queue_timeout_seconds
+                )));
+            }
         }
         if self.fleet.pin_stop_margin_seconds < self.limits.report_settle_seconds {
             return Err(invalid(format!(
