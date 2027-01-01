@@ -928,6 +928,16 @@ async fn act(
                 }
             }
         }
+        Action::Estimates { days } => {
+            let report = client.estimates(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&plain(&line));
+                }
+            }
+        }
         Action::Queue => {
             let reply = client.queue().await?;
             if json {
@@ -939,6 +949,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::Registry(_)
         | Action::State(_)
         | Action::Config(_)
         | Action::Tune {
@@ -1317,10 +1328,8 @@ pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
 #[cfg(unix)]
 pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
     let stat = rustix::fs::statvfs(path).ok()?;
-    Some((
-        stat.f_bavail.saturating_mul(stat.f_frsize),
-        stat.f_blocks.saturating_mul(stat.f_frsize),
-    ))
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    (total > 0).then(|| (stat.f_bavail.saturating_mul(stat.f_frsize), total))
 }
 
 #[cfg(not(unix))]
@@ -1763,6 +1772,20 @@ fn describe(passenger: &PassengerStatus) {
     }
 }
 
+pub fn estimate_note(passenger: &PassengerStatus) -> Option<String> {
+    passenger
+        .estimate
+        .as_ref()
+        .map(|estimate| format!("depot: estimate: {}", plain(&estimate.line())))
+}
+
+pub fn submit_note(reply: &SubmitResponse) -> Option<String> {
+    reply
+        .hint
+        .as_ref()
+        .map(|hint| format!("depot: {}", plain(hint)))
+}
+
 pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut lines = Vec::new();
     let mut say = |line: &str| lines.push(line.to_string());
@@ -1791,6 +1814,12 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     }
     if let Some(usec) = passenger.trip.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
+    }
+    if let Some(submitter) = &passenger.submitter {
+        say(&format!("submitter {}", plain(submitter)));
+    }
+    if let Some(estimate) = &passenger.estimate {
+        say(&format!("estimate {}", estimate.line()));
     }
     if let Some(start) = passenger.trip.cache_start {
         say(&format!("cache    {}", start.as_str()));
@@ -2093,6 +2122,7 @@ async fn send(
         repo: passenger.repo,
         cache_reset: passenger.cache_reset,
         class: passenger.class,
+        submitter: passenger.submitter,
         queue: passenger.queue,
         branch,
         project: passenger.project,
@@ -2155,6 +2185,9 @@ async fn send(
     })?;
     if let Some(said) = fell_back {
         eprintln!("depot: {said}");
+    }
+    if let Some(note) = submit_note(&reply) {
+        eprintln!("{note}");
     }
     Ok((reply, shown))
 }
@@ -2315,6 +2348,9 @@ async fn run_passenger(
     let finished = |waited: &WaitResponse| {
         if json {
             say_json(&register::with_registered(waited, registered));
+        }
+        if let Some(note) = estimate_note(&waited.passenger) {
+            eprintln!("{note}");
         }
         let outcome = waited.passenger.trip.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());

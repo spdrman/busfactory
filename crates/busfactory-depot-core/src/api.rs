@@ -16,6 +16,7 @@
 //! | `GET /v1/passengers/{id}/parcels/{parcel}` | | the bytes |
 //! | `GET /v1/buses` | | [`BusesResponse`] |
 //! | `GET /v1/seat_reservations?days=` | | [`crate::seat_reservations::SeatReservationReport`] |
+//! | `GET /v1/estimates?days=` | | [`crate::estimates::EstimatesReport`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -711,6 +712,35 @@ pub struct BusUse {
     pub driver: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StateVolume {
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    pub floor_bytes: u64,
+    pub ceiling_bytes: u64,
+    pub configured_ceiling_bytes: u64,
+    pub below_floor: bool,
+}
+
+impl StateVolume {
+    pub fn describe(&self) -> String {
+        let mut text = format!(
+            "the state volume has {} free of {}, floor {}, ceiling in force {}",
+            crate::resources::format_bytes(self.free_bytes),
+            crate::resources::format_bytes(self.total_bytes),
+            crate::resources::format_bytes(self.floor_bytes),
+            crate::resources::format_bytes(self.ceiling_bytes)
+        );
+        if self.ceiling_bytes < self.configured_ceiling_bytes {
+            text.push_str(&format!(
+                " (cleanup.state_dir_ceiling is {}; the floor holds it lower)",
+                crate::resources::format_bytes(self.configured_ceiling_bytes)
+            ));
+        }
+        text
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FleetStatus {
     pub observed_at_ms: u64,
@@ -753,6 +783,8 @@ pub struct FleetStatus {
     pub placement_wait: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_over_ceiling: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_volume: Option<StateVolume>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
@@ -874,6 +906,9 @@ impl FleetStatus {
         }
         if let Some(wait) = &self.placement_wait {
             lines.push(format!("nothing is placed: {wait}"));
+        }
+        if let Some(volume) = &self.state_volume {
+            lines.push(volume.describe());
         }
         for w in &self.buses {
             lines.push(format!(

@@ -114,11 +114,37 @@ pub struct PassengerStatus {
     pub queue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<crate::estimates::Estimate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitter: Option<String>,
 }
 
 impl PassengerStatus {
     pub fn queue_name(&self) -> &str {
         self.queue.as_deref().unwrap_or("default")
+    }
+
+    pub fn queue_number(&self) -> Option<u32> {
+        self.placement
+            .as_ref()
+            .and_then(|p| p.queue_position)
+            .or_else(|| {
+                self.reason
+                    .as_deref()
+                    .and_then(queue_prefix)
+                    .map(|(number, _)| number)
+            })
+    }
+
+    pub fn wait_reason(&self) -> Option<String> {
+        self.reason.as_deref().map(|reason| {
+            let mut text = reason.to_owned();
+            if let Some((_, span)) = queue_prefix(reason) {
+                text.replace_range(span, "");
+            }
+            text
+        })
     }
 
     pub fn waits_on_cache_key(&self) -> bool {
@@ -128,4 +154,13 @@ impl PassengerStatus {
                 .as_deref()
                 .is_some_and(|r| r.contains("waits for passenger ") && r.contains(" on cache key "))
     }
+}
+
+fn queue_prefix(reason: &str) -> Option<(u32, std::ops::Range<usize>)> {
+    reason.match_indices("number ").find_map(|(at, _)| {
+        let rest = &reason[at + "number ".len()..];
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let tail = rest[digits..].strip_prefix(" in the queue, ")?;
+        Some((rest[..digits].parse().ok()?, at..reason.len() - tail.len()))
+    })
 }

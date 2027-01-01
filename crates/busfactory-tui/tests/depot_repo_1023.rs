@@ -37,7 +37,7 @@ fn status(n: u32, repo: Option<&str>) -> PassengerStatus {
 }
 
 fn open() -> Rig {
-    let mut r = Rig::new(session(), (120, 40), Theme::recording());
+    let mut r = Rig::new(session(), (160, 40), Theme::recording());
     r.type_text("/depot");
     r.key(K::Enter);
     r.ui.depot.tick(T0);

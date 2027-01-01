@@ -130,6 +130,13 @@ pub trait DepotClient: Send + Sync {
         ))
     }
 
+    async fn estimates(&self, _days: u32) -> Result<crate::estimates::EstimatesReport, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot report estimates",
+        ))
+    }
+
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError>;
 
     /// Streams one parcel into `out`. The caller checks the digest and owns the destination.
