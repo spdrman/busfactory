@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
+use crate::api::Standing;
 use crate::config::Queue;
 use crate::resources::{format_bytes, ResourceRequest};
 
@@ -420,6 +421,24 @@ impl Gpus {
     }
 }
 
+pub fn lender_of<'a>(
+    queues: &'a BTreeMap<String, Queue>,
+    bus: &BusInfo,
+    borrower: &str,
+) -> Option<(&'a str, &'a Queue)> {
+    if bus.serves(queues, borrower) {
+        return None;
+    }
+    queues
+        .iter()
+        .find(|(name, queue)| {
+            name.as_str() != borrower
+                && queue.lend_to.iter().any(|b| b == borrower)
+                && bus.serves(queues, name)
+        })
+        .map(|(name, queue)| (name.as_str(), queue))
+}
+
 impl BusInfo {
     pub fn display_name(&self) -> &str {
         self.host.as_deref().unwrap_or(&self.hostname)
@@ -441,6 +460,23 @@ impl BusInfo {
             Some(queue) if named(queue) => true,
             _ => name == "default" && !queues.values().any(named),
         }
+    }
+
+    pub fn standing_in(
+        &self,
+        queues: &BTreeMap<String, Queue>,
+        name: &str,
+    ) -> Option<(Standing, Option<String>)> {
+        if self.serves(queues, name) {
+            let lends = queues.get(name).is_some_and(|q| !q.lend_to.is_empty());
+            let standing = if lends {
+                Standing::Kept
+            } else {
+                Standing::Member
+            };
+            return Some((standing, None));
+        }
+        lender_of(queues, self, name).map(|(lender, _)| (Standing::Lent, Some(lender.to_string())))
     }
 
     pub fn bound(&self) -> Option<String> {

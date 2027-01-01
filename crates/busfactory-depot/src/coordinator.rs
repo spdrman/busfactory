@@ -9,11 +9,11 @@ use std::time::Duration;
 use busfactory_depot_core::api::FleetLimits;
 use busfactory_depot_core::api::{
     BusesResponse, CancelResponse, FleetStatus, HealthResponse, ListPage, ListQuery, LogPage,
-    PassengerEvent, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
-    WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
-    MAX_WAIT_PASSENGERS,
+    PassengerEvent, QueueBlock, QueueResponse, RetryResponse, StageResponse, Standing,
+    SubmitResponse, WaitManyResponse, WaitResponse, API_VERSION, DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS, MAX_WAIT_PASSENGERS,
 };
-use busfactory_depot_core::bus::{BusLoad, DeclaredBus, DiskInfo, Hardware};
+use busfactory_depot_core::bus::{lender_of, BusLoad, DeclaredBus, DiskInfo, Hardware};
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::{
@@ -32,6 +32,7 @@ use busfactory_depot_core::report::{
 };
 use busfactory_depot_core::request::DRIVER_LABEL;
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::stats::Load;
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
     OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus,
@@ -1905,11 +1906,43 @@ impl Coordinator {
         );
         response.held = self.degraded();
         response.load = lock(&self.sampler).load.clone();
+        response.queues = self.queue_blocks(&buses, response.load.as_ref())?;
         if let Some((line, slow)) = self.slow_passes() {
             response.slow_passes = Some(line);
             response.slow_pass = Some(slow);
         }
         Ok(response)
+    }
+
+    fn queue_blocks(
+        &self,
+        buses: &[BusInfo],
+        load: Option<&Load>,
+    ) -> Result<Vec<QueueBlock>, DepotError> {
+        let db = self.readers.get()?;
+        let queued: Vec<PassengerStatus> = store::in_states(&db, &[PassengerState::Queued])?
+            .into_iter()
+            .map(|r| r.passenger)
+            .collect();
+        let running: Vec<PassengerStatus> = store::in_states(
+            &db,
+            &[
+                PassengerState::Starting,
+                PassengerState::Running,
+                PassengerState::Collecting,
+            ],
+        )?
+        .into_iter()
+        .map(|r| r.passenger)
+        .collect();
+        Ok(QueueBlock::all(
+            &self.config(),
+            buses,
+            &queued,
+            &running,
+            load,
+            self.clock.now_ms(),
+        ))
     }
 
     fn placement_of(
@@ -2824,6 +2857,12 @@ impl Coordinator {
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
+        status.queues = self
+            .queue_blocks(&reply.buses, status.load.as_ref())
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "could not split the queues");
+                Vec::new()
+            });
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
             .map(|f| (*f).to_string())
@@ -3111,6 +3150,20 @@ impl Coordinator {
                 Err(e) => (seen, Some(e.message), self.clock.now_ms()),
             },
         };
+        let queues = self.config().queues();
+        let buses: Vec<BusInfo> = buses
+            .into_iter()
+            .map(|mut bus| {
+                for name in queues.keys() {
+                    match bus.standing_in(&queues, name) {
+                        Some((Standing::Lent, _)) => bus.lent_to.push(name.clone()),
+                        Some(_) => bus.queues.push(name.clone()),
+                        None => {}
+                    }
+                }
+                bus
+            })
+            .collect();
         let seen = buses.clone();
         let (gone, fleet_now, fleet_peak_24h) = self.bus_summary(&buses, now).unwrap_or_default();
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
@@ -6345,24 +6398,6 @@ fn placement_score(
         cpu_busy_pct,
         total_permille: ((room - pressure) * 1000.0).round() as i32,
     }
-}
-
-fn lender_of<'a>(
-    queues: &'a BTreeMap<String, Queue>,
-    bus: &BusInfo,
-    borrower: &str,
-) -> Option<(&'a str, &'a Queue)> {
-    if bus.serves(queues, borrower) {
-        return None;
-    }
-    queues
-        .iter()
-        .find(|(name, queue)| {
-            name.as_str() != borrower
-                && queue.lend_to.iter().any(|b| b == borrower)
-                && bus.serves(queues, name)
-        })
-        .map(|(name, queue)| (name.as_str(), queue))
 }
 
 fn bus_fit(

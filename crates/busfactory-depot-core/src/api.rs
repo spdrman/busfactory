@@ -311,6 +311,97 @@ impl CacheChain {
     }
 }
 
+fn profile_queues(queued: &[&PassengerStatus], now: u64) -> Vec<ProfileQueue> {
+    let mut profiles: Vec<ProfileQueue> = Vec::new();
+    for passenger in queued {
+        let name = passenger.request.profile.as_deref().unwrap_or("custom");
+        let waited = now.saturating_sub(passenger.trip.created_at_ms);
+        match profiles.iter_mut().find(|p| p.profile == name) {
+            Some(p) => {
+                p.queued += 1;
+                p.oldest_wait_ms = p.oldest_wait_ms.max(waited);
+            }
+            None => profiles.push(ProfileQueue {
+                profile: name.to_string(),
+                queued: 1,
+                oldest_wait_ms: waited,
+            }),
+        }
+    }
+    profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+    profiles
+}
+
+impl QueueBlock {
+    pub fn all(
+        config: &DepotConfig,
+        buses: &[BusInfo],
+        queued: &[PassengerStatus],
+        running: &[PassengerStatus],
+        load: Option<&crate::stats::Load>,
+        now: u64,
+    ) -> Vec<Self> {
+        let queues = config.queues();
+        queues
+            .iter()
+            .map(|(name, queue)| {
+                let mut waiting: Vec<&PassengerStatus> =
+                    queued.iter().filter(|p| p.queue_name() == name).collect();
+                waiting.sort_by_key(|p| std::cmp::Reverse(p.request.priority));
+                let tick = load.and_then(|l| l.queues.get(name));
+                let rows = buses
+                    .iter()
+                    .filter_map(|bus| {
+                        let (standing, lent_by) = bus.standing_in(&queues, name)?;
+                        Some(QueueBus {
+                            bus: bus.id.clone(),
+                            hostname: bus.hostname.clone(),
+                            arch: bus.platform.arch.as_str().to_string(),
+                            availability: bus.availability,
+                            standing,
+                            lent_by,
+                            total: bus.total,
+                            free: bus.reserved.map(|held| ResourceRequest {
+                                nano_cpus: bus.total.nano_cpus.saturating_sub(held.nano_cpus),
+                                memory_bytes: bus
+                                    .total
+                                    .memory_bytes
+                                    .saturating_sub(held.memory_bytes),
+                            }),
+                            running: running
+                                .iter()
+                                .filter(|p| {
+                                    p.queue_name() == name
+                                        && p.trip.bus_id.as_deref() == Some(bus.id.as_str())
+                                })
+                                .count() as u32,
+                            held_back: bus.held_back.clone(),
+                        })
+                    })
+                    .collect();
+                Self {
+                    name: name.clone(),
+                    priority: queue.priority,
+                    derived: !config.queues.contains_key(name),
+                    queued: tick.map(|l| l.queued),
+                    running: tick.map(|l| l.running),
+                    oldest_wait_ms: tick.and_then(|l| l.oldest_pending_age_ms),
+                    limits: QueueLimits {
+                        max_running: queue.max_running,
+                        max_running_per_bus: queue.max_running_per_bus,
+                        max_unfinished: queue.max_unfinished,
+                        max_unfinished_per_project: queue.max_unfinished_per_project,
+                    },
+                    lend_to: queue.lend_to.clone(),
+                    profiles: profile_queues(&waiting, now),
+                    buses: rows,
+                    head: waiting.first().and_then(|p| p.reason.clone()),
+                }
+            })
+            .collect()
+    }
+}
+
 impl QueueResponse {
     pub fn build(
         config: &DepotConfig,
@@ -322,23 +413,7 @@ impl QueueResponse {
     ) -> Self {
         let mut queued: Vec<&PassengerStatus> = queued.iter().collect();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
-        let mut profiles: Vec<ProfileQueue> = Vec::new();
-        for passenger in &queued {
-            let name = passenger.request.profile.as_deref().unwrap_or("custom");
-            let waited = now.saturating_sub(passenger.trip.created_at_ms);
-            match profiles.iter_mut().find(|p| p.profile == name) {
-                Some(p) => {
-                    p.queued += 1;
-                    p.oldest_wait_ms = p.oldest_wait_ms.max(waited);
-                }
-                None => profiles.push(ProfileQueue {
-                    profile: name.to_string(),
-                    queued: 1,
-                    oldest_wait_ms: waited,
-                }),
-            }
-        }
-        profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+        let profiles = profile_queues(&queued, now);
         let mut cache_chains: Vec<CacheChain> = Vec::new();
         for passenger in &queued {
             let Some(key) = &passenger.request.cache_key else {

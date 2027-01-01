@@ -440,7 +440,7 @@ pub fn build(
             states: fleet.queue.clone(),
             profiles: queue.profiles.clone(),
             cache_chains: queue.cache_chains.clone(),
-            queues: Vec::new(),
+            queues: queue.queues.clone(),
         },
         waits: WaitReport {
             queue_wait_ms_hour: fleet.queue_wait_spread_hour,

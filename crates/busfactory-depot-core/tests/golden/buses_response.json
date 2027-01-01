@@ -14,7 +14,13 @@
         "memory_bytes": 68719476736
       },
       "reserved": null,
-      "observed_at_ms": 4000
+      "observed_at_ms": 4000,
+      "queues": [
+        "default"
+      ],
+      "lent_to": [
+        "bench"
+      ]
     }
   ],
   "observed_at_ms": 4000,
