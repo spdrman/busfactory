@@ -1233,7 +1233,7 @@ impl DepotConfig {
                 }
             }
         }
-        if !self.queues.is_empty() && queues.get("default").map_or(true, |q| q.buses.is_empty()) {
+        if !self.queues.is_empty() && queues.get("default").is_none_or(|q| q.buses.is_empty()) {
             return Err(invalid(
                 "queues.default.buses names no bus: every bus is in another queue, so leave one out of them or list it under [queues.default]"
                     .into(),
