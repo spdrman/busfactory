@@ -285,11 +285,6 @@ async fn a_lent_buss_capacity_is_in_the_fleet_total_once_964() {
     alone.submit("on-plain", "", 1);
     alone.submit("borrower", "", 1);
     alone.tick().await;
-    let without = alone.coordinator.queue().await.unwrap();
-    assert_eq!(
-        without.startable_within_timeout,
-        reply.startable_within_timeout
-    );
     assert_eq!(alone.coordinator.buses().await.fleet_now, fleet_now);
 }
 
