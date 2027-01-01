@@ -200,7 +200,7 @@ fn accepted_boardings_never_move_the_start_later_and_the_head_fits_at_it_979() {
         }
         let at_start: Vec<Holder> = holders
             .iter()
-            .filter(|h| h.hard_end.map_or(true, |e| e > first.at))
+            .filter(|h| h.hard_end.is_none_or(|e| e > first.at))
             .cloned()
             .collect();
         for d in 0..2 {
