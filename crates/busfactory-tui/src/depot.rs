@@ -1116,8 +1116,10 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
+    let has_repo = list.iter().any(|j| j.git_repo.is_some());
     let (dur_w, bus_w, res_w, state_w, repo_w) = match width {
         140.. => (6, 12, 12, 17, 20),
+        100.. if has_repo => (6, 12, 0, 17, 12),
         100.. => (6, 12, 12, 17, 0),
         70.. => (6, 12, 0, 17, 0),
         _ => (0, 7, 0, 15, 0),
@@ -1283,7 +1285,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         let repo = clean(j.git_repo.as_deref().unwrap_or(""), 32);
         let mut command = clean(&argv, 200);
         let wait = j.wait_reason();
-        if let (true, Some(reason)) = (res_w > 0, &wait) {
+        if let (true, Some(reason)) = (width >= 100, &wait) {
             command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
         }
         let queue = j
@@ -1311,7 +1313,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
             last.text = full_command;
-            if let (true, Some(reason)) = (res_w > 0, &wait) {
+            if let (true, Some(reason)) = (width >= 100, &wait) {
                 last.text = format!("{}\nreason: {}", last.text, clean(reason, 300));
             }
         }
@@ -1341,10 +1343,14 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             |t| format!("{} ago", ago(now.saturating_sub(t))),
         )
     };
+    let repo = j
+        .git_repo
+        .as_deref()
+        .map_or_else(String::new, |r| format!(", repo {}", clean(r, 32)));
     body.line(
         buf,
         &format!(
-            "{} created {}, started {}, finished {}",
+            "{} created {}, started {}, finished {}{repo}",
             short_id(j.id),
             since(Some(j.created_at_ms)),
             since(j.trip.started_at_ms),
