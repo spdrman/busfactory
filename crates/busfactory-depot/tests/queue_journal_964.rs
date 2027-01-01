@@ -124,7 +124,7 @@ fn a_journal_from_the_previous_build_opens_migrates_and_lists_964() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 101);
+    assert_eq!(version, 102);
     assert_eq!(rig.queue_of(FINISHED), "default");
     assert_eq!(rig.queue_of(PLAIN), "default");
     assert_eq!(rig.status(PLAIN)["state"], "queued");
@@ -165,7 +165,18 @@ fn the_runbook_way_down_then_up_again_resolves_the_unfinished_once_more_966() {
         .split("```")
         .next()
         .unwrap();
+    let above = runbook
+        .split("From 102")
+        .nth(1)
+        .expect("RUNBOOK has a From 102 block")
+        .split("```sql")
+        .nth(1)
+        .expect("the From 102 block has its statements")
+        .split("```")
+        .next()
+        .unwrap();
     let db = Connection::open(journal(dir.path())).unwrap();
+    db.execute_batch(above).unwrap();
     db.execute_batch(block).unwrap();
     let version: u32 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))

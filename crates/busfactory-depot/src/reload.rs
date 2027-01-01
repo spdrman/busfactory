@@ -151,6 +151,13 @@ impl DepotClient for ReloadingClient {
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
         through!(self, fleet_status())
     }
+    async fn series(
+        &self,
+        window: &str,
+        queue: Option<&str>,
+    ) -> Result<busfactory_depot_core::api::SeriesResponse, DepotError> {
+        through!(self, series(window, queue))
+    }
     async fn seat_reservations(
         &self,
         days: u32,
