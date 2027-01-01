@@ -64,6 +64,10 @@ pub(super) struct Leg {
     pub gone: bool,
     pub current: bool,
     pub reason: Option<String>,
+    pub cpu_nano: u64,
+    pub memory_bytes: u64,
+    pub peak_bytes: Option<u64>,
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -356,6 +360,10 @@ impl Coordinator {
                         gone: r.get(8)?,
                         current: r.get(9)?,
                         reason: r.get(10)?,
+                        cpu_nano: ms(r.get(11)?),
+                        memory_bytes: ms(r.get(12)?),
+                        peak_bytes: r.get::<_, Option<i64>>(13)?.map(ms),
+                        group: r.get(14)?,
                     })
                 })
                 .map_err(internal)?;
