@@ -8,7 +8,7 @@ version=${2:-${BUSFACTORY_RC:-}}
 threshold=15
 interval=${BUSFACTORY_MAC_WATCH_SECONDS-60}
 roots=${BUSFACTORY_MAC_WRITE_ROOTS-${HOME:-/nonexistent}/workspace/wip:/tmp:/private/tmp}
-lock=${TMPDIR:-/tmp}/busfactory-macos-client.lock
+lock=${BUSFACTORY_MAC_LOCK-/tmp/busfactory-macos-client.lock}
 pid=
 building=
 holding=
@@ -85,7 +85,10 @@ cleanup() {
 acquire_lock() {
   if ! mkdir "$lock" 2>/dev/null; then
     owner=$(cat "$lock/pid" 2>/dev/null || true)
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    if [ -z "$owner" ]; then
+      fail 6 "another build holds $lock and has not written its pid yet; if no build is running, remove that directory"
+    fi
+    if kill -0 "$owner" 2>/dev/null; then
       fail 6 "another build holds $lock (pid $owner); wait for it to finish"
     fi
     rm -f "$lock/pid"
@@ -117,13 +120,20 @@ cd "$(dirname "$0")/.."
 
 target=${CARGO_TARGET_DIR:-$out/target}
 cargo_home=${CARGO_HOME:-$out/cargo-home}
-for path in "$out" "$target" "$cargo_home"; do
+if [ -n "${CARGO_HOME:-}" ] && ! under_roots "$CARGO_HOME"; then
+  fail 2 "CARGO_HOME=$CARGO_HOME is not under one of $roots; unset it and the script uses $out/cargo-home"
+fi
+for path in "$out" "$target" "$cargo_home" "$lock"; do
   under_roots "$path" || fail 2 "$path is not under one of $roots; I write nowhere else"
 done
 export CARGO_TARGET_DIR=$target CARGO_HOME=$cargo_home
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null 2>&1; then
   fail 7 "v$version already exists as a tag; use the next release candidate"
+fi
+remote=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags origin "refs/tags/v$version" 2>/dev/null || true)
+if [ -n "$remote" ]; then
+  fail 7 "v$version is already tagged on origin; use the next release candidate"
 fi
 
 trap cleanup EXIT
@@ -144,6 +154,8 @@ commit=$(git rev-parse --short=12 HEAD)
 [ -n "$commit" ] || fail 2 "git did not give a commit to stamp"
 export BUSFACTORY_COMMIT=$commit BUSFACTORY_TAG=v$version
 
+export TMPDIR=$out/tmp
+mkdir -p "$TMPDIR"
 started=$(date +%s)
 lowest=$free
 set -m
