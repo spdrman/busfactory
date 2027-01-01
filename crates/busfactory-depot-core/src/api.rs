@@ -4,8 +4,6 @@
 //! |---|---|---|
 //! | `GET /v1/health` | | [`HealthResponse`] |
 //! | `PUT /v1/luggage/{digest}` | manifest and tar.zst | [`StageResponse`] |
-//! | `POST /v1/luggage/{digest}` | manifest | [`LuggageNeeds`] |
-//! | `PUT /v1/luggage/objects` | records of sha256, length and zstd frame | `{"stored": n}` |
 //! | `HEAD /v1/luggage/{digest}` | | 200 or 404 |
 //! | `POST /v1/passengers` | [`crate::PassengerRequest`] | [`SubmitResponse`] |
 //! | `GET /v1/passengers` | [`ListQuery`] as query | [`ListPage`] |

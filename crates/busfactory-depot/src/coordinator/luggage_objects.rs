@@ -7,7 +7,7 @@ use busfactory_depot_core::luggage::{
 };
 use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{lock, luggage_known, Coordinator};
 use crate::store::{int, internal};
@@ -54,42 +54,49 @@ impl Coordinator {
             ));
         }
         manifest.check(&limits)?;
-        let json = serde_json::to_vec(manifest).map_err(internal)?;
         let files = distinct_files(manifest);
         let now = int(self.clock.now_ms());
-        let mut db = lock(&self.db);
-        if luggage_known(&db, digest)? {
-            db.execute(
-                "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
-                params![digest, now],
-            )
-            .map_err(internal)?;
-            return Ok(LuggageNeeds {
-                missing: Vec::new(),
-                staged: Some(StageResponse {
-                    digest: digest.to_string(),
-                    already_present: true,
-                }),
-            });
-        }
+        let present = |known: bool| LuggageNeeds {
+            missing: Vec::new(),
+            staged: Some(StageResponse {
+                digest: digest.to_string(),
+                already_present: known,
+            }),
+        };
         let mut missing = Vec::new();
         {
-            let mut known = db
-                .prepare("SELECT size FROM luggage_objects WHERE sha256 = ?1")
+            let reader = self.readers.get()?;
+            if luggage_known(&reader, digest)? {
+                drop(reader);
+                lock(&self.db)
+                    .execute(
+                        "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
+                        params![digest, now],
+                    )
+                    .map_err(internal)?;
+                return Ok(present(true));
+            }
+            let mut stored = reader
+                .prepare("SELECT size, bytes FROM luggage_objects WHERE sha256 = ?1")
                 .map_err(internal)?;
             for (sha256, size) in &files {
-                match known.query_row([sha256], |r| r.get::<_, i64>(0)) {
-                    Ok(stored) if stored == int(*size) => {}
-                    Ok(_) => {
+                let row = stored
+                    .query_row([sha256], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                    .optional()
+                    .map_err(internal)?;
+                let intact = match row {
+                    Some((stored_size, _)) if stored_size != int(*size) => {
                         return Err(DepotError::new(
                             ErrorCode::LuggageInvalid,
                             format!("the stored object {sha256} is not the size in the manifest"),
                         ))
                     }
-                    Err(rusqlite::Error::QueryReturnedNoRows) => {
-                        missing.push((*sha256).to_string())
-                    }
-                    Err(e) => return Err(internal(e)),
+                    Some((_, bytes)) => std::fs::metadata(self.object_path(sha256))
+                        .is_ok_and(|file| file.len() == u64::try_from(bytes).unwrap_or(0)),
+                    None => false,
+                };
+                if !intact {
+                    missing.push((*sha256).to_string());
                 }
             }
         }
@@ -99,12 +106,28 @@ impl Coordinator {
                 staged: None,
             });
         }
+        let json = serde_json::to_vec(manifest).map_err(internal)?;
         let dir = self.config().server.blob_dir().join("luggage");
         std::fs::write(dir.join(format!("{digest}.json")), &json).map_err(io)?;
+        let mut db = lock(&self.db);
+        if luggage_known(&db, digest)? {
+            return Ok(present(true));
+        }
         let tx = db.transaction().map_err(internal)?;
+        let refs: Vec<u8> = files
+            .keys()
+            .flat_map(|sha256| {
+                (0..32).map(|at| u8::from_str_radix(&sha256[at * 2..at * 2 + 2], 16).unwrap_or(0))
+            })
+            .collect();
         tx.execute(
             "INSERT INTO luggage (digest, bytes, created_ms) VALUES (?1, ?2, ?3)",
             params![digest, int(json.len() as u64), now],
+        )
+        .map_err(internal)?;
+        tx.execute(
+            "INSERT INTO luggage_object_refs (digest, shas) VALUES (?1, ?2)",
+            params![digest, refs],
         )
         .map_err(internal)?;
         {
@@ -114,36 +137,63 @@ impl Coordinator {
                 )
                 .map_err(internal)?;
             for sha256 in files.keys() {
-                hold.execute(params![sha256, now]).map_err(internal)?;
+                if hold.execute(params![sha256, now]).map_err(internal)? == 0 {
+                    return Ok(LuggageNeeds {
+                        missing: vec![(*sha256).to_string()],
+                        staged: None,
+                    });
+                }
             }
         }
         tx.commit().map_err(internal)?;
-        Ok(LuggageNeeds {
-            missing,
-            staged: Some(StageResponse {
-                digest: digest.to_string(),
-                already_present: false,
-            }),
-        })
+        Ok(present(false))
     }
 
-    pub fn store_object(&self, sha256: &str, frame: &Path) -> Result<(), DepotError> {
+    pub fn verify_object(&self, sha256: &str, frame: &Path) -> Result<u64, DepotError> {
         let max = parse_bytes(&self.config().limits.max_luggage)?;
-        let size = verify(std::fs::File::open(frame).map_err(io)?, sha256, max)?;
-        let bytes = std::fs::metadata(frame).map_err(io)?.len();
-        let target = self.object_path(sha256);
-        let db = lock(&self.db);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(io)?;
+        verify(std::fs::File::open(frame).map_err(io)?, sha256, max)
+    }
+
+    pub fn store_objects(&self, batch: &[(String, PathBuf, u64)]) -> Result<(), DepotError> {
+        let now = int(self.clock.now_ms());
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for (sha256, frame, size) in batch {
+            let target = self.object_path(sha256);
+            let bytes = std::fs::metadata(frame).map_err(io)?.len();
+            let stored: Option<i64> = tx
+                .query_row(
+                    "SELECT bytes FROM luggage_objects WHERE sha256 = ?1",
+                    [sha256],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            let intact = stored.is_some_and(|held| {
+                std::fs::metadata(&target)
+                    .is_ok_and(|file| file.len() == u64::try_from(held).unwrap_or(0))
+            });
+            if intact {
+                let _ = std::fs::remove_file(frame);
+                tx.execute(
+                    "UPDATE luggage_objects SET touched_ms = ?2 WHERE sha256 = ?1",
+                    params![sha256, now],
+                )
+                .map_err(internal)?;
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(io)?;
+            }
+            std::fs::rename(frame, &target).map_err(io)?;
+            tx.execute(
+                "INSERT INTO luggage_objects (sha256, size, bytes, refs, touched_ms) VALUES (?1, ?2, ?3, 0, ?4)
+                 ON CONFLICT (sha256) DO UPDATE SET size = excluded.size, bytes = excluded.bytes, touched_ms = excluded.touched_ms",
+                params![sha256, int(*size), int(bytes), now],
+            )
+            .map_err(internal)?;
         }
-        std::fs::rename(frame, &target).map_err(io)?;
-        db.execute(
-            "INSERT INTO luggage_objects (sha256, size, bytes, refs, touched_ms) VALUES (?1, ?2, ?3, 0, ?4)
-             ON CONFLICT (sha256) DO UPDATE SET touched_ms = excluded.touched_ms",
-            params![sha256, int(size), int(bytes), int(self.clock.now_ms())],
-        )
-        .map_err(internal)?;
-        Ok(())
+        tx.commit().map_err(internal)
     }
 
     pub fn luggage_segments(&self, digest: &str) -> Result<Vec<Segment>, DepotError> {
@@ -178,37 +228,23 @@ impl Coordinator {
         })
     }
 
-    pub(super) fn object_bytes(&self, db: &Connection) -> Result<u64, DepotError> {
-        db.query_row(
-            "SELECT COALESCE(SUM(bytes), 0) FROM luggage_objects",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .map(|bytes| u64::try_from(bytes).unwrap_or(0))
-        .map_err(internal)
-    }
-
-    pub(super) fn exclusive_object_bytes(&self, db: &Connection, digest: &str) -> u64 {
-        let Some(manifest) = self.held_manifest(digest) else {
-            return 0;
-        };
-        let Ok(mut alone) =
-            db.prepare("SELECT bytes FROM luggage_objects WHERE sha256 = ?1 AND refs <= 1")
-        else {
-            return 0;
-        };
-        distinct_files(&manifest)
-            .keys()
-            .filter_map(|sha256| alone.query_row([sha256], |r| r.get::<_, i64>(0)).ok())
-            .map(|bytes| u64::try_from(bytes).unwrap_or(0))
-            .sum()
+    pub(super) fn held_refs(&self, db: &Connection, digest: &str) -> Vec<String> {
+        let blob: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT shas FROM luggage_object_refs WHERE digest = ?1",
+                [digest],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        blob.unwrap_or_default()
+            .chunks_exact(32)
+            .map(|sha| sha.iter().map(|b| format!("{b:02x}")).collect())
+            .collect()
     }
 
     pub(super) fn release_objects(&self, db: &Connection, digest: &str) -> Result<(), DepotError> {
-        let Some(manifest) = self.held_manifest(digest) else {
-            tracing::warn!(%digest, "the manifest of this luggage cannot be read, so its files stay counted");
-            return Ok(());
-        };
+        let shas = self.held_refs(db, digest);
         let tx = db.unchecked_transaction().map_err(internal)?;
         let mut gone = Vec::new();
         {
@@ -220,18 +256,22 @@ impl Coordinator {
             let mut unnamed = tx
                 .prepare("SELECT refs = 0 FROM luggage_objects WHERE sha256 = ?1")
                 .map_err(internal)?;
-            for sha256 in distinct_files(&manifest).keys() {
+            for sha256 in &shas {
                 release.execute([sha256]).map_err(internal)?;
                 if unnamed
                     .query_row([sha256], |r| r.get::<_, bool>(0))
                     .unwrap_or(false)
                 {
-                    gone.push((*sha256).to_string());
+                    gone.push(sha256.clone());
                 }
             }
         }
-        self.drop_objects(&tx, &gone)?;
-        tx.commit().map_err(internal)
+        tx.execute(
+            "DELETE FROM luggage_object_refs WHERE digest = ?1",
+            [digest],
+        )
+        .map_err(internal)?;
+        self.free_objects(tx, &gone)
     }
 
     pub(super) fn sweep_unnamed_objects(
@@ -247,29 +287,22 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<_, _>>()
             .map_err(internal)?;
-        self.drop_objects(&tx, &gone)?;
-        tx.commit().map_err(internal)
+        self.free_objects(tx, &gone)
     }
 
-    fn drop_objects(&self, db: &Connection, gone: &[String]) -> Result<(), DepotError> {
+    fn free_objects(&self, tx: Transaction<'_>, gone: &[String]) -> Result<(), DepotError> {
         for sha256 in gone {
-            db.execute("DELETE FROM luggage_objects WHERE sha256 = ?1", [sha256])
+            tx.execute("DELETE FROM luggage_objects WHERE sha256 = ?1", [sha256])
                 .map_err(internal)?;
-            match std::fs::remove_file(self.object_path(sha256)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-                _ => {}
+        }
+        tx.commit().map_err(internal)?;
+        for sha256 in gone {
+            if let Err(e) = std::fs::remove_file(self.object_path(sha256)) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(%sha256, error = %e, "a freed object file could not be removed");
+                }
             }
         }
         Ok(())
-    }
-
-    fn held_manifest(&self, digest: &str) -> Option<LuggageManifest> {
-        let json = self
-            .config()
-            .server
-            .blob_dir()
-            .join("luggage")
-            .join(format!("{digest}.json"));
-        serde_json::from_slice(&std::fs::read(json).ok()?).ok()
     }
 }

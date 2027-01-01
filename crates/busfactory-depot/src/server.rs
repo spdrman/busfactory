@@ -867,6 +867,7 @@ impl Api {
         let mut carry = Vec::new();
         let mut current: Option<(String, u64, tokio::fs::File, TempFile)> = None;
         let (mut received, mut stored) = (0u64, 0u64);
+        let mut verified: Vec<(String, TempFile, u64)> = Vec::new();
         while let Some(frame) = tokio::time::timeout(IDLE, body.frame())
             .await
             .map_err(|_| bad("the upload stalled"))?
@@ -919,8 +920,14 @@ impl Api {
                     file.sync_all().await.map_err(io)?;
                     if let Some((sha256, _, _, temp)) = current.take() {
                         let coordinator = self.coordinator.clone();
-                        blocking(move || coordinator.store_object(&sha256, &temp.0)).await?;
-                        stored += 1;
+                        let path = temp.0.clone();
+                        let named = sha256.clone();
+                        let size =
+                            blocking(move || coordinator.verify_object(&named, &path)).await?;
+                        verified.push((sha256, temp, size));
+                        if verified.len() >= 512 {
+                            stored += self.store_verified(&mut verified).await?;
+                        }
                     }
                 }
             }
@@ -931,7 +938,23 @@ impl Api {
                 "the upload ended inside an object",
             ));
         }
+        stored += self.store_verified(&mut verified).await?;
         ok(&serde_json::json!({ "stored": stored }))
+    }
+
+    async fn store_verified(
+        &self,
+        verified: &mut Vec<(String, TempFile, u64)>,
+    ) -> Result<u64, DepotError> {
+        let batch: Vec<(String, std::path::PathBuf, u64)> = verified
+            .iter()
+            .map(|(sha256, temp, size)| (sha256.clone(), temp.0.clone(), *size))
+            .collect();
+        let count = batch.len() as u64;
+        let coordinator = self.coordinator.clone();
+        blocking(move || coordinator.store_objects(&batch)).await?;
+        verified.clear();
+        Ok(count)
     }
 
     async fn archive(&self, path: std::path::PathBuf) -> Result<Reply, DepotError> {

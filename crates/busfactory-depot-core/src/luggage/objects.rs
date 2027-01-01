@@ -5,15 +5,13 @@ use sha2::{Digest, Sha256};
 use super::{invalid, EntryKind, LuggageManifest};
 use crate::error::DepotError;
 
-const WINDOW_LOG_MAX: u32 = 23;
-const BLOCK: usize = 512;
-
 pub enum Segment {
     Inline(Vec<u8>),
     Object { sha256: String, len: u64 },
 }
 
 pub fn verify(frame: impl Read, sha256: &str, max_bytes: u64) -> Result<u64, DepotError> {
+    const WINDOW_LOG_MAX: u32 = 23;
     let corrupt = |e: io::Error| invalid(format!("the object {sha256} cannot be read: {e}"));
     let mut decoder = zstd::Decoder::new(frame).map_err(corrupt)?.single_frame();
     decoder.window_log_max(WINDOW_LOG_MAX).map_err(corrupt)?;
@@ -52,6 +50,7 @@ pub fn plan(
     manifest: &LuggageManifest,
     mut stored_len: impl FnMut(&str) -> Result<u64, DepotError>,
 ) -> Result<Vec<Segment>, DepotError> {
+    const BLOCK: usize = 512;
     let out = |e: io::Error| invalid(format!("making the archive: {e}"));
     let mut compressor = zstd::bulk::Compressor::new(1).map_err(out)?;
     let mut tar = tar::Builder::new(Vec::new());

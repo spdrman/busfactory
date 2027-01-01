@@ -408,3 +408,38 @@ async fn a_hundred_similar_snapshots_measured_1025() {
     assert!(split_disk * 5 < whole_disk);
     assert!(split_up * 5 < whole_up);
 }
+
+#[tokio::test]
+async fn an_archive_of_six_thousand_entries_is_assembled_in_measured_time_1025() {
+    let rig = rig_with(|_, _| {}).await;
+    let tree = rig.dir.path().join("average");
+    std::fs::create_dir_all(&tree).unwrap();
+    for n in 0..6100u64 {
+        let dir = tree.join(format!("d{}", n % 40));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("f{n}")), noise(900, n)).unwrap();
+    }
+    let (manifest, archive) = packed(&rig, &tree);
+    rig.client().stage(&manifest, &archive).await.unwrap();
+    let mut wanted = request("average", &[]);
+    wanted.luggage = Some(manifest.digest());
+    let trip = rig.start(wanted).await;
+
+    let started = std::time::Instant::now();
+    let answer = rig
+        .http
+        .get(format!("{}/luggage/archive", trip.base))
+        .bearer_auth(&trip.token)
+        .header("depot-protocol", "3")
+        .send()
+        .await
+        .unwrap();
+    let body = answer.bytes().await.unwrap();
+    let seconds = started.elapsed().as_secs_f64();
+
+    println!(
+        "1025 archive of 6100 entries: {seconds:.4} s, {} bytes",
+        body.len()
+    );
+    assert!(seconds < 5.0);
+}

@@ -118,12 +118,6 @@ async fn start(rig: &Rig, key: &str, luggage: &str) -> Trip {
     rig.start(wanted).await
 }
 
-async fn done(rig: &Rig, trip: &Trip) {
-    let report = trip.exited(rig, 0);
-    rig.report(trip, &report).await;
-    rig.finish(trip, 0).await;
-}
-
 fn odd_tree(root: &Path) {
     std::fs::create_dir_all(root.join("b")).unwrap();
     std::fs::write(root.join("a.txt"), b"same content").unwrap();
@@ -334,7 +328,7 @@ async fn two_luggage_sharing_a_new_file_commit_at_once_and_a_running_one_keeps_i
     ra.unwrap();
     rb.unwrap();
     assert_eq!(objects(&rig), 3);
-    let running = start(&rig, "keep", &mb.digest()).await;
+    start(&rig, "keep", &mb.digest()).await;
     rig.clock.advance(8 * DAY_MS);
     rig.tick().await;
     assert!(rig.coordinator.has_luggage(&mb.digest()).unwrap());

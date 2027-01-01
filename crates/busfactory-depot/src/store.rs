@@ -318,7 +318,11 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             refs INTEGER NOT NULL DEFAULT 0,
             touched_ms INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;",
+        CREATE INDEX IF NOT EXISTS luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;
+        CREATE TABLE IF NOT EXISTS luggage_object_refs (
+            digest TEXT PRIMARY KEY,
+            shas BLOB NOT NULL
+        );",
     )
     .map_err(internal)?;
     db.execute(

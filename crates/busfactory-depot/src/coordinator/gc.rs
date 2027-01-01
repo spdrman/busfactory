@@ -97,16 +97,22 @@ impl Coordinator {
             .stored_results(&db, now)?
             .into_iter()
             .partition(|r| r.over_ms.is_some_and(|at| at < expiry));
-        let (mut doomed_luggage, luggage): (Vec<_>, Vec<_>) =
-            stored_luggage(&db, config.server.blob_dir(), expiry)?
-                .into_iter()
-                .partition(|l| !l.in_use && l.used_ms < expiry);
+        let (mut doomed_luggage, luggage): (Vec<_>, Vec<_>) = stored_luggage(&db, expiry)?
+            .into_iter()
+            .partition(|l| !l.in_use && l.used_ms < expiry);
         let mut doomed_results: Vec<(StoredResult, i64)> = expired_results
             .into_iter()
             .map(|r| (r, PURGED_BY_AGE))
             .collect();
 
-        let objects_held = self.object_bytes(&db)?;
+        let objects_held = db
+            .query_row(
+                "SELECT COALESCE(SUM(bytes), 0) FROM luggage_objects",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(unsigned)
+            .map_err(internal)?;
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
             + luggage.iter().map(|l| l.bytes).sum::<u64>()
             + objects_held;
@@ -129,8 +135,19 @@ impl Coordinator {
                 && !item.in_use
                 && item.used_ms + MIN_LUGGAGE_IDLE_MS <= now
             {
-                let alone = if item.deduped {
-                    self.exclusive_object_bytes(&db, &item.digest)
+                let alone: u64 = if item.deduped {
+                    self.held_refs(&db, &item.digest)
+                        .iter()
+                        .filter_map(|sha256| {
+                            db.query_row(
+                                "SELECT bytes FROM luggage_objects WHERE sha256 = ?1 AND refs <= 1",
+                                [sha256],
+                                |r| r.get::<_, i64>(0),
+                            )
+                            .ok()
+                        })
+                        .map(unsigned)
+                        .sum()
                 } else {
                     0
                 };
@@ -285,11 +302,7 @@ impl Coordinator {
     }
 }
 
-fn stored_luggage(
-    db: &Connection,
-    blobs: &std::path::Path,
-    expiry: u64,
-) -> Result<Vec<StoredLuggage>, DepotError> {
+fn stored_luggage(db: &Connection, expiry: u64) -> Result<Vec<StoredLuggage>, DepotError> {
     let mut statement = db
         .prepare(
             "WITH recent AS (
@@ -307,7 +320,8 @@ fn stored_luggage(
                  FROM uses WHERE digest IS NOT NULL GROUP BY digest
              )
              SELECT s.digest, s.bytes, MAX(s.created_ms, COALESCE(last.used_ms, 0)) AS last_ms,
-                    COALESCE(last.unfinished, 0)
+                    COALESCE(last.unfinished, 0),
+                    EXISTS (SELECT 1 FROM luggage_object_refs x WHERE x.digest = s.digest)
              FROM luggage s LEFT JOIN last ON last.digest = s.digest
              ORDER BY last_ms, s.digest",
         )
@@ -319,10 +333,7 @@ fn stored_luggage(
                 bytes: unsigned(r.get(1)?),
                 used_ms: unsigned(r.get(2)?),
                 in_use: r.get(3)?,
-                deduped: !blobs
-                    .join("luggage")
-                    .join(format!("{}.tar.zst", r.get::<_, String>(0)?))
-                    .exists(),
+                deduped: r.get(4)?,
             })
         })
         .map_err(internal)?;
