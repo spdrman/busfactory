@@ -158,17 +158,6 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE passengers ADD COLUMN expected_run_ms INTEGER;
     ALTER TABLE passengers ADD COLUMN submit_group TEXT;
 ",
-    "
-    ALTER TABLE luggage ADD COLUMN deduped INTEGER NOT NULL DEFAULT 0;
-    CREATE TABLE luggage_objects (
-        sha256 TEXT PRIMARY KEY,
-        size INTEGER NOT NULL,
-        bytes INTEGER NOT NULL,
-        refs INTEGER NOT NULL DEFAULT 0,
-        touched_ms INTEGER NOT NULL
-    );
-    CREATE INDEX luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;
-",
 ];
 
 /// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
@@ -321,6 +310,17 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
     }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS luggage_objects (
+            sha256 TEXT PRIMARY KEY,
+            size INTEGER NOT NULL,
+            bytes INTEGER NOT NULL,
+            refs INTEGER NOT NULL DEFAULT 0,
+            touched_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;",
+    )
+    .map_err(internal)?;
     db.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
         [fleet],
@@ -1393,7 +1393,7 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_of_thirteen_thousand_passengers_migrates_to_103_in_seconds_966() {
+    fn a_journal_of_thirteen_thousand_passengers_migrates_to_102_in_seconds_966() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal.sqlite");
         {
@@ -1426,7 +1426,7 @@ mod tests {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 103);
+        assert_eq!(version, 102);
         let defaulted: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM passengers WHERE queue = 'default'",

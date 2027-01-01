@@ -103,7 +103,7 @@ impl Coordinator {
         std::fs::write(dir.join(format!("{digest}.json")), &json).map_err(io)?;
         let tx = db.transaction().map_err(internal)?;
         tx.execute(
-            "INSERT INTO luggage (digest, bytes, created_ms, deduped) VALUES (?1, ?2, ?3, 1)",
+            "INSERT INTO luggage (digest, bytes, created_ms) VALUES (?1, ?2, ?3)",
             params![digest, int(json.len() as u64), now],
         )
         .map_err(internal)?;
