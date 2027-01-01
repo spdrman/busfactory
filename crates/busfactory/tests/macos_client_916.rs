@@ -134,7 +134,7 @@ fn gone(pid: u32) -> bool {
     }
 }
 
-const TREE: &str = "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n";
+const TREE: &str = "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' >/dev/null 2>&1 &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n";
 
 #[test]
 fn the_script_exists_and_is_executable_916() {
@@ -277,7 +277,7 @@ fn low_memory_stops_cargo_and_everything_below_it_916() {
 #[test]
 fn low_memory_kills_what_ignores_the_first_signal_916() {
     let bench = Bench::new(
-        "echo \"cargo $*\" >> {LOG}\nsh -c 'trap \"\" TERM; echo $$ > {GRAND}; while :; do sleep 1; done' &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n",
+        "echo \"cargo $*\" >> {LOG}\nsh -c 'trap \"\" TERM; echo $$ > {GRAND}; while :; do sleep 1; done' >/dev/null 2>&1 &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n",
     );
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(4), "{}", said(&out));
@@ -290,7 +290,7 @@ fn low_memory_kills_what_ignores_the_first_signal_916() {
 #[test]
 fn a_terminated_script_takes_the_whole_build_and_its_lock_with_it_916() {
     let bench = Bench::new(
-        "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' &\nwait\n",
+        "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' >/dev/null 2>&1 &\nwait\n",
     );
     let out_dir = bench.path("out");
     let mut child = bench
