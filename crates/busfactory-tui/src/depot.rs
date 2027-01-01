@@ -98,6 +98,7 @@ pub enum Column {
     #[default]
     Passenger,
     State,
+    Queue,
     Duration,
     Bus,
     Resources,
@@ -105,9 +106,10 @@ pub enum Column {
 }
 
 impl Column {
-    pub const ALL: [Column; 6] = [
+    pub const ALL: [Column; 7] = [
         Self::Passenger,
         Self::State,
+        Self::Queue,
         Self::Duration,
         Self::Bus,
         Self::Resources,
@@ -118,6 +120,7 @@ impl Column {
         match self {
             Self::Passenger => "passenger",
             Self::State => "state",
+            Self::Queue => "queue",
             Self::Duration => "dur",
             Self::Bus => "bus",
             Self::Resources => "cpu/memory",
@@ -384,6 +387,12 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
+                Column::Queue => match (a.queue_number(), b.queue_number()) {
+                    (Some(x), Some(y)) => directed(x.cmp(&y)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                },
                 Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
@@ -643,12 +652,13 @@ pub(crate) fn state_colour(s: PassengerState, th: &Theme) -> Color {
         | PassengerState::TimedOut
         | PassengerState::InfrastructureFailed
         | PassengerState::Unschedulable => th.error,
-        PassengerState::PendingCapacity
-        | PassengerState::CancelRequested
-        | PassengerState::OutcomeUnknown => th.warn,
-        PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.swarm,
+        PassengerState::CancelRequested | PassengerState::OutcomeUnknown => th.warn,
+        PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.going,
         PassengerState::Cancelled => th.dim_text,
-        PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted => th.fg,
+        PassengerState::Staging
+        | PassengerState::Queued
+        | PassengerState::Submitted
+        | PassengerState::PendingCapacity => th.waiting,
     }
 }
 
@@ -1107,16 +1117,27 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         70.. => (6, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
+    let longest_number = list
+        .iter()
+        .filter_map(|j| j.queue_number())
+        .map(|n| n.to_string().len())
+        .max();
+    let queue_w: u16 = match (width, longest_number) {
+        (100.., _) => 10,
+        (70.., Some(longest)) => longest.clamp(5, 7) as u16,
+        _ => 0,
+    };
     let widths = [
         (Column::Passenger, 10),
         (Column::State, state_w),
+        (Column::Queue, queue_w),
         (Column::Duration, dur_w),
         (Column::Bus, bus_w),
         (Column::Resources, res_w),
         (Column::Command, 0),
     ];
     let columns =
-        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 8], styles: [Style; 8]| {
             let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
             for (column, w) in widths {
                 let at = Column::ALL.iter().position(|c| *c == column).unwrap_or(0) + 1;
@@ -1135,7 +1156,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             _ => c.heading().to_owned(),
         })
         .collect();
-    let mut styles = [dim; 7];
+    let mut styles = [dim; 8];
     for (i, c) in Column::ALL.iter().enumerate() {
         if d.sort.is_some_and(|(s, _)| s == *c) {
             styles[i + 1] = fg.add_modifier(Modifier::BOLD);
@@ -1149,7 +1170,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         buf,
         row,
         [
-            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5],
+            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5], &named[6],
         ],
         styles,
     );
@@ -1253,24 +1274,35 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         let argv = j.request.argv.join(" ");
         let full_command = clean(&argv, 4000);
         let mut command = clean(&argv, 200);
-        if res_w > 0 {
-            if let Some(reason) = &j.reason {
-                command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
-            }
+        let wait = j.wait_reason();
+        if let (true, Some(reason)) = (res_w > 0, &wait) {
+            command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
         }
-        let mut styles = [fg; 7];
+        let queue = j
+            .queue_number()
+            .map_or_else(|| "-".to_owned(), |n| n.to_string());
+        let mut styles = [fg; 8];
         styles[2] = Style::new().fg(state_colour(j.state, th));
         let before = body.cuts.len();
         columns(
             body,
             buf,
             row,
-            [mark, &id, j.state.as_str(), &ran, &bus, &res, &command],
+            [
+                mark,
+                &id,
+                j.state.as_str(),
+                &queue,
+                &ran,
+                &bus,
+                &res,
+                &command,
+            ],
             styles,
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
             last.text = full_command;
-            if let (true, Some(reason)) = (res_w > 0, &j.reason) {
+            if let (true, Some(reason)) = (res_w > 0, &wait) {
                 last.text = format!("{}\nreason: {}", last.text, clean(reason, 300));
             }
         }

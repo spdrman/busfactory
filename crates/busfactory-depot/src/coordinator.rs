@@ -105,6 +105,7 @@ pub struct Coordinator {
     stale_reads: Mutex<Vec<(String, u64)>>,
     placement_held: Mutex<Option<(u64, String)>>,
     over_ceiling: Mutex<Option<String>>,
+    state_volume: Mutex<Option<busfactory_depot_core::api::StateVolume>>,
     settled_parcel_bytes: Mutex<HashMap<String, u64>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
@@ -550,6 +551,7 @@ impl Coordinator {
             stale_reads: Mutex::default(),
             placement_held: Mutex::default(),
             over_ceiling: Mutex::default(),
+            state_volume: Mutex::default(),
             settled_parcel_bytes: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
@@ -2880,6 +2882,7 @@ impl Coordinator {
             .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
             .collect();
         status.state_over_ceiling = lock(&self.over_ceiling).clone();
+        status.state_volume = lock(&self.state_volume).clone();
         status.placement_wait = lock(&self.placement_held)
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));

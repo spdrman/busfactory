@@ -541,7 +541,19 @@ async fn answer(
                 cursor: string(name, m, "cursor")?.map(str::parse).transpose()?,
                 limit: Some(number(name, m, "limit", 1, LIST_MAX)?.unwrap_or(20) as u32),
             };
-            json!(depot.client.list(&query).await?)
+            let page = depot.client.list(&query).await?;
+            let mut reply = json!(page);
+            for (entry, passenger) in reply["passengers"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&page.passengers)
+            {
+                if let Some(number) = passenger.queue_number() {
+                    entry["queue_number"] = json!(number);
+                }
+            }
+            reply
         }
         "depot_wait" => {
             let m = arguments(name, args, &["ticket_id"], &["timeout_ms"])?;

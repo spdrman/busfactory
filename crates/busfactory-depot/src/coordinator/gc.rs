@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use busfactory_depot_core::api::StateVolume;
 use busfactory_depot_core::driver::service_name;
 use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode, TicketId};
@@ -88,7 +89,7 @@ impl Coordinator {
 
     pub(super) fn gc(&self) -> Result<Vec<String>, DepotError> {
         let config = self.config();
-        let ceiling = parse_bytes(&config.cleanup.state_dir_ceiling)?;
+        let configured_ceiling = parse_bytes(&config.cleanup.state_dir_ceiling)?;
         let now = self.clock.now_ms();
         let expiry = now.saturating_sub(u64::from(config.limits.retention_days) * DAY_MS);
         let db = lock(&self.db);
@@ -116,6 +117,31 @@ impl Coordinator {
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
             + luggage.iter().map(|l| l.bytes).sum::<u64>()
             + objects_held;
+        let limits = &config.limits;
+        let measured = |path: &std::path::Path| {
+            crate::commands::disk_figures(path).map(|(free, total)| {
+                let floor = limits
+                    .floor_bytes(total)
+                    .max((u128::from(total) * u128::from(limits.disk_floor_percent) / 100) as u64);
+                (free, total, floor)
+            })
+        };
+        let blob_volume = measured(config.server.blob_dir());
+        let ceiling = blob_volume.map_or(configured_ceiling, |(free, _, floor)| {
+            configured_ceiling.min((held + free).saturating_sub(floor))
+        });
+        let volume = [measured(&config.server.state_dir), blob_volume]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(free, _, floor)| i128::from(*free) - i128::from(*floor))
+            .map(|(free, total, floor)| StateVolume {
+                free_bytes: free,
+                total_bytes: total,
+                floor_bytes: floor,
+                ceiling_bytes: ceiling,
+                configured_ceiling_bytes: configured_ceiling,
+                below_floor: free < floor,
+            });
         let over_now = held > ceiling;
         let target = ceiling / 10 * 9;
         let started_ms = db
@@ -247,11 +273,20 @@ impl Coordinator {
                 format!("{bytes} bytes")
             }
         };
+        let floor_binds = ceiling < configured_ceiling;
         let over = (held > ceiling).then(|| {
             format!(
-                "output, parcels and luggage take {}, over cleanup.state_dir_ceiling = {}, and the cleanup {}: luggage {}, parcels and logs {}, {} of that can be freed as it ages (results past 24 hours, luggage idle for an hour), the rest is unfinished",
+                "output, parcels and luggage take {}, over {}, and the cleanup {}: luggage {}, parcels and logs {}, {} of that can be freed as it ages (results past 24 hours, luggage idle for an hour), the rest is unfinished",
                 size(held),
-                config.cleanup.state_dir_ceiling,
+                if floor_binds {
+                    format!(
+                        "the ceiling in force, {}, which the free-space floor of the state volume holds below cleanup.state_dir_ceiling = {}",
+                        size(ceiling),
+                        config.cleanup.state_dir_ceiling
+                    )
+                } else {
+                    format!("cleanup.state_dir_ceiling = {}", config.cleanup.state_dir_ceiling)
+                },
                 if in_grace {
                     "deletes no result in the first 30 minutes after a start"
                 } else {
@@ -273,6 +308,18 @@ impl Coordinator {
                 told.insert("state-ceiling-breakdown".into(), now.to_string());
             }
         }
+        if let Some(volume) = volume.as_ref().filter(|v| v.below_floor || floor_binds) {
+            let mut told = lock(&self.warned);
+            let due = told
+                .get("state-volume-floor")
+                .and_then(|at| at.parse::<u64>().ok())
+                .is_none_or(|at| now >= at + HOUR_MS);
+            if due {
+                tracing::warn!("{}", volume.describe());
+                told.insert("state-volume-floor".into(), now.to_string());
+            }
+        }
+        *lock(&self.state_volume) = volume;
         *lock(&self.over_ceiling) = over;
         Ok(names)
     }
