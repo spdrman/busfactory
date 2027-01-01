@@ -745,7 +745,7 @@ async fn act(
         Action::Cache(action) => {
             use crate::cli::CacheAction;
             match &action {
-                CacheAction::List | CacheAction::Status { .. } => {
+                CacheAction::List { .. } | CacheAction::Status { .. } => {
                     let mut reply = client.cache_status().await?;
                     if let CacheAction::Status { key } = &action {
                         reply.keys.retain(|k| &k.key == key);
@@ -759,7 +759,11 @@ async fn act(
                     if json {
                         say_json(&reply);
                     } else {
-                        for line in cache_lines(&reply) {
+                        let sort = match &action {
+                            CacheAction::List { sort } => *sort,
+                            _ => None,
+                        };
+                        for line in cache_lines(&reply, sort) {
                             say(&line);
                         }
                     }
@@ -1262,14 +1266,40 @@ pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
     )
 }
 
-pub fn cache_lines(status: &busfactory_depot_core::api::CacheStatus) -> Vec<String> {
+pub fn cache_lines(
+    status: &busfactory_depot_core::api::CacheStatus,
+    sort: Option<crate::cli::CacheSort>,
+) -> Vec<String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let mut keys: Vec<&busfactory_depot_core::api::CacheKeyInfo> = status.keys.iter().collect();
+    match sort {
+        Some(crate::cli::CacheSort::Size) => {
+            keys.sort_by_key(|k| std::cmp::Reverse(k.copies.iter().map(|c| c.bytes).sum::<u64>()))
+        }
+        Some(crate::cli::CacheSort::Age) => keys.sort_by_key(|k| k.last_used_ms),
+        None => {}
+    }
     let mut lines = Vec::new();
-    for key in &status.keys {
+    for key in keys {
         let pr = key.pr.map_or(String::new(), |pr| format!("  PR #{pr}"));
         let busy = if key.busy { "  busy" } else { "" };
+        let held = if key.copies.is_empty() {
+            "no copies".to_string()
+        } else {
+            format_bytes(key.copies.iter().map(|c| c.bytes).sum())
+        };
+        let idle_ms = now_ms.saturating_sub(key.last_used_ms);
+        let age = match idle_ms {
+            ms if ms >= 86_400_000 => format!("{}d", ms / 86_400_000),
+            ms if ms >= 3_600_000 => format!("{}h", ms / 3_600_000),
+            ms => format!("{}m", ms / 60_000),
+        };
         lines.push(format!(
-            "{}{pr}  {}  generation {}{busy}",
+            "{}{pr}  {}  {}  generation {}{busy}  {held}  used {age} ago",
             plain(&key.key),
+            plain(&key.platform),
             key.state,
             key.generation
         ));
