@@ -35,7 +35,7 @@ fn a_pin_age_at_or_above_the_queue_timeout_is_refused_naming_its_key_980() {
 #[test]
 fn a_stop_margin_below_the_report_settle_time_is_refused_naming_its_key_980() {
     let e = DepotConfig::parse(
-        "[limits]\nreport_settle_seconds = 300\n[fleet]\npin_stop_margin_seconds = 200",
+        "[limits]\nreport_settle_seconds = 300\n[fleet]\npins = true\npin_stop_margin_seconds = 200",
     )
     .unwrap_err();
     assert!(
@@ -44,7 +44,16 @@ fn a_stop_margin_below_the_report_settle_time_is_refused_naming_its_key_980() {
         e.message
     );
     DepotConfig::parse(
-        "[limits]\nreport_settle_seconds = 300\n[fleet]\npin_stop_margin_seconds = 300",
+        "[limits]\nreport_settle_seconds = 300\n[fleet]\npins = true\npin_stop_margin_seconds = 300",
+    )
+    .unwrap();
+}
+
+#[test]
+fn with_pins_off_a_long_report_settle_time_still_loads_980() {
+    DepotConfig::parse("[limits]\nreport_settle_seconds = 300").unwrap();
+    DepotConfig::parse(
+        "[limits]\nreport_settle_seconds = 300\n[fleet]\npins = false\npin_stop_margin_seconds = 200",
     )
     .unwrap();
 }

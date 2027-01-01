@@ -753,6 +753,8 @@ pub struct FleetStatus {
     pub placement_wait: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_over_ceiling: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins_off_while_waiting: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
