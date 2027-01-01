@@ -7,12 +7,13 @@ use busfactory_depot_core::clock::{Clock, FakeClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::driver::{service_name, Launch};
 use busfactory_depot_core::fake::FakeDriver;
+use busfactory_depot_core::report::{FinalReport, Termination};
 use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
 struct Fleet {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeDriver>,
     coordinator: Arc<Coordinator>,
@@ -38,8 +39,18 @@ fn fleet(config: &str, buses: &[(&str, u64)]) -> Fleet {
             },
         );
     }
+    let file = dir.path().join("config.toml");
+    let state = dir.path().join("state");
+    let image = format!("registry.local/depot-rust@sha256:{}", "a".repeat(64));
+    std::fs::write(
+        &file,
+        format!(
+            "[server]\nstate_dir = {state:?}\n{config}\n[images.rust]\nreference = \"{image}\"\n"
+        ),
+    )
+    .unwrap();
     let mut config = DepotConfig::parse(config).unwrap();
-    config.server.state_dir = dir.path().join("state");
+    config.server.state_dir = state;
     config.images.insert(
         "rust".into(),
         Image {
@@ -49,8 +60,9 @@ fn fleet(config: &str, buses: &[(&str, u64)]) -> Fleet {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    coordinator.set_config_path(Some(file));
     Fleet {
-        _dir: dir,
+        dir,
         clock,
         backend,
         coordinator,
@@ -58,6 +70,10 @@ fn fleet(config: &str, buses: &[(&str, u64)]) -> Fleet {
 }
 
 impl Fleet {
+    fn _dir_path(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
     fn submit(&self, key: &str, queue: &str, cpus: u64, seconds: u64) -> TicketId {
         let mut wanted = serde_json::json!({
             "argv": ["cargo", "test"],
@@ -142,6 +158,20 @@ max_running_per_bus = 1
 lend_to = ["default"]
 reclaim_grace_seconds = 120
 settle_seconds = 30
+"#;
+
+const NOT_LENDING: &str = r#"
+[buses.plain]
+
+[buses.colima]
+labels = ["bench"]
+exclusive = ["bench"]
+
+[queues.bench]
+buses = ["colima"]
+requires = ["bench"]
+priority = 100
+max_running_per_bus = 1
 "#;
 
 const CAPPED: &str = r#"
@@ -354,4 +384,59 @@ async fn every_lend_and_every_reclaim_is_audited_951() {
         serde_json::json!(borrower.to_string())
     );
     assert_eq!(reclaims[0]["bus"], "colima");
+}
+
+#[tokio::test]
+async fn a_borrower_whose_command_already_ended_is_not_run_again_951() {
+    let (fleet, _on_plain, borrower) = borrowing_fleet().await;
+    fleet.submit("bench", "bench", 1, 600);
+    fleet.tick().await;
+    fleet.clock.advance(121_000);
+    let status = fleet.coordinator.status(&alice(), borrower).unwrap();
+    assert_eq!(status.state, PassengerState::Running);
+    let report = FinalReport {
+        ticket_id: status.id,
+        trip_id: status.trip.id,
+        termination: Termination::Exited,
+        command_exit_code: Some(0),
+        signal: None,
+        started_at_ms: 1,
+        finished_at_ms: 2,
+        last_log_seq: 0,
+        logs_truncated: false,
+        parcels: Vec::new(),
+        missing_parcels: Vec::new(),
+        oom_killed: false,
+        peak_memory_bytes: None,
+        peak_anon_bytes: None,
+        cache: None,
+        keep: None,
+        cpu_usec: None,
+        memory_stall_percent: None,
+        refault_bytes: None,
+        message: None,
+        collection_error: None,
+    };
+    fleet.coordinator.runner_report(&status, &report).unwrap();
+    fleet.tick().await;
+    assert_eq!(fleet.trip(borrower), 1);
+    assert!(fleet.audited("queue_reclaim").is_empty());
+}
+
+#[tokio::test]
+async fn dropping_lend_to_while_a_borrower_rides_keeps_the_bench_bus_clear_951() {
+    let (fleet, _on_plain, borrower) = borrowing_fleet().await;
+    let state = fleet._dir_path().join("state");
+    std::fs::write(
+        fleet._dir_path().join("config.toml"),
+        format!("[server]\nstate_dir = {state:?}\n{NOT_LENDING}"),
+    )
+    .unwrap();
+    fleet.coordinator.reload("coordinator").unwrap();
+    let bench = fleet.submit("bench", "bench", 1, 600);
+    fleet.tick().await;
+    assert_eq!(fleet.state(borrower), PassengerState::Running);
+    assert_eq!(fleet.state(bench), PassengerState::Queued);
+    let reason = fleet.reason(bench);
+    assert!(reason.contains("waits for colima to clear"), "{reason}");
 }
