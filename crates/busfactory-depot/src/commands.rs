@@ -933,29 +933,8 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                say(&format!(
-                    "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
-                    reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
-                ));
-                for p in &reply.profiles {
-                    say(&format!(
-                        "{:<16}  {:>4} queued  oldest {}s",
-                        plain(&p.profile),
-                        p.queued,
-                        p.oldest_wait_ms / 1000
-                    ));
-                }
-                for wait in &reply.key_waits {
-                    say(&plain(wait));
-                }
-                if let Some(head) = &reply.head {
-                    say("head of the queue:");
-                    for line in placement_lines(head) {
-                        say(&line);
-                    }
-                }
-                if let Some(warning) = reply.warning() {
-                    say(&format!("warning: {warning}"));
+                for line in queue_lines(&reply) {
+                    say(&line);
                 }
             }
         }
@@ -982,6 +961,32 @@ async fn act(
         }
     }
     Ok(0)
+}
+
+pub fn queue_lines(reply: &busfactory_depot_core::api::QueueResponse) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
+        reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
+    )];
+    for p in &reply.profiles {
+        lines.push(format!(
+            "{:<16}  {:>4} queued  oldest {}s",
+            plain(&p.profile),
+            p.queued,
+            p.oldest_wait_ms / 1000
+        ));
+    }
+    for wait in &reply.key_waits {
+        lines.push(plain(wait));
+    }
+    if let Some(head) = &reply.head {
+        lines.push("head of the queue:".to_string());
+        lines.extend(placement_lines(head));
+    }
+    if let Some(warning) = reply.warning() {
+        lines.push(format!("warning: {warning}"));
+    }
+    lines
 }
 
 pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {

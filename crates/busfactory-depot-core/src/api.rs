@@ -264,6 +264,8 @@ pub struct QueueHead {
     pub waited_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -432,6 +434,7 @@ impl QueueBlock {
                             .unwrap_or_else(|| "custom".to_string()),
                         waited_ms: now.saturating_sub(p.trip.created_at_ms),
                         reason: p.reason.clone(),
+                        target: None,
                     }),
                 }
             })

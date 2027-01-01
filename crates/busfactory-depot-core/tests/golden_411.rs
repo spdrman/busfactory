@@ -122,6 +122,7 @@ fn status() -> PassengerStatus {
         hint: None,
         placement: None,
         queue: None,
+        target: None,
     }
 }
 

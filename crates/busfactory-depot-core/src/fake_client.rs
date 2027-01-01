@@ -331,6 +331,7 @@ impl DepotClient for FakeClient {
                     hint: None,
                     placement: None,
                     queue: request.queue.clone(),
+                    target: None,
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),

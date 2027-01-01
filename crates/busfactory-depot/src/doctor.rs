@@ -2011,6 +2011,7 @@ mod tests {
             hint: None,
             placement: None,
             queue: None,
+            target: None,
         }
     }
 

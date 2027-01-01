@@ -1203,6 +1203,7 @@ fn the_report_carries_the_per_queue_blocks_of_the_queue_reply_964() {
             profile: "custom".into(),
             waited_ms: 5_000,
             reason: Some("waits for colima to clear".into()),
+            target: None,
         }),
     };
     let queue = QueueResponse {

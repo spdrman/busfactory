@@ -75,6 +75,7 @@ fn passenger(
         hint: None,
         placement: None,
         queue: None,
+        target: None,
     }
 }
 

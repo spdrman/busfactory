@@ -70,6 +70,7 @@ fn passenger(s: &Spec) -> PassengerStatus {
         hint: None,
         placement: None,
         queue: None,
+        target: None,
     }
 }
 
