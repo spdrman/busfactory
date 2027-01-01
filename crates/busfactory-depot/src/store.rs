@@ -1532,4 +1532,39 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         assert_eq!(read_log_file(dir.path(), "a").len(), 3);
     }
+
+    #[test]
+    fn a_102_journal_gains_the_repo_column_at_open_without_a_version_bump_1023() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.sqlite");
+        drop(open(&path, "p").unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE passengers DROP COLUMN git_repo;
+                 PRAGMA user_version = 102;",
+            )
+            .unwrap();
+        drop(open(&path, "p").unwrap());
+        drop(open(&path, "p").unwrap());
+        let db = Connection::open(&path).unwrap();
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 102);
+        let columns: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name = 'git_repo'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 1);
+        db.execute(
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms)
+             VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            [],
+        )
+        .unwrap();
+    }
 }
