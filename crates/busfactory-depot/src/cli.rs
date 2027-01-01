@@ -38,6 +38,42 @@ pub struct DepotCli {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum RegistryAction {
+    #[command(
+        about = "Delete the registry's images the config and the running services do not need, keeping the newest few per repo, then garbage collect (run on the manager)"
+    )]
+    Prune {
+        #[arg(long, help = "Say what would go and how much it frees; change nothing")]
+        dry_run: bool,
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Newest manifests to keep per repo (default: cleanup.registry_keep_last)"
+        )]
+        keep_last: Option<u32>,
+        #[arg(
+            long,
+            help = "Delete the manifests but leave the garbage collection (which stops the registry for a moment) for later"
+        )]
+        no_collect: bool,
+        #[arg(long, value_name = "NAME", default_value = "depot-registry")]
+        container: String,
+        #[arg(
+            long,
+            value_name = "HOST:PORT",
+            help = "Default: the registry the approved images name"
+        )]
+        registry: Option<String>,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "The CA (PEM) the registry's certificate is checked against (default: client.ca_file)"
+        )]
+        ca: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub enum Action {
     /// Run the coordinator
     Serve,
@@ -200,6 +236,8 @@ pub enum Action {
     BackupRestore { backup: PathBuf, state_dir: PathBuf },
     /// When the last backup and the last passing drill were, and what is overdue
     BackupStatus,
+    #[command(about = "The registry's images", subcommand)]
+    Registry(RegistryAction),
     /// Move the coordinator to another host from the newest backup
     Failover {
         #[arg(long, value_name = "HOST")]
@@ -764,6 +802,9 @@ pub fn run(cli: DepotCli) -> u8 {
             | Action::BackupStatus
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::Registry(action)) => {
+            crate::registry_prune::run(action, cli.config.as_deref(), cli.json)
+        }
         Some(Action::State(StateAction::Move { to, blobs })) => {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }

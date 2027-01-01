@@ -39,11 +39,16 @@ What the fleet guarantees, and what happens when parts of it break, is in [OPERA
 | `limits.max_memory_stall_minutes` | 15 |
 | `limits.retention_days` | 7 |
 | `cleanup.state_dir_ceiling` (output, parcels and luggage together; results younger than 24 hours stay even above it) | 50GiB |
+| `cleanup.registry_keep_last` (newest manifests per repository that `depot registry prune` keeps besides the approved and the running ones) | 3 |
 | `limits.parcel_upload_timeout_seconds` (one upload, start to end) | 900 |
 | `limits.report_settle_seconds` (how long a container may outlive its runner's report) | 120 |
 | `limits.max_concurrent_staging` (source uploads at once; clients wait up to a minute for a slot, and luggage it already has is not sent again) | 4 |
 
 `cleanup.state_dir_ceiling` is not a hard quota, so watch the state directory's disk. The cleanup removes old output, parcels and luggage, not passenger records.
+
+## The registry
+
+The registry container only grows by itself. `busfactory depot registry prune --dry-run` on the manager lists what it would drop (everything except the approved digests, the images services and containers run, and the newest `cleanup.registry_keep_last` per repository), `busfactory depot registry prune` deletes those manifests and garbage collects with the registry stopped for the length of the collection, and `doctor --depot` shows `registry-unused` when a quarter or more of the registry is not needed. The command stops when this host is not the Swarm manager, when a Swarm query fails, when the registry container does not answer, or when the registry is not 3.x (it then only allows `--no-collect`). An approved or running digest that no tag lists is tagged `keep-<12 hex>` first, because the collection would delete it. A registry that answers a delete with 405 was started without `REGISTRY_STORAGE_DELETE_ENABLED=true`: the error prints the recreate command built from the running container (its own name, volume and ports), see DEPLOY.md step 4. The collection runs as one script that stops the registry, collects and starts it again; if the start fails the error says `docker start depot-registry`, and until then nothing can pull. A SIGKILL or a host reboot between the stop and the start leaves the registry stopped too (`unless-stopped` does not restart a container that `docker stop` stopped): run `docker start depot-registry`; `doctor --depot` shows it down. `doctor --depot` reads the registry at most once an hour.
 
 ## Caching
 
@@ -112,6 +117,7 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | a cache key has been destroying for a long time because a bus does not answer | `cache-destroy-pending` | busfactory depot cache list shows the key as destroying and its buses; bring the bus back, or busfactory depot cache drop --forget-bus <bus> when it is gone for good |
 | a bus's work_volume points at a device, so every cache key on it would share one directory and keyed passengers run there without a saved cache | `cache-shared-volume` | remove work_volume from [buses.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload |
 | keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache | `cache-no-engine` | set [fleet.bus_engines] <bus> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason "bus engine for <bus>", since a reload keeps fleet.bus_engines as it was |
+| the registry holds much that no approved image, running service or newest-per-repo rule needs | `registry-unused` | busfactory depot registry prune --dry-run on the manager says what would go; without --dry-run it deletes those manifests and garbage collects with the registry stopped for a moment, so run it when no passenger is starting (a registry started before REGISTRY_STORAGE_DELETE_ENABLED=true was added must be recreated with it first, see docs/depot/DEPLOY.md step 4) |
 | exited task containers of finished trips sit on a bus and cleanup.reap is report | `reapable` | run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = "on" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself |
 <!-- doctor-checks:end -->
 

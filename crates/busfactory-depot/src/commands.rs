@@ -949,6 +949,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::Registry(_)
         | Action::State(_)
         | Action::Config(_)
         | Action::Tune {

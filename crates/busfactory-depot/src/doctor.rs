@@ -93,6 +93,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a bus does not answer", "busfactory depot cache list shows the key as destroying and its buses; bring the bus back, or busfactory depot cache drop --forget-bus <bus> when it is gone for good"),
     ("cache-shared-volume", "a bus's work_volume points at a device, so every cache key on it would share one directory and keyed passengers run there without a saved cache", "remove work_volume from [buses.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload"),
     ("cache-no-engine", "keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache", "set [fleet.bus_engines] <bus> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"bus engine for <bus>\", since a reload keeps fleet.bus_engines as it was"),
+    ("registry-unused", "the registry holds much that no approved image, running service or newest-per-repo rule needs", "busfactory depot registry prune --dry-run on the manager says what would go; without --dry-run it deletes those manifests and garbage collects with the registry stopped for a moment, so run it when no passenger is starting (a registry started before REGISTRY_STORAGE_DELETE_ENABLED=true was added must be recreated with it first, see docs/depot/DEPLOY.md step 4)"),
     ("reapable", "exited task containers of finished trips sit on a bus and cleanup.reap is report", "run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
@@ -866,6 +867,33 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
     }
 }
 
+fn registry_check(plan: Result<&crate::registry_prune::Plan, &str>) -> Check {
+    match plan {
+        Err(why) => check(
+            "registry unused",
+            Verdict::Warn,
+            format!("cannot read the registry's images: {why}"),
+        ),
+        Ok(plan) => {
+            let unused = plan.freed_bytes();
+            let verdict = if unused * 4 > plan.total_bytes {
+                Verdict::Warn
+            } else {
+                Verdict::Ok
+            };
+            check(
+                "registry unused",
+                verdict,
+                format!(
+                    "the registry holds {} of images, {} of it not needed by the config, a running service or the newest kept per repo",
+                    crate::registry_prune::gib(plan.total_bytes),
+                    crate::registry_prune::gib(unused)
+                ),
+            )
+        }
+    }
+}
+
 fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Check> {
     let mut buses: Vec<&str> = reapable.iter().map(|r| r.bus.as_str()).collect();
     buses.sort_unstable();
@@ -1417,6 +1445,44 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 Verdict::Ok,
                 format!("{} is in its registry", image.reference),
             ),
+        });
+    }
+
+    if local.is_ok() && !approved.is_empty() {
+        let dir = &config.server.state_dir;
+        let summary = match crate::registry_prune::remembered(dir, 3600) {
+            Some(plan) => Ok(plan),
+            None => {
+                let fresh = async {
+                    let api = crate::registry_prune::open(config, approved, None, None)?;
+                    let mut keep = crate::registry_prune::keep_for(config, approved, None)?;
+                    keep.registry = api.host().to_owned();
+                    let report = tokio::time::timeout(
+                        std::time::Duration::from_secs(60),
+                        crate::registry_prune::prune(
+                            &api,
+                            &crate::registry_prune::LocalShell,
+                            &crate::registry_prune::local_host(),
+                            &keep,
+                            "depot-registry",
+                            true,
+                            false,
+                        ),
+                    )
+                    .await
+                    .map_err(|_| "the registry took over a minute to answer".to_owned())??;
+                    Ok::<_, String>(report.plan)
+                }
+                .await;
+                if let Ok(plan) = &fresh {
+                    crate::registry_prune::remember(dir, plan);
+                }
+                fresh
+            }
+        };
+        checks.push(match &summary {
+            Ok(plan) => registry_check(Ok(plan)),
+            Err(why) => registry_check(Err(why)),
         });
     }
 
@@ -2458,6 +2524,32 @@ mod tests {
             checks[1].detail
         );
         assert!(reapable_checks(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_registry_row_shows_its_size_and_what_the_config_does_not_need_1026() {
+        let gib = 1u64 << 30;
+        let plan = |total: u64, kept: u64| crate::registry_prune::Plan {
+            total_bytes: total * gib,
+            kept_bytes: kept * gib,
+            ..Default::default()
+        };
+        let big = registry_check(Ok(&plan(16, 10)));
+        assert_eq!(big.id, "registry-unused");
+        assert_eq!(big.verdict, Verdict::Warn);
+        assert!(big.detail.contains("16.0 GiB"), "{}", big.detail);
+        assert!(big.detail.contains("6.0 GiB"), "{}", big.detail);
+        assert!(
+            big.fix.contains("busfactory depot registry prune"),
+            "{}",
+            big.fix
+        );
+        let small = registry_check(Ok(&plan(16, 15)));
+        assert_eq!(small.verdict, Verdict::Ok);
+        assert!(small.detail.contains("1.0 GiB"), "{}", small.detail);
+        let unread = registry_check(Err("connection refused"));
+        assert_eq!(unread.verdict, Verdict::Warn);
+        assert!(unread.detail.contains("connection refused"));
     }
 
     fn changes(changed: &[&str], restart_needed: &[&str]) -> crate::restart::ConfigChanges {

@@ -32,6 +32,7 @@ mod journal_health;
 mod lab_hosts;
 pub mod pass_waits;
 pub mod register;
+pub mod registry_prune;
 pub mod reload;
 mod removal;
 pub mod restart;
