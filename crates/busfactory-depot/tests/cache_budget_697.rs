@@ -672,3 +672,208 @@ async fn a_passenger_whose_key_row_was_forgotten_under_it_still_launches_945() {
     );
     assert_ne!(rig.state(passenger), PassengerState::Submitted);
 }
+
+fn older(seconds: u64, extra: Value) -> CacheDrop {
+    let mut body = json!({ "older_than_seconds": seconds });
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(body).unwrap()
+}
+
+fn limited(keys: u32) -> impl FnOnce(&mut busfactory_depot_core::config::DepotConfig) {
+    move |config| {
+        let mut cache = serde_json::to_value(&config.cache).unwrap();
+        cache["max_keys_per_principal"] = json!(keys);
+        config.cache = serde_json::from_value(cache).unwrap();
+    }
+}
+
+fn plant(rig: &Rig, principal: &str, platform: &str, key: &str) {
+    journal(rig)
+        .execute(
+            "INSERT INTO cache_keys (principal, platform, key, created_ms, last_used_ms)
+             VALUES (?1, ?2, ?3, 0, 0)",
+            [principal, platform, key],
+        )
+        .unwrap();
+}
+
+async fn two_ages(rig: &Rig, engine: &Engine) {
+    held(rig, engine, "one", "old-key", 5000).await;
+    rig.clock.advance(3 * 3_600_000);
+    held(rig, engine, "two", "new-key", 3000).await;
+}
+
+#[tokio::test]
+async fn drop_older_than_removes_only_the_keys_unused_for_that_long_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    two_ages(&rig, &engine).await;
+    let done = rig
+        .coordinator
+        .cache_drop(&person("local", false), &older(7200, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(done.keys, ["old-key"]);
+    assert_eq!((done.volumes, done.bytes), (1, 5000));
+    assert_eq!(key_rows(&rig), ["new-key"]);
+    assert_eq!(copies(&rig), [("new-key".to_string(), 3000)]);
+    assert_eq!(engine.removed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn drop_older_than_with_nothing_that_old_answers_empty_and_removes_nothing_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    two_ages(&rig, &engine).await;
+    let done = rig
+        .coordinator
+        .cache_drop(&person("local", false), &older(3 * 86_400, json!({})))
+        .await
+        .unwrap();
+    assert!(done.keys.is_empty(), "{:?}", done.keys);
+    assert_eq!(key_rows(&rig), ["new-key", "old-key"]);
+}
+
+#[tokio::test]
+async fn a_dry_run_reports_what_would_go_and_removes_nothing_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    two_ages(&rig, &engine).await;
+    let done = rig
+        .coordinator
+        .cache_drop(
+            &person("local", false),
+            &older(7200, json!({ "dry_run": true })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.keys, ["old-key"]);
+    assert_eq!((done.volumes, done.bytes), (1, 5000));
+    assert_eq!(key_rows(&rig), ["new-key", "old-key"]);
+    assert_eq!(copies(&rig).len(), 2);
+    assert!(engine.removed.lock().unwrap().is_empty());
+    assert!(rig
+        .coordinator
+        .audit_since(0)
+        .unwrap()
+        .iter()
+        .all(|e| e.kind != "cache_drop"));
+}
+
+#[tokio::test]
+async fn drop_older_than_skips_a_key_a_passenger_holds_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "idle-key", 5000).await;
+    let _busy = started(&rig, &engine, "two", "busy-key", json!({})).await;
+    rig.clock.advance(3 * 3_600_000);
+    let done = rig
+        .coordinator
+        .cache_drop(&person("local", false), &older(7200, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(done.keys, ["idle-key"]);
+    assert_eq!(key_rows(&rig), ["busy-key"]);
+}
+
+#[tokio::test]
+async fn drop_older_than_can_be_narrowed_to_a_principal_and_a_platform_945() {
+    let (rig, _engine) = budget_rig(|_| {}).await;
+    plant(&rig, "alice", "amd64", "k1");
+    plant(&rig, "alice", "arm64", "k2");
+    plant(&rig, "bob", "amd64", "k3");
+    rig.clock.advance(DAY);
+    let done = rig
+        .coordinator
+        .cache_drop(
+            &person("root", true),
+            &older(3600, json!({ "principal": "alice", "platform": "arm64" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.keys, ["k2"]);
+    assert_eq!(key_rows(&rig), ["k1", "k3"]);
+    let rest = rig
+        .coordinator
+        .cache_drop(
+            &person("root", true),
+            &older(3600, json!({ "principal": "alice" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rest.keys, ["k1"]);
+    assert_eq!(key_rows(&rig), ["k3"]);
+}
+
+#[tokio::test]
+async fn a_person_who_is_not_an_operator_cannot_reach_another_principals_keys_945() {
+    let (rig, _engine) = budget_rig(|_| {}).await;
+    plant(&rig, "alice", "amd64", "k1");
+    rig.clock.advance(DAY);
+    let done = rig
+        .coordinator
+        .cache_drop(
+            &person("local", false),
+            &older(3600, json!({ "principal": "alice" })),
+        )
+        .await
+        .unwrap();
+    assert!(done.keys.is_empty(), "{:?}", done.keys);
+    assert_eq!(key_rows(&rig), ["k1"]);
+}
+
+#[tokio::test]
+async fn a_principal_over_max_keys_loses_its_least_recently_used_keys_945() {
+    let (rig, engine) = budget_rig(limited(2)).await;
+    for (id, key) in [("a", "k1"), ("b", "k2"), ("c", "k3"), ("d", "k4")] {
+        rig.clock.advance(3_600_000);
+        held(&rig, &engine, id, key, 1000).await;
+    }
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["k3", "k4"]);
+    assert_eq!(
+        copies(&rig),
+        [("k3".to_string(), 1000), ("k4".to_string(), 1000)]
+    );
+    assert_eq!(engine.removed.lock().unwrap().len(), 2);
+    let limited_keys: Vec<String> = rig
+        .coordinator
+        .audit_since(0)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "cache_key_limited")
+        .map(|e| e.subject)
+        .collect();
+    assert_eq!(limited_keys, ["k1", "k2"]);
+}
+
+#[tokio::test]
+async fn the_key_limit_counts_a_busy_key_but_never_drops_it_945() {
+    let (rig, engine) = budget_rig(limited(2)).await;
+    let _busy = started(&rig, &engine, "a", "busy-old", json!({})).await;
+    for (id, key) in [("b", "k2"), ("c", "k3")] {
+        rig.clock.advance(3_600_000);
+        held(&rig, &engine, id, key, 1000).await;
+    }
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["busy-old", "k3"]);
+}
+
+#[tokio::test]
+async fn with_no_limit_set_no_key_is_dropped_for_being_many_945() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    for (id, key) in [("a", "k1"), ("b", "k2"), ("c", "k3")] {
+        rig.clock.advance(3_600_000);
+        held(&rig, &engine, id, key, 1000).await;
+    }
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["k1", "k2", "k3"]);
+}
+
+#[tokio::test]
+async fn a_limit_of_keys_is_counted_per_principal_945() {
+    let (rig, engine) = budget_rig(limited(1)).await;
+    plant(&rig, "alice", "amd64", "a1");
+    plant(&rig, "bob", "amd64", "b1");
+    held(&rig, &engine, "a", "mine", 1000).await;
+    rig.tick().await;
+    assert_eq!(key_rows(&rig), ["a1", "b1", "mine"]);
+}

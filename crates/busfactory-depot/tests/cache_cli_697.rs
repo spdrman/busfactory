@@ -145,6 +145,52 @@ fn dropping_a_key_nobody_holds_fails_697() {
 }
 
 #[test]
+fn cache_drop_older_than_names_no_key_and_carries_the_age_principal_and_platform_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(
+            &fake,
+            &[
+                "cache",
+                "drop",
+                "--older-than",
+                "7d",
+                "--principal",
+                "local",
+                "--platform",
+                "arm64"
+            ]
+        ),
+        0
+    );
+    let sent = serde_json::to_value(&fake.dropped()[0]).unwrap();
+    assert_eq!(sent["older_than_seconds"], 7 * 86_400);
+    assert_eq!(sent["principal"], "local");
+    assert_eq!(sent["platform"], "arm64");
+    assert!(sent.get("key").is_none(), "{sent}");
+}
+
+#[test]
+fn cache_drop_dry_run_is_sent_and_a_bad_age_is_refused_945() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(
+            &fake,
+            &["cache", "drop", "--older-than", "12h", "--dry-run"]
+        ),
+        0
+    );
+    assert_eq!(
+        serde_json::to_value(&fake.dropped()[0]).unwrap()["dry_run"],
+        true
+    );
+    assert_ne!(run(&fake, &["cache", "drop", "--older-than", "soon"]), 0);
+    assert_eq!(fake.dropped().len(), 1);
+}
+
+#[test]
 fn cache_drop_can_forget_a_bus_697() {
     let fake = FakeClient::default();
     fake.set_cache(status());
