@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 3_600_000;
-const ESTIMATE_DAYS: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusReport {
@@ -598,7 +597,14 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
         }
     }
     report.unavailable.extend(unavailable);
-    report.estimates = client.estimates(ESTIMATE_DAYS).await.ok();
+    match client
+        .estimates(busfactory_depot_core::seat_reservations::DEFAULT_DAYS)
+        .await
+    {
+        Ok(estimates) => report.estimates = Some(estimates),
+        Err(e) if e.code == ErrorCode::NotImplemented => {}
+        Err(e) => report.unavailable.push(format!("estimates: {}", e.message)),
+    }
     Ok(report)
 }
 

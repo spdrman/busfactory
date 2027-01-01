@@ -164,7 +164,7 @@ const MIGRATIONS: &[&str] = &[
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
-    j.queue
+    j.queue, (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id)
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -310,6 +310,13 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
     }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS passenger_submitters (
+            passenger_id TEXT PRIMARY KEY REFERENCES passengers (id) ON DELETE CASCADE,
+            submitter TEXT NOT NULL
+        )",
+    )
+    .map_err(internal)?;
     db.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
         [fleet],
@@ -385,7 +392,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             hint: None,
             placement: None,
             estimate: None,
-            submitter: None,
+            submitter: r.get(19)?,
             queue: Some(r.get(18)?),
         },
         confirmed: r.get(14)?,
@@ -1290,12 +1297,19 @@ pub(crate) fn measured_peak(report: &FinalReport) -> Option<u64> {
         .or(report.peak_memory_bytes)
 }
 
-pub fn recent_peaks(
+pub struct ClassRuns {
+    pub peaks: Vec<u64>,
+    pub starved: Vec<u32>,
+    pub measured: Vec<u64>,
+    pub floor: Option<u64>,
+}
+
+pub fn recent_runs(
     db: &Connection,
     principal: &str,
     like: &PassengerRequest,
     limit: usize,
-) -> Result<(Vec<u64>, Vec<u32>), DepotError> {
+) -> Result<ClassRuns, DepotError> {
     let like_keys: Vec<String> = like
         .arms()
         .iter()
@@ -1313,7 +1327,12 @@ pub fn recent_peaks(
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(internal)?;
-    let (mut peaks, mut starved) = (Vec::new(), Vec::new());
+    let mut runs = ClassRuns {
+        peaks: Vec::new(),
+        starved: Vec::new(),
+        measured: Vec::new(),
+        floor: None,
+    };
     for row in rows {
         let (request, report) = row.map_err(internal)?;
         let (Ok(request), Ok(report)) = (
@@ -1323,16 +1342,22 @@ pub fn recent_peaks(
             continue;
         };
         let same = like_keys.contains(&request.similarity_key());
-        if same && was_starved(&report) {
-            starved.push(report.memory_stall_percent.unwrap_or(0));
-        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
-            peaks.push(peak);
+        if same && (was_starved(&report) || report.oom_killed) {
+            runs.floor = runs.floor.max(Some(request.resources.memory_bytes));
         }
-        if peaks.len() + starved.len() == limit {
+        if same && was_starved(&report) {
+            runs.starved.push(report.memory_stall_percent.unwrap_or(0));
+        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
+            runs.peaks.push(peak);
+            if !report.oom_killed {
+                runs.measured.push(peak);
+            }
+        }
+        if runs.peaks.len() + runs.starved.len() == limit {
             break;
         }
     }
-    Ok((peaks, starved))
+    Ok(runs)
 }
 
 pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotError> {

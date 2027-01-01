@@ -1772,12 +1772,18 @@ fn describe(passenger: &PassengerStatus) {
     }
 }
 
-pub fn estimate_note(_passenger: &PassengerStatus) -> Option<String> {
-    None
+pub fn estimate_note(passenger: &PassengerStatus) -> Option<String> {
+    passenger
+        .estimate
+        .as_ref()
+        .map(|estimate| format!("depot: estimate: {}", plain(&estimate.line())))
 }
 
-pub fn submit_note(_reply: &SubmitResponse) -> Option<String> {
-    None
+pub fn submit_note(reply: &SubmitResponse) -> Option<String> {
+    reply
+        .hint
+        .as_ref()
+        .map(|hint| format!("depot: {}", plain(hint)))
 }
 
 pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
@@ -1805,6 +1811,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     }
     if let Some(usec) = passenger.trip.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
+    }
+    if let Some(submitter) = &passenger.submitter {
+        say(&format!("submitter {}", plain(submitter)));
     }
     if let Some(estimate) = &passenger.estimate {
         say(&format!("estimate {}", estimate.line()));
@@ -2171,8 +2180,8 @@ async fn send(
     if let Some(said) = fell_back {
         eprintln!("depot: {said}");
     }
-    if let Some(hint) = &reply.hint {
-        eprintln!("depot: {}", plain(hint));
+    if let Some(note) = submit_note(&reply) {
+        eprintln!("{note}");
     }
     Ok((reply, shown))
 }
@@ -2334,8 +2343,8 @@ async fn run_passenger(
         if json {
             say_json(&register::with_registered(waited, registered));
         }
-        if let Some(estimate) = &waited.passenger.estimate {
-            eprintln!("depot: estimate: {}", plain(&estimate.line()));
+        if let Some(note) = estimate_note(&waited.passenger) {
+            eprintln!("{note}");
         }
         let outcome = waited.passenger.trip.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());

@@ -261,9 +261,7 @@ fn resolve_queue(config: &DepotConfig, request: &PassengerRequest) -> Result<Str
 }
 
 fn p95(peaks: &[u64]) -> u64 {
-    let mut sorted = peaks.to_vec();
-    sorted.sort_unstable();
-    busfactory_depot_core::stats::percentile(&sorted, 95)
+    busfactory_depot_core::estimates::p95(peaks).unwrap_or(0)
 }
 
 fn hint_from(peaks: &[u64], starved: &[u32], request: &PassengerRequest) -> Option<String> {
@@ -1692,6 +1690,7 @@ impl Coordinator {
             let mut stored = passenger.request.clone();
             let mut incoming = request.clone();
             let asked = incoming.queue.take();
+            incoming.submitter = None;
             if asked.is_some() && asked != passenger.queue {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1726,7 +1725,12 @@ impl Coordinator {
                 hint: None,
             });
         }
-        let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
+        let store::ClassRuns {
+            peaks,
+            starved,
+            measured,
+            floor,
+        } = store::recent_runs(&db, &who.name, request, SAMPLE_WINDOW)?;
         let derived = self
             .derived_reserve(request, &peaks)
             .or_else(|| self.without_reserve(request));
@@ -1758,11 +1762,16 @@ impl Coordinator {
         self.config().admit_to_queue(&queue, &who.name, request)?;
         let hint = [
             hint_from(&peaks, &starved, request),
-            busfactory_depot_core::estimates::ask_line(
-                &peaks,
-                None,
-                request.resources.memory_bytes,
-            ),
+            starved
+                .is_empty()
+                .then(|| {
+                    busfactory_depot_core::estimates::ask_line(
+                        &measured,
+                        floor,
+                        request.resources.memory_bytes,
+                    )
+                })
+                .flatten(),
         ]
         .into_iter()
         .flatten()
@@ -1854,6 +1863,7 @@ impl Coordinator {
         let passenger = TicketId::new();
         let mut stored = request.clone();
         stored.queue = None;
+        stored.submitter = None;
         tx.execute(
             "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue)
              VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7)",
@@ -1868,6 +1878,13 @@ impl Coordinator {
             ],
         )
         .map_err(internal)?;
+        if let Some(submitter) = &request.submitter {
+            tx.execute(
+                "INSERT INTO passenger_submitters (passenger_id, submitter) VALUES (?1, ?2)",
+                params![passenger.to_string(), submitter],
+            )
+            .map_err(internal)?;
+        }
         if let Some(key) = &request.cache_key {
             for arch in request.arches() {
                 store::check_key_may_run(&tx, &who.name, arch.as_str(), key)?;
@@ -2053,13 +2070,12 @@ impl Coordinator {
                 .max();
         }
         if !status.state.is_terminal() {
-            let (peaks, starved) =
-                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
-            status.hint = hint_from(&peaks, &starved, &status.request);
+            let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.hint = hint_from(&runs.peaks, &runs.starved, &status.request);
         } else {
-            let (peaks, _) =
-                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
-            status.estimate = Estimate::of(&status.request, &status.trip, &peaks, None);
+            let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.estimate =
+                Estimate::of(&status.request, &status.trip, &runs.measured, runs.floor);
         }
         if matches!(
             status.state,

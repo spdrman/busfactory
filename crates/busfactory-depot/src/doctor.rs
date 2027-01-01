@@ -1107,7 +1107,12 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
                     }
-                    if let Ok(Ok(report)) = tokio::time::timeout(PROBE, client.estimates(7)).await {
+                    if let Ok(Ok(report)) = tokio::time::timeout(
+                        PROBE,
+                        client.estimates(busfactory_depot_core::seat_reservations::DEFAULT_DAYS),
+                    )
+                    .await
+                    {
                         checks.extend(over_ask_checks(&report));
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await

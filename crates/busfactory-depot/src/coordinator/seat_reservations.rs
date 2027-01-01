@@ -31,7 +31,8 @@ impl Coordinator {
         let db = self.readers.get()?;
         let mut statement = db
             .prepare(
-                "SELECT j.request, a.report, a.started_ms, a.finished_ms
+                "SELECT j.request, a.report, a.started_ms, a.finished_ms,
+                        (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id)
                  FROM passengers j JOIN trips a ON a.id = j.trip_id
                  WHERE a.finished_ms >= ?1 AND a.report IS NOT NULL AND (?2 IS NULL OR j.principal = ?2)
                  ORDER BY a.finished_ms DESC, a.id DESC",
@@ -44,12 +45,13 @@ impl Coordinator {
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<i64>>(2)?,
                     r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             })
             .map_err(internal)?;
         let mut samples = Vec::new();
         for row in rows {
-            let (request, report, started, finished) = row.map_err(internal)?;
+            let (request, report, started, finished, submitter) = row.map_err(internal)?;
             let (Ok(request), Ok(report)) = (
                 serde_json::from_str::<PassengerRequest>(&request),
                 serde_json::from_str::<FinalReport>(&report),
@@ -83,9 +85,9 @@ impl Coordinator {
             };
             samples.push(EstimateSample {
                 class: request.class.clone(),
-                submitter: request.submitter.clone(),
+                submitter,
                 asked_cpu_millicores: request.resources.nano_cpus / 1_000_000,
-                risky: false,
+                risky: report.oom_killed || was_starved(&report),
                 seat,
             });
         }

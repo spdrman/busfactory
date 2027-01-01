@@ -38,22 +38,30 @@ pub fn p95(peaks: &[u64]) -> Option<u64> {
 }
 
 fn cores(millicores: u64) -> String {
+    if millicores == 0 {
+        return "n/a".into();
+    }
     (millicores as f64 / 1000.0).to_string()
 }
 
 pub fn ask_line(
     class_peaks: &[u64],
-    _risky_floor: Option<u64>,
+    risky_floor: Option<u64>,
     asked_memory_bytes: u64,
 ) -> Option<String> {
     let class = p95(class_peaks).filter(|_| class_peaks.len() >= MIN_JUDGED)?;
-    (asked_memory_bytes > OVER_FACTOR * class).then(|| {
-        format!(
-            "this profile usually needs about {}; you asked {}",
-            format_bytes(suggested(class)),
-            format_bytes(asked_memory_bytes)
-        )
-    })
+    (asked_memory_bytes > OVER_FACTOR * class && risky_floor.is_none_or(|f| asked_memory_bytes > f))
+        .then(|| {
+            format!(
+                "this profile usually needs about {}; you asked {}",
+                format_bytes(lifted(class, risky_floor)),
+                format_bytes(asked_memory_bytes)
+            )
+        })
+}
+
+fn lifted(class_p95: u64, risky_floor: Option<u64>) -> u64 {
+    suggested(class_p95).max(risky_floor.map_or(0, suggested))
 }
 
 impl Estimate {
@@ -61,17 +69,12 @@ impl Estimate {
         request: &PassengerRequest,
         trip: &TripStatus,
         class_peaks: &[u64],
-        _risky_floor: Option<u64>,
+        risky_floor: Option<u64>,
     ) -> Option<Self> {
         if trip.peak_anon_bytes.is_none() && trip.peak_memory_bytes.is_none() {
             return None;
         }
-        let peaks: Vec<u64> = if class_peaks.is_empty() {
-            trip.peak_anon_bytes.into_iter().collect()
-        } else {
-            class_peaks.to_vec()
-        };
-        let class = p95(&peaks);
+        let class = p95(class_peaks).filter(|_| class_peaks.len() >= MIN_JUDGED);
         let asked_memory_bytes = request.resources.memory_bytes;
         let run_ms = trip
             .started_at_ms
@@ -86,10 +89,12 @@ impl Estimate {
                 .cpu_usec
                 .filter(|_| run_ms > 0)
                 .map(|usec| usec / run_ms),
-            suggested_memory_bytes: class.map(suggested),
-            samples: u32::try_from(peaks.len()).unwrap_or(u32::MAX),
-            over_asked: peaks.len() >= MIN_JUDGED
-                && class.is_some_and(|p| asked_memory_bytes > OVER_FACTOR * p),
+            suggested_memory_bytes: class.map(|p| lifted(p, risky_floor)),
+            samples: u32::try_from(class_peaks.len()).unwrap_or(u32::MAX),
+            over_asked: class.is_some_and(|p| {
+                asked_memory_bytes > OVER_FACTOR * p
+                    && risky_floor.is_none_or(|f| asked_memory_bytes > f)
+            }),
         })
     }
 
@@ -115,8 +120,12 @@ impl Estimate {
                 cores(self.asked_cpu_millicores)
             ));
         }
-        if let Some(wanted) = self.suggested_memory_bytes {
-            parts.push(format!("suggest {}", format_bytes(wanted)));
+        match self.suggested_memory_bytes {
+            Some(wanted) => parts.push(format!("suggest {}", format_bytes(wanted))),
+            None => parts.push(format!(
+                "suggest: not enough runs yet ({} of {MIN_JUDGED})",
+                self.samples
+            )),
         }
         let mut line = parts.join(", ");
         if self.over_asked {
@@ -177,8 +186,12 @@ pub fn summarize(
     warn_percent: u32,
 ) -> EstimatesReport {
     let mut by_class: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    let mut floors: BTreeMap<&str, u64> = BTreeMap::new();
     for sample in samples {
-        if let Some(anon) = sample.seat.peak_anon_bytes {
+        if sample.risky {
+            let floor = floors.entry(&sample.seat.key).or_default();
+            *floor = (*floor).max(sample.seat.limit_memory_bytes);
+        } else if let Some(anon) = sample.seat.peak_anon_bytes {
             by_class.entry(&sample.seat.key).or_default().push(anon);
         }
     }
@@ -205,7 +218,7 @@ pub fn summarize(
         .map(|((profile, class, submitter), group)| {
             let mut over = 0usize;
             let mut excess = 0u64;
-            for sample in &group {
+            for sample in group.iter().filter(|s| !s.risky) {
                 let Some(limit) = class_p95.get(sample.seat.key.as_str()) else {
                     continue;
                 };
@@ -213,7 +226,9 @@ pub fn summarize(
                     continue;
                 }
                 judged += 1;
-                if sample.seat.limit_memory_bytes > OVER_FACTOR * limit {
+                let ask = sample.seat.limit_memory_bytes;
+                let floor = floors.get(sample.seat.key.as_str()).copied();
+                if ask > OVER_FACTOR * limit && floor.is_none_or(|f| ask > f) {
                     over += 1;
                     excess += sample.seat.limit_memory_bytes - limit;
                 }
@@ -221,8 +236,13 @@ pub fn summarize(
             over_total += over;
             let peaks: Vec<u64> = group
                 .iter()
+                .filter(|s| !s.risky)
                 .filter_map(|s| s.seat.peak_anon_bytes)
                 .collect();
+            let row_floor = group
+                .iter()
+                .filter_map(|s| floors.get(s.seat.key.as_str()).copied())
+                .max();
             let mut used: Vec<u64> = group.iter().filter_map(|s| s.seat.cpu_millicores).collect();
             used.sort_unstable();
             let row_p95 = p95(&peaks);
@@ -240,7 +260,7 @@ pub fn summarize(
                 peak_anon_p95_bytes: row_p95,
                 suggested_memory_bytes: row_p95
                     .filter(|_| peaks.len() >= MIN_JUDGED)
-                    .map(suggested),
+                    .map(|p| lifted(p, row_floor)),
                 asked_cpu_millicores: group
                     .iter()
                     .map(|s| s.asked_cpu_millicores)
@@ -302,7 +322,7 @@ impl EstimatesReport {
                 "last {} days: {} passengers, {} judged, {} asked over {OVER_FACTOR}x the anon P95 of their class ({}%)",
                 self.days, self.passengers, self.judged, self.over_asked, self.over_asked_percent
             ),
-            "peak_anon is the memory a passenger held itself; peak_memory includes cache and is not used here; suggest is the class anon P95 plus 25%, rounded up".into(),
+            "peak_anon is the memory a passenger held itself; peak_memory includes cache and only stands in for a run killed for memory, and killed or starved runs are never counted as over-asks; suggest is the class anon P95 plus 25%, rounded up, and never below a size that was killed".into(),
             format!(
                 "{:<44}  {:>4}  {:>9}  {:>9}  {:>9}  {:>6}  {:>6}  {:>6}  {:>5}",
                 "PROFILE CLASS SUBMITTER", "N", "ASKED", "ANON P95", "SUGGEST", "CPU ASK", "CPU50", "CPU95", "OVER"

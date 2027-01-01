@@ -317,7 +317,6 @@ pub(crate) const HELP: [&str; 9] = [
     "Esc or q          back to the list; the passenger goes on",
 ];
 
-/// What is known of the passenger, above its output.
 pub fn estimate_lines(passenger: &PassengerStatus) -> Vec<String> {
     passenger
         .estimate
