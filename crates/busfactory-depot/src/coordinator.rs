@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,7 +32,6 @@ use busfactory_depot_core::report::{
 };
 use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
-use busfactory_depot_core::stats::Load;
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
     OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus,
@@ -1902,18 +1901,15 @@ impl Coordinator {
 
     pub async fn queue(&self) -> Result<QueueResponse, DepotError> {
         let buses = self.buses().await.buses;
-        let (queued, outstanding) = {
+        let (mut queued, running) = self.queue_lists()?;
+        let outstanding = {
             let db = self.readers.get()?;
             let outstanding: Vec<PassengerState> = PassengerState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
                 .collect();
-            (
-                store::in_states(&db, &[PassengerState::Queued])?,
-                store::in_states(&db, &outstanding)?.len(),
-            )
+            store::in_states(&db, &outstanding)?.len()
         };
-        let mut queued: Vec<PassengerStatus> = queued.into_iter().map(|r| r.passenger).collect();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let head = queued
             .first()
@@ -1928,7 +1924,14 @@ impl Coordinator {
         );
         response.held = self.degraded();
         response.load = lock(&self.sampler).load.clone();
-        response.queues = self.queue_blocks(&buses, response.load.as_ref())?;
+        response.queues = QueueBlock::all(
+            &self.config(),
+            &buses,
+            &queued,
+            &running,
+            response.load.as_ref(),
+            self.clock.now_ms(),
+        );
         if let Some((line, slow)) = self.slow_passes() {
             response.slow_passes = Some(line);
             response.slow_pass = Some(slow);
@@ -1936,34 +1939,21 @@ impl Coordinator {
         Ok(response)
     }
 
-    fn queue_blocks(
-        &self,
-        buses: &[BusInfo],
-        load: Option<&Load>,
-    ) -> Result<Vec<QueueBlock>, DepotError> {
+    fn queue_lists(&self) -> Result<(Vec<PassengerStatus>, Vec<PassengerStatus>), DepotError> {
         let db = self.readers.get()?;
-        let queued: Vec<PassengerStatus> = store::in_states(&db, &[PassengerState::Queued])?
-            .into_iter()
-            .map(|r| r.passenger)
-            .collect();
-        let running: Vec<PassengerStatus> = store::in_states(
-            &db,
-            &[
+        let read = |states: &[PassengerState]| -> Result<Vec<PassengerStatus>, DepotError> {
+            Ok(store::in_states(&db, states)?
+                .into_iter()
+                .map(|r| r.passenger)
+                .collect())
+        };
+        Ok((
+            read(&[PassengerState::Queued])?,
+            read(&[
                 PassengerState::Starting,
                 PassengerState::Running,
                 PassengerState::Collecting,
-            ],
-        )?
-        .into_iter()
-        .map(|r| r.passenger)
-        .collect();
-        Ok(QueueBlock::all(
-            &self.config(),
-            buses,
-            &queued,
-            &running,
-            load,
-            self.clock.now_ms(),
+            ])?,
         ))
     }
 
@@ -2903,12 +2893,20 @@ impl Coordinator {
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
-        status.queues = self
-            .queue_blocks(&reply.buses, status.load.as_ref())
-            .unwrap_or_else(|e| {
+        status.queues = match self.queue_lists() {
+            Ok((queued, running)) => QueueBlock::all(
+                &self.config(),
+                &reply.buses,
+                &queued,
+                &running,
+                status.load.as_ref(),
+                now,
+            ),
+            Err(e) => {
                 tracing::warn!(error = %e, "could not split the queues");
                 Vec::new()
-            });
+            }
+        };
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
             .map(|f| (*f).to_string())
@@ -3236,22 +3234,28 @@ impl Coordinator {
             },
         };
         let queues = self.config().queues();
+        let busy = if queues.values().any(|q| !q.lend_to.is_empty()) {
+            self.queue_lists()
+                .map(|(queued, running)| QueueBlock::busy(&queued, &running))
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
+        let mut names: Vec<&String> = queues.keys().collect();
+        names.sort_by_key(|name| (*name != "default", name.as_str()));
         let buses: Vec<BusInfo> = buses
             .into_iter()
             .map(|mut bus| {
-                for name in queues.keys() {
-                    match bus.standing_in(&queues, name) {
-                        Some((standing, lent_by)) => {
-                            if standing == Standing::Lent {
-                                bus.lent_to.push(name.clone());
-                            }
-                            bus.queues.push(BusQueue {
-                                queue: name.clone(),
-                                standing,
-                                lent_by,
-                            });
+                for name in &names {
+                    if let Some((standing, lent_by)) = bus.standing_in(&queues, name, &busy) {
+                        if standing == Standing::Lent {
+                            bus.lent_to.push(name.to_string());
                         }
-                        None => {}
+                        bus.queues.push(BusQueue {
+                            queue: name.to_string(),
+                            standing,
+                            lent_by,
+                        });
                     }
                 }
                 bus

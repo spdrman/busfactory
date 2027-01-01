@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::api::Standing;
 use crate::config::Queue;
@@ -474,17 +474,16 @@ impl BusInfo {
         &self,
         queues: &BTreeMap<String, Queue>,
         name: &str,
+        busy: &BTreeSet<String>,
     ) -> Option<(Standing, Option<String>)> {
         if self.serves(queues, name) {
-            let lends = queues.get(name).is_some_and(|q| !q.lend_to.is_empty());
-            let standing = if lends {
-                Standing::Kept
-            } else {
-                Standing::Member
-            };
-            return Some((standing, None));
+            return Some((Standing::Member, None));
         }
-        lender_of(queues, self, name).map(|(lender, _)| (Standing::Lent, Some(lender.to_string())))
+        lender_of(queues, self, name).map(|(lender, _)| {
+            let open = self.availability == Availability::Ready && !busy.contains(lender);
+            let standing = if open { Standing::Lent } else { Standing::Kept };
+            (standing, Some(lender.to_string()))
+        })
     }
 
     pub fn bound(&self) -> Option<String> {

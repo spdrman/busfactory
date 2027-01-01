@@ -620,7 +620,12 @@ impl DepotClient for FakeClient {
             .passengers
             .values()
             .map(|j| j.status.clone())
-            .filter(|s| s.state == PassengerState::Running)
+            .filter(|s| {
+                matches!(
+                    s.state,
+                    PassengerState::Starting | PassengerState::Running | PassengerState::Collecting
+                )
+            })
             .collect();
         let now = self.clock.now_ms();
         let mut response =

@@ -17,13 +17,13 @@
       "observed_at_ms": 4000,
       "queues": [
         {
-          "queue": "bench",
-          "standing": "member"
-        },
-        {
           "queue": "default",
           "standing": "lent",
           "lent_by": "bench"
+        },
+        {
+          "queue": "bench",
+          "standing": "member"
         }
       ],
       "lent_to": [

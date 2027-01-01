@@ -344,6 +344,14 @@ fn profile_queues(queued: &[&PassengerStatus], now: u64) -> Vec<ProfileQueue> {
 }
 
 impl QueueBlock {
+    pub fn busy(queued: &[PassengerStatus], running: &[PassengerStatus]) -> BTreeSet<String> {
+        queued
+            .iter()
+            .chain(running)
+            .map(|p| p.queue_name().to_string())
+            .collect()
+    }
+
     pub fn all(
         config: &DepotConfig,
         buses: &[BusInfo],
@@ -353,7 +361,8 @@ impl QueueBlock {
         now: u64,
     ) -> Vec<Self> {
         let queues = config.queues();
-        queues
+        let busy = Self::busy(queued, running);
+        let mut blocks: Vec<Self> = queues
             .iter()
             .map(|(name, queue)| {
                 let mut waiting: Vec<&PassengerStatus> =
@@ -363,7 +372,7 @@ impl QueueBlock {
                 let rows = buses
                     .iter()
                     .filter_map(|bus| {
-                        let (standing, lent_by) = bus.standing_in(&queues, name)?;
+                        let (standing, lent_by) = bus.standing_in(&queues, name, &busy)?;
                         Some(QueueBus {
                             bus: bus.id.clone(),
                             hostname: bus.hostname.clone(),
@@ -406,10 +415,21 @@ impl QueueBlock {
                     lend_to: queue.lend_to.clone(),
                     profiles: profile_queues(&waiting, now),
                     buses: rows,
-                    head: None,
+                    head: waiting.first().map(|p| QueueHead {
+                        ticket_id: p.id,
+                        profile: p
+                            .request
+                            .profile
+                            .clone()
+                            .unwrap_or_else(|| "custom".to_string()),
+                        waited_ms: now.saturating_sub(p.trip.created_at_ms),
+                        reason: p.reason.clone(),
+                    }),
                 }
             })
-            .collect()
+            .collect();
+        blocks.sort_by_key(|b| (b.name != "default", b.name.clone()));
+        blocks
     }
 }
 
