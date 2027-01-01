@@ -248,19 +248,75 @@ fn the_wait_reason_stays_in_the_command_column_1030() {
 }
 
 #[test]
-fn with_two_queues_the_column_names_the_queue_1030() {
+fn the_number_is_global_so_no_queue_name_stands_in_front_of_it_1030() {
     let r = open((120, 40), two_queues());
     let text = r.text();
+    for (tail, number) in [("00000095", '1'), ("00000094", '2'), ("00000093", '1')] {
+        let queue = cell(&text, tail, "queue");
+        assert!(queue.trim_start().starts_with(number), "{queue:?}\n{text}");
+        assert!(
+            !queue.contains("bench") && !queue.contains("default"),
+            "{queue:?}"
+        );
+    }
+}
+
+fn long_command(mut p: PassengerStatus) -> PassengerStatus {
+    p.request.argv = ["cargo", "test", "--workspace", "--all-targets"]
+        .map(str::to_owned)
+        .to_vec();
+    p
+}
+
+#[test]
+fn at_80_columns_with_no_number_on_a_row_the_queue_column_is_not_drawn_1030() {
+    let running = long_command(passenger(
+        95,
+        None,
+        PassengerState::Running,
+        Some("w1"),
+        None,
+    ));
+    let r = open((80, 24), view(vec![running]));
+    let text = r.text();
     assert!(
-        cell(&text, "00000095", "queue").contains("bench 1"),
+        !heading_row(&text)
+            .split_whitespace()
+            .any(|word| word == "queue"),
         "{text}"
     );
     assert!(
-        cell(&text, "00000094", "queue").contains("bench 2"),
+        row_of(&text, "00000095").contains("cargo test --workspa"),
+        "{text}"
+    );
+}
+
+#[test]
+fn at_80_columns_the_queue_column_is_drawn_when_a_row_has_a_number_1030() {
+    let r = open(
+        (80, 24),
+        view(vec![
+            long_command(waiting(95, None, 3)),
+            waiting(94, None, 12),
+        ]),
+    );
+    let text = r.text();
+    assert!(
+        heading_row(&text)
+            .split_whitespace()
+            .any(|word| word == "queue"),
         "{text}"
     );
     assert!(
-        cell(&text, "00000093", "queue").contains("default 1"),
+        cell(&text, "00000095", "queue")
+            .trim_start()
+            .starts_with('3'),
+        "{text}"
+    );
+    assert!(
+        cell(&text, "00000094", "queue")
+            .trim_start()
+            .starts_with("12"),
         "{text}"
     );
 }
