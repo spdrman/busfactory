@@ -290,8 +290,10 @@ fn a_guard_image_in_the_setup_toml_beside_the_config_is_kept_and_a_broken_one_re
         ),
     )
     .unwrap();
-    let mut config = DepotConfig::default();
-    config.source = Some(file);
+    let config = DepotConfig {
+        source: Some(file),
+        ..DepotConfig::default()
+    };
     let kept = keep_for(&config, &BTreeMap::new(), None).unwrap();
     assert!(kept.approved.contains(&guard), "{:?}", kept.approved);
     assert_eq!(kept.guards, Some(1));
