@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use busfactory_core::config::{self, Config};
+use busfactory_core::persist::fs::{free_bytes, human_bytes};
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::{
     BusfactoryError, KeyRef, Keychain, Redactor, Sandbox, SessionId, StoreHealth,
@@ -255,6 +256,41 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
+const DISK_WARN_FREE: u64 = 5 << 30;
+
+fn disk_check(paths: &Paths, floor: u64) -> Check {
+    let mut seen = Vec::new();
+    let mut low = Vec::new();
+    for (name, dir) in [
+        ("data", &paths.data),
+        ("state", &paths.state),
+        ("cache", &paths.cache),
+    ] {
+        match free_bytes(dir) {
+            Some(free) => {
+                seen.push(format!(
+                    "{name} {} {} free",
+                    dir.display(),
+                    human_bytes(free)
+                ));
+                if free < floor {
+                    low.push(format!(
+                        "the disk holding {} has {} free, floor is {}",
+                        dir.display(),
+                        human_bytes(free),
+                        human_bytes(floor)
+                    ));
+                }
+            }
+            None => seen.push(format!("{name} {} free space unknown", dir.display())),
+        }
+    }
+    match low.is_empty() {
+        true => check("disk", true, seen.join(", ")),
+        false => check("disk", false, low.join("; ")),
+    }
+}
+
 fn config_folders_check(paths: &Paths) -> Check {
     let read = [
         "drivers",
@@ -458,6 +494,7 @@ pub fn doctor(
         worktree_check(&paths),
         index_check(&paths),
         dirs_check(&paths),
+        disk_check(&paths, DISK_WARN_FREE),
         config_folders_check(&paths),
     ];
     #[cfg(target_os = "macos")]
@@ -704,6 +741,25 @@ mod tests {
             std::fs::set_permissions(p("s"), std::fs::Permissions::from_mode(0o700)).unwrap();
             assert!(dirs_check(&paths).ok);
         }
+    }
+
+    #[test]
+    fn a_disk_under_the_floor_fails_and_names_the_folder_and_the_free_space_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = |n: &str| tmp.path().join(n);
+        let paths = Paths {
+            config: p("c"),
+            data: p("d"),
+            state: p("s"),
+            cache: p("k"),
+            config_override: None,
+        };
+        let c = disk_check(&paths, u64::MAX);
+        assert!(!c.ok, "{}", c.detail);
+        assert!(c.detail.contains("the disk holding"), "{}", c.detail);
+        assert!(c.detail.contains(p("d").to_str().unwrap()), "{}", c.detail);
+        assert!(c.detail.contains("free, floor is"), "{}", c.detail);
+        assert!(disk_check(&paths, 0).ok);
     }
 
     #[test]

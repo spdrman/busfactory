@@ -13,7 +13,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
-use super::fs::create_private_dir;
+use super::fs::{create_private_dir, free_bytes, no_space_left};
 use super::session::{read_runs, SessionMeta};
 use super::transcript::RunMeta;
 use crate::state::SCHEMA as SESSION_SCHEMA;
@@ -34,12 +34,40 @@ CREATE TABLE IF NOT EXISTS memory_files (path TEXT PRIMARY KEY, scope TEXT, kind
     hash TEXT);
 ";
 
-pub(crate) fn index_failure(path: &Path, e: &rusqlite::Error, _free: Option<u64>) -> io::Error {
+const LOW_FREE: u64 = 1 << 30;
+
+pub(crate) fn index_failure(path: &Path, e: &rusqlite::Error, free: Option<u64>) -> io::Error {
+    let write_failed = matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DiskFull)
+            | Some(rusqlite::ErrorCode::SystemIoFailure)
+            | Some(rusqlite::ErrorCode::CannotOpen)
+    );
+    let short_of_room = free.is_some_and(|f| f < LOW_FREE);
+    let full = matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull))
+        || (write_failed && short_of_room);
+    if full {
+        let folder = path.parent().unwrap_or(path);
+        return io::Error::new(io::ErrorKind::StorageFull, no_space_left(folder, free));
+    }
     io::Error::other(format!("{}: {e}", path.display()))
 }
 
 pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
+}
+
+fn remove_unusable_sidecars(path: &Path) {
+    const SHM_HEADER: u64 = 32 * 1024;
+    for (side, smallest_usable) in [("-wal", 1), ("-shm", SHM_HEADER)] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(side);
+        let name = PathBuf::from(name);
+        let unusable = fs::metadata(&name).is_ok_and(|m| m.is_file() && m.len() < smallest_usable);
+        if unusable {
+            let _ = fs::remove_file(name);
+        }
+    }
 }
 
 fn prepare(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -105,9 +133,18 @@ impl Index {
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {
+        let opened = Self::open_unchecked(path);
+        if opened.is_err() {
+            remove_unusable_sidecars(path);
+        }
+        opened
+    }
+
+    fn open_unchecked(path: &Path) -> io::Result<Self> {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
+        let fail = |e: rusqlite::Error| index_failure(path, &e, free_bytes(path));
         let damaged = |e: &rusqlite::Error| {
             matches!(
                 e.sqlite_error_code(),
@@ -132,11 +169,11 @@ impl Index {
                         name.push(side);
                         let _ = fs::remove_file(name);
                     }
-                    connect(path).map_err(io_err)?
+                    connect(path).map_err(fail)?
                 }
-                other => other.map_err(io_err)?,
+                other => other.map_err(fail)?,
             },
-            other => other.map_err(io_err)?,
+            other => other.map_err(fail)?,
         };
         #[cfg(unix)]
         {
