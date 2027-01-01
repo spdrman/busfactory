@@ -79,3 +79,40 @@ fn the_release_workflow_still_builds_and_uploads_what_the_section_names() {
     let body = section(&guide, "### The macOS client of busfactory");
     assert!(body.contains("busfactory-aarch64-apple-darwin"));
 }
+
+#[test]
+fn the_section_says_the_exception_is_not_in_the_owners_rule_yet() {
+    let text = doc("docs/depot/DEPLOY.md");
+    let body = section(&text, "### The macOS client of busfactory");
+    assert!(body.contains("does not name this exception yet"));
+    assert!(body.contains("owner has to add"));
+    assert!(!body.contains("The exception to the depot rule is"));
+}
+
+#[test]
+fn the_section_says_where_install_sh_puts_the_binary_and_how_to_reach_the_brew_one() {
+    let text = doc("docs/depot/DEPLOY.md");
+    let body = section(&text, "### The macOS client of busfactory");
+    assert!(body.contains(".local/bin"));
+    assert!(body.contains("/opt/homebrew/bin"));
+    assert!(body.contains("BUSFACTORY_INSTALL_DIR"));
+    assert!(body.contains("brew upgrade busfactory"));
+    assert!(!body.contains("replaces the one on the path"));
+}
+
+#[test]
+fn the_section_says_install_sh_signs_only_when_the_signature_does_not_verify() {
+    let text = doc("docs/depot/DEPLOY.md");
+    let body = section(&text, "### The macOS client of busfactory");
+    assert!(body.contains("codesign --verify"));
+    assert!(!body.contains("re-signs the binary ad hoc"));
+}
+
+#[test]
+fn the_section_quotes_the_matrix_build_with_its_target() {
+    let text = doc("docs/depot/DEPLOY.md");
+    let body = section(&text, "### The macOS client of busfactory");
+    assert!(body.contains("--target aarch64-apple-darwin -p busfactory"));
+    let workflow = doc(".github/workflows/release.yml");
+    assert!(workflow.contains("cargo build --release --locked --target \"$TARGET\" -p busfactory"));
+}
