@@ -4,11 +4,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const VERSION: &str = "0.4.4-rc3";
 
 fn tool(dir: &Path, name: &str, body: &str) {
     fs::create_dir_all(dir).unwrap();
@@ -26,11 +28,15 @@ impl Bench {
         let root = TempDir::new().unwrap();
         let bin = root.path().join("bin");
         let log = root.path().join("log");
+        let grand = root.path().join("grand");
+        fs::create_dir_all(root.path().join("tmp")).unwrap();
         fs::write(root.path().join("free"), "40").unwrap();
         tool(
             &bin,
             "cargo",
-            &cargo_body.replace("LOG", &log.display().to_string()),
+            &cargo_body
+                .replace("{LOG}", &log.display().to_string())
+                .replace("{GRAND}", &grand.display().to_string()),
         );
         tool(
             &bin,
@@ -42,13 +48,21 @@ impl Bench {
         );
         tool(&bin, "codesign", "exit 0\n");
         tool(&bin, "shasum", "shift 2\nexec sha256sum \"$@\"\n");
-        tool(&bin, "git", "echo abc123def456\n");
+        tool(
+            &bin,
+            "git",
+            &format!(
+                "case \"$*\" in\n  *refs/tags/*) [ -e {tag} ] && exit 0; exit 1 ;;\n  *--short*) [ -e {nogit} ] && exit 1; echo abc123def456 ;;\nesac\n",
+                tag = root.path().join("tag").display(),
+                nogit = root.path().join("nogit").display()
+            ),
+        );
         Self { root }
     }
 
     fn building() -> Self {
         Self::new(
-            "echo \"cargo $* commit=$BUSFACTORY_COMMIT\" >> LOG\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf '#!/bin/sh\\necho \"busfactory 0.4.4 (commit abc123def456)\"\\n' > \"$CARGO_TARGET_DIR/release/busfactory\"\nchmod 755 \"$CARGO_TARGET_DIR/release/busfactory\"\n",
+            "echo \"cargo $* commit=$BUSFACTORY_COMMIT tag=$BUSFACTORY_TAG target=$CARGO_TARGET_DIR home=$CARGO_HOME\" >> {LOG}\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf '#!/bin/sh\\necho \"busfactory 0.4.2 (tag $BUSFACTORY_TAG, commit abc123def456)\"\\n' > \"$CARGO_TARGET_DIR/release/busfactory\"\nchmod 755 \"$CARGO_TARGET_DIR/release/busfactory\"\n",
         )
     }
 
@@ -56,27 +70,46 @@ impl Bench {
         self.root.path().join(name)
     }
 
-    fn run(&self, env: &[(&str, &str)]) -> Output {
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut command = Command::new("bash");
         command
             .arg(format!("{ROOT}/tools/macos-client.sh"))
-            .arg(self.path("out"))
+            .args(args)
             .env_clear()
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.path("bin").display()),
             )
+            .env("TMPDIR", self.path("tmp"))
             .env("CARGO_TARGET_DIR", self.path("target"))
+            .env("CARGO_HOME", self.path("cargo-home"))
             .env("BUSFACTORY_MAC_FREE_PERCENT_FILE", self.path("free"))
             .env("BUSFACTORY_MAC_WATCH_SECONDS", "1");
         for (key, value) in env {
             command.env(key, value);
         }
-        command.output().unwrap()
+        command
+    }
+
+    fn run_args(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(args, env).output().unwrap()
+    }
+
+    fn run(&self, env: &[(&str, &str)]) -> Output {
+        let out = self.path("out");
+        self.run_args(&[out.to_str().unwrap(), VERSION], env)
     }
 
     fn log(&self) -> String {
         fs::read_to_string(self.path("log")).unwrap_or_default()
+    }
+
+    fn grandchild(&self) -> u32 {
+        fs::read_to_string(self.path("grand"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     }
 }
 
@@ -88,6 +121,20 @@ fn said(out: &Output) -> String {
         String::from_utf8_lossy(&out.stderr)
     )
 }
+
+fn gone(pid: u32) -> bool {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        Ok(stat) => stat
+            .rsplit(')')
+            .next()
+            .unwrap()
+            .trim_start()
+            .starts_with('Z'),
+    }
+}
+
+const TREE: &str = "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n";
 
 #[test]
 fn the_script_exists_and_is_executable_916() {
@@ -118,7 +165,7 @@ fn it_starts_cargo_at_exactly_15_percent_free_916() {
 }
 
 #[test]
-fn it_runs_the_one_capped_release_build_of_the_client_916() {
+fn it_runs_the_one_capped_release_build_and_stamps_commit_and_tag_916() {
     let bench = Bench::building();
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
@@ -128,6 +175,7 @@ fn it_runs_the_one_capped_release_build_of_the_client_916() {
         "{log}"
     );
     assert!(log.contains("commit=abc123def456"), "{log}");
+    assert!(log.contains("tag=v0.4.4-rc3"), "{log}");
     assert_eq!(
         log.lines().filter(|l| l.starts_with("cargo build")).count(),
         1,
@@ -136,11 +184,44 @@ fn it_runs_the_one_capped_release_build_of_the_client_916() {
 }
 
 #[test]
-fn it_stages_the_binary_with_its_hash_and_installs_nothing_else_916() {
+fn the_version_can_come_from_the_environment_916() {
+    let bench = Bench::building();
+    let out = bench.path("out");
+    let result = bench.run_args(&[out.to_str().unwrap()], &[("BUSFACTORY_RC", "0.4.4-rc7")]);
+    assert_eq!(result.status.code(), Some(0), "{}", said(&result));
+    assert!(bench.log().contains("tag=v0.4.4-rc7"), "{}", bench.log());
+}
+
+#[test]
+fn it_refuses_a_missing_or_malformed_version_916() {
+    for args in [vec![], vec!["x", "four"], vec!["x", "v0.4.4"]] {
+        let bench = Bench::building();
+        let out_dir = bench.path("out");
+        let mut full = vec![out_dir.to_str().unwrap()];
+        full.extend(args.iter().skip(1).copied());
+        let out = bench.run_args(&full, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", said(&out));
+        assert_eq!(bench.log(), "", "{args:?}");
+    }
+}
+
+#[test]
+fn it_refuses_a_version_that_already_exists_as_a_tag_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("tag"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(7), "{}", said(&out));
+    assert!(said(&out).contains("v0.4.4-rc3"), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+    assert!(!bench.path("out").exists());
+}
+
+#[test]
+fn it_stages_the_binary_with_its_hash_and_prints_version_and_commit_916() {
     let bench = Bench::building();
     let out = bench.run(&[]);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    let dir = bench.path("out/busfactory-macos-abc123def456");
+    let dir = bench.path("out/busfactory-macos-0.4.4-rc3-abc123def456");
     let built = dir.join("busfactory");
     assert_eq!(
         fs::metadata(&built).unwrap().permissions().mode() & 0o777,
@@ -157,20 +238,10 @@ fn it_stages_the_binary_with_its_hash_and_installs_nothing_else_916() {
         .collect();
     names.sort();
     assert_eq!(names, ["busfactory", "busfactory.sha256"]);
-    assert!(said(&out).contains("install it yourself"), "{}", said(&out));
-}
-
-#[test]
-fn it_stops_its_own_cargo_when_free_memory_drops_under_15_percent_916() {
-    let bench = Bench::new(
-        "echo \"cargo $*\" >> LOG\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nsleep 30\n",
-    );
-    let started = std::time::Instant::now();
-    let out = bench.run(&[]);
-    assert_eq!(out.status.code(), Some(4), "{}", said(&out));
-    assert!(started.elapsed().as_secs() < 20, "{}", said(&out));
-    assert!(said(&out).contains("retry with -j 1"), "{}", said(&out));
-    assert!(!bench.path("out").exists());
+    let text = said(&out);
+    assert!(text.contains("0.4.4-rc3"), "{text}");
+    assert!(text.contains("abc123def456"), "{text}");
+    assert!(text.contains("install it yourself"), "{text}");
 }
 
 #[test]
@@ -182,7 +253,193 @@ fn a_failed_build_stages_nothing_916() {
 }
 
 #[test]
-fn deploy_md_documents_the_command_and_keeps_the_fallback_916() {
+fn it_stops_on_a_failed_git_instead_of_building_unstamped_916() {
+    let bench = Bench::building();
+    fs::write(bench.path("nogit"), "").unwrap();
+    let out = bench.run(&[]);
+    assert_ne!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+    assert!(!bench.path("out").exists());
+}
+
+#[test]
+fn low_memory_stops_cargo_and_everything_below_it_916() {
+    let bench = Bench::new(TREE);
+    let started = Instant::now();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(4), "{}", said(&out));
+    assert!(started.elapsed().as_secs() < 20, "{}", said(&out));
+    assert!(said(&out).contains("retry with -j 1"), "{}", said(&out));
+    assert!(gone(bench.grandchild()), "a process below cargo survived");
+    assert!(!bench.path("out").exists());
+}
+
+#[test]
+fn low_memory_kills_what_ignores_the_first_signal_916() {
+    let bench = Bench::new(
+        "echo \"cargo $*\" >> {LOG}\nsh -c 'trap \"\" TERM; echo $$ > {GRAND}; while :; do sleep 1; done' &\necho 9 > \"$BUSFACTORY_MAC_FREE_PERCENT_FILE\"\nwait\n",
+    );
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(4), "{}", said(&out));
+    assert!(
+        gone(bench.grandchild()),
+        "a process that ignores TERM survived"
+    );
+}
+
+#[test]
+fn a_terminated_script_takes_the_whole_build_and_its_lock_with_it_916() {
+    let bench = Bench::new(
+        "echo \"cargo $*\" >> {LOG}\nsh -c 'echo $$ > {GRAND}; exec sleep 60' &\nwait\n",
+    );
+    let out_dir = bench.path("out");
+    let mut child = bench
+        .command(
+            &[out_dir.to_str().unwrap(), VERSION],
+            &[("BUSFACTORY_MAC_WATCH_SECONDS", "30")],
+        )
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !bench.path("grand").exists() {
+        assert!(Instant::now() < deadline, "cargo never started");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(143));
+    assert!(gone(bench.grandchild()), "the build outlived the script");
+    assert!(!bench.path("tmp/busfactory-macos-client.lock").exists());
+}
+
+#[test]
+fn cargo_does_not_start_with_the_interrupt_signal_ignored_916() {
+    let bench = Bench::new("echo \"cargo $*\" >> {LOG}\ngrep SigIgn /proc/$$/status >> {LOG}\n");
+    let out = bench.run(&[]);
+    assert!(out.status.code().is_some(), "{}", said(&out));
+    let log = bench.log();
+    let mask = log
+        .lines()
+        .find_map(|l| l.strip_prefix("SigIgn:"))
+        .map(|m| u64::from_str_radix(m.trim(), 16).unwrap())
+        .unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(mask & 0b10, 0, "SIGINT is ignored in the build: {log}");
+}
+
+#[test]
+fn a_second_build_is_refused_while_the_first_holds_the_lock_916() {
+    let bench = Bench::building();
+    let lock = bench.path("tmp/busfactory-macos-client.lock");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("pid"), std::process::id().to_string()).unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(6), "{}", said(&out));
+    assert!(said(&out).contains("another build"), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+    assert!(lock.exists());
+}
+
+#[test]
+fn a_lock_left_by_a_dead_build_is_taken_over_and_released_916() {
+    let bench = Bench::building();
+    let lock = bench.path("tmp/busfactory-macos-client.lock");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("pid"), "4194301").unwrap();
+    let out = bench.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(!lock.exists());
+}
+
+#[test]
+fn it_releases_the_lock_after_a_failed_build_916() {
+    let bench = Bench::new("exit 101\n");
+    bench.run(&[]);
+    assert!(!bench.path("tmp/busfactory-macos-client.lock").exists());
+}
+
+#[test]
+fn it_writes_only_under_the_allowed_roots_916() {
+    let other = TempDir::new().unwrap();
+    let elsewhere = other.path().join("x");
+    let elsewhere = elsewhere.to_str().unwrap();
+    let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
+        ("out", vec![]),
+        ("target", vec![("CARGO_TARGET_DIR", elsewhere)]),
+        ("home", vec![("CARGO_HOME", elsewhere)]),
+    ];
+    for (name, env) in cases {
+        let bench = Bench::building();
+        let mut env = env;
+        let out_dir = if name == "out" {
+            elsewhere.to_owned()
+        } else {
+            bench.path("out").display().to_string()
+        };
+        let roots = bench.path("").display().to_string();
+        env.push(("BUSFACTORY_MAC_WRITE_ROOTS", roots.as_str()));
+        let out = bench.run_args(&[out_dir.as_str(), VERSION], &env);
+        assert_eq!(out.status.code(), Some(2), "{name}: {}", said(&out));
+        assert_eq!(bench.log(), "", "{name}");
+    }
+}
+
+#[test]
+fn it_refuses_a_path_that_climbs_out_of_an_allowed_root_916() {
+    let bench = Bench::building();
+    let sneaky = format!("{}/../escape", bench.path("out").display());
+    let out = bench.run_args(&[sneaky.as_str(), VERSION], &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert_eq!(bench.log(), "");
+}
+
+#[test]
+fn target_and_cargo_home_default_to_directories_under_the_out_dir_916() {
+    let bench = Bench::building();
+    let out_dir = bench.path("out");
+    let mut command = bench.command(&[out_dir.to_str().unwrap(), VERSION], &[]);
+    command
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_HOME");
+    let out = command.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let log = bench.log();
+    assert!(
+        log.contains(&format!("target={}/", out_dir.display())),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("home={}/", out_dir.display())),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_watch_interval_that_is_not_a_number_is_refused_916() {
+    for value in ["soon", "0", "-1", ""] {
+        let bench = Bench::building();
+        let out = bench.run(&[("BUSFACTORY_MAC_WATCH_SECONDS", value)]);
+        assert_eq!(out.status.code(), Some(2), "{value:?}: {}", said(&out));
+        assert_eq!(bench.log(), "", "{value:?}");
+    }
+}
+
+#[test]
+fn it_warns_loudly_when_the_test_hook_replaces_the_memory_reading_916() {
+    let bench = Bench::building();
+    let out = bench.run(&[]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("WARNING"),
+        "{}",
+        said(&out)
+    );
+}
+
+#[test]
+fn deploy_md_documents_the_command_the_install_sequence_and_the_fallback_916() {
     let text = fs::read_to_string(format!("{ROOT}/docs/depot/DEPLOY.md")).unwrap();
     let section = text
         .split("### The macOS client of busfactory")
@@ -195,4 +452,9 @@ fn deploy_md_documents_the_command_and_keeps_the_fallback_916() {
     assert!(section.contains("owner-approved 2027-01-01"));
     assert!(section.contains("Actions are off until a release"));
     assert!(section.contains("release.yml"));
+    assert!(section.contains("CARGO_HOME"));
+    assert!(section.contains("BUSFACTORY_RC"));
+    assert!(section.contains("ln \"$B\" \"$B.superseded.$n\""));
+    assert!(section.contains("mv -f \"$B.new\" \"$B\""));
+    assert!(!section.contains("copy it over the client yourself"));
 }
