@@ -4908,7 +4908,7 @@ impl Coordinator {
         struct Bus {
             id: String,
             name: String,
-            labels: Vec<String>,
+            info: BusInfo,
             exclusive: Vec<String>,
             gpus: u32,
             gpus_free: u32,
@@ -5152,16 +5152,7 @@ impl Coordinator {
                     awaiting_reading,
                     id: w.id.clone(),
                     name: w.hostname.clone(),
-                    labels: w
-                        .labels
-                        .iter()
-                        .cloned()
-                        .chain(
-                            w.driver
-                                .iter()
-                                .map(|driver| format!("{DRIVER_LABEL}{driver}")),
-                        )
-                        .collect(),
+                    info: w.clone(),
                     exclusive: w.exclusive.clone(),
                     gpus: w.gpus.total,
                     gpus_free: if w.gpus.unhealthy.is_some() {
@@ -5330,7 +5321,7 @@ impl Coordinator {
             let gpus = passenger.request.gpus;
             let carries = |n: &Bus| {
                 serving.contains(&n.id.as_str())
-                    && requires.iter().all(|r| n.labels.contains(r))
+                    && requires.iter().all(|r| n.info.carries(r))
                     && n.exclusive.iter().all(|e| requires.contains(e))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
@@ -5346,7 +5337,7 @@ impl Coordinator {
                 .collect();
             let lendable = |n: &Bus| {
                 lenders.iter().any(|(id, _)| *id == n.id)
-                    && requires.iter().all(|r| n.labels.contains(r))
+                    && requires.iter().all(|r| n.info.carries(r))
                     && self.bus_lacks(&n.id, &passenger.request).is_none()
             };
             let clearing = |n: &Bus| -> Option<String> {
@@ -5557,7 +5548,7 @@ impl Coordinator {
                 for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
                     let missing: Vec<&str> = requires
                         .iter()
-                        .filter(|r| !n.labels.contains(r))
+                        .filter(|r| !n.info.carries(r))
                         .map(String::as_str)
                         .collect();
                     let kept_for: Vec<&str> = n

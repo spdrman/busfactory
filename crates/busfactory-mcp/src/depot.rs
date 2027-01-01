@@ -23,6 +23,7 @@ use busfactory_depot_core::config::{
     parse_duration_seconds, DepotConfig, PassengerSpec, ProfilePlatform,
 };
 use busfactory_depot_core::fallback::submit_portable;
+use busfactory_depot_core::request::placement_labels;
 use busfactory_depot_core::{Arch, DepotError, ErrorCode, ParcelPattern, Platform, TicketId};
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -84,6 +85,8 @@ fn input_schema(tool: &str) -> Value {
                 "queue": { "type": "string", "description": "Name of the fleet queue to submit to (lower case letters, digits, . _ -). Left out, the coordinator picks one." },
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
+                "cpu_model": { "type": "string", "description": "Only a bus whose reported CPU model contains this text, ignoring case and spacing, e.g. apple m2. A request no bus can satisfy is refused." },
+                "bus": { "type": "string", "description": "Only the bus with this name (id or hostname, ignoring case). Refused when no bus has it." },
                 "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the passenger waits for a bus with that many free." },
                 "retries": { "type": "integer", "minimum": 0, "maximum": 5, "default": 0, "description": "How many times the fleet may run the passenger again by itself when the fleet, not the command, ended it. The fleet refuses more than its limit." },
                 "retry_on": { "type": "string", "enum": ["timed_out"], "description": "Also retry after an execution timeout. Without it only an ending caused by the fleet is retried." },
@@ -400,6 +403,8 @@ async fn answer(
                     "queue",
                     "priority",
                     "requires",
+                    "cpu_model",
+                    "bus",
                     "gpus",
                     "retries",
                     "retry_on",
@@ -462,7 +467,13 @@ async fn answer(
                     .map(str::parse)
                     .transpose()?
                     .unwrap_or_default(),
-                requires: strings(name, m, "requires")?,
+                requires: strings(name, m, "requires")?
+                    .into_iter()
+                    .chain(
+                        placement_labels(string(name, m, "cpu_model")?, string(name, m, "bus")?)
+                            .map_err(|e| bad(e.message))?,
+                    )
+                    .collect(),
                 gpus,
                 retry_on_timeout: match string(name, m, "retry_on")? {
                     None => false,

@@ -556,6 +556,18 @@ pub struct PassengerArgs {
     /// A label the bus must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,
+    #[arg(
+        long = "cpu-model",
+        value_name = "TEXT",
+        help = "Only a bus whose reported CPU model contains this text, ignoring case and spacing, e.g. \"apple m2\""
+    )]
+    pub cpu_model: Option<String>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Only the bus with this name (its id or hostname, ignoring case)"
+    )]
+    pub bus: Option<String>,
     /// Save files matching this glob (repeatable)
     #[arg(long = "parcel", value_name = "GLOB")]
     pub parcels: Vec<String>,

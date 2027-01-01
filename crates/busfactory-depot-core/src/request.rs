@@ -168,6 +168,43 @@ pub fn is_safe_relative(path: &str) -> bool {
 }
 
 pub const DRIVER_LABEL: &str = "driver:";
+pub const CPU_LABEL: &str = "cpu:";
+pub const BUS_LABEL: &str = "bus:";
+
+pub fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.truncate(out.trim_end_matches('-').len());
+    out
+}
+
+pub fn placement_labels(
+    cpu_model: Option<&str>,
+    bus: Option<&str>,
+) -> Result<Vec<String>, DepotError> {
+    let mut labels = Vec::new();
+    for (prefix, flag, value) in [
+        (BUS_LABEL, "--bus", bus),
+        (CPU_LABEL, "--cpu-model", cpu_model),
+    ] {
+        let Some(value) = value else { continue };
+        let wanted = slug(value);
+        if wanted.is_empty() || !is_name(&wanted) {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                format!("{flag} {value:?} needs 1 to 64 letters or digits to match"),
+            ));
+        }
+        labels.push(format!("{prefix}{wanted}"));
+    }
+    Ok(labels)
+}
 
 /// Image aliases, profile names: `[a-z0-9][a-z0-9._-]{0,63}`.
 pub fn is_name(s: &str) -> bool {
@@ -178,7 +215,10 @@ pub fn is_name(s: &str) -> bool {
 }
 
 pub fn is_label(s: &str) -> bool {
-    is_name(s) || s.strip_prefix(DRIVER_LABEL).is_some_and(is_name)
+    is_name(s)
+        || [DRIVER_LABEL, CPU_LABEL, BUS_LABEL]
+            .iter()
+            .any(|prefix| s.strip_prefix(prefix).is_some_and(is_name))
 }
 
 pub fn pr_key(repo: &str, pr: u64) -> String {
@@ -402,7 +442,7 @@ impl PassengerRequest {
         }
         if let Some(label) = self.requires.iter().find(|l| !is_label(l)) {
             return invalid(format!(
-                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`), or driver: and a driver name"
+                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`), or driver:, cpu: or bus: and a name"
             ));
         }
         if self.parcels.len() > MAX_PARCEL_PATTERNS {

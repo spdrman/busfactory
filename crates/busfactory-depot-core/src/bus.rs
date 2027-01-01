@@ -417,6 +417,10 @@ impl Gpus {
 }
 
 impl BusInfo {
+    pub fn cpu_model(&self) -> Option<&str> {
+        self.hardware.as_ref()?.cpu.as_ref()?.model.as_deref()
+    }
+
     pub fn display_name(&self) -> &str {
         self.host.as_deref().unwrap_or(&self.hostname)
     }
@@ -486,9 +490,23 @@ impl BusInfo {
     }
 
     pub fn carries(&self, label: &str) -> bool {
+        use crate::request::{slug, BUS_LABEL, CPU_LABEL, DRIVER_LABEL};
         self.labels.iter().any(|l| l == label)
             || label
-                .strip_prefix(crate::request::DRIVER_LABEL)
+                .strip_prefix(DRIVER_LABEL)
                 .is_some_and(|driver| self.driver.as_deref() == Some(driver))
+            || label.strip_prefix(CPU_LABEL).is_some_and(|wanted| {
+                self.cpu_model()
+                    .is_some_and(|model| slug(model).contains(wanted))
+            })
+            || label.strip_prefix(BUS_LABEL).is_some_and(|name| {
+                [
+                    self.id.as_str(),
+                    self.hostname.as_str(),
+                    self.display_name(),
+                ]
+                .iter()
+                .any(|own| slug(own) == name)
+            })
     }
 }
