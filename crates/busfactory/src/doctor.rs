@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use busfactory_core::config::{self, Config};
+use busfactory_core::persist::fs::{free_bytes, human_bytes};
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::{
     BusfactoryError, KeyRef, Keychain, Redactor, Sandbox, SessionId, StoreHealth,
@@ -255,6 +256,69 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
+fn disk_check(paths: &Paths, floor: u64) -> Check {
+    let volume = |dir: &Path| -> Option<u64> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            dir.ancestors()
+                .find_map(|p| std::fs::metadata(p).ok())
+                .map(|m| m.dev())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+            None
+        }
+    };
+    let mut volumes: Vec<Vec<(&str, &Path)>> = Vec::new();
+    for (name, dir) in [
+        ("data", paths.data.as_path()),
+        ("state", paths.state.as_path()),
+        ("cache", paths.cache.as_path()),
+    ] {
+        let id = volume(dir);
+        match volumes
+            .iter_mut()
+            .find(|folders| id.is_some() && volume(folders[0].1) == id)
+        {
+            Some(folders) => folders.push((name, dir)),
+            None => volumes.push(vec![(name, dir)]),
+        }
+    }
+    let mut seen = Vec::new();
+    let mut low = Vec::new();
+    for folders in &volumes {
+        let listed = folders
+            .iter()
+            .map(|(name, dir)| format!("{name} {}", dir.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match free_bytes(folders[0].1) {
+            Some(free) => {
+                seen.push(format!("{listed}: {} free", human_bytes(free)));
+                if free < floor {
+                    let dirs = folders
+                        .iter()
+                        .map(|(_, dir)| dir.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    low.push(format!(
+                        "the disk holding {dirs} has {} free, floor is {}",
+                        human_bytes(free),
+                        human_bytes(floor)
+                    ));
+                }
+            }
+            None => seen.push(format!("{listed}: free space unknown")),
+        }
+    }
+    match low.is_empty() {
+        true => check("disk", true, seen.join("; ")),
+        false => check("disk", false, low.join("; ")),
+    }
+}
+
 fn config_folders_check(paths: &Paths) -> Check {
     let read = [
         "drivers",
@@ -458,6 +522,13 @@ pub fn doctor(
         worktree_check(&paths),
         index_check(&paths),
         dirs_check(&paths),
+        disk_check(
+            &paths,
+            cfg.as_ref()
+                .map_or(config::Persist::default().disk_warn_free, |c| {
+                    c.persist.disk_warn_free
+                }),
+        ),
         config_folders_check(&paths),
     ];
     #[cfg(target_os = "macos")]
@@ -704,6 +775,25 @@ mod tests {
             std::fs::set_permissions(p("s"), std::fs::Permissions::from_mode(0o700)).unwrap();
             assert!(dirs_check(&paths).ok);
         }
+    }
+
+    #[test]
+    fn a_disk_under_the_floor_fails_and_names_the_folder_and_the_free_space_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = |n: &str| tmp.path().join(n);
+        let paths = Paths {
+            config: p("c"),
+            data: p("d"),
+            state: p("s"),
+            cache: p("k"),
+            config_override: None,
+        };
+        let c = disk_check(&paths, u64::MAX);
+        assert!(!c.ok, "{}", c.detail);
+        assert!(c.detail.contains("the disk holding"), "{}", c.detail);
+        assert!(c.detail.contains(p("d").to_str().unwrap()), "{}", c.detail);
+        assert!(c.detail.contains("free, floor is"), "{}", c.detail);
+        assert!(disk_check(&paths, 0).ok);
     }
 
     #[test]

@@ -20,39 +20,91 @@ pub fn version_refusal(path: &Path, found: u64, current: u64) -> Option<String> 
     }
 }
 
-/// `create_dir_all` with mode `0700` on every directory it creates.
-pub fn create_private_dir(path: &Path) -> io::Result<()> {
+pub fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
+        let existing = path.ancestors().find(|p| p.exists())?;
+        let stat = rustix::fs::statvfs(existing).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    match unit {
+        0 => format!("{bytes} B"),
+        _ => format!("{value:.1} {}", UNITS[unit]),
+    }
+}
+
+pub fn no_space_left(folder: &Path, free: Option<u64>) -> String {
+    match free {
+        Some(free) => format!(
+            "no space left on the disk holding {} ({} free)",
+            folder.display(),
+            human_bytes(free)
+        ),
+        None => format!("no space left on the disk holding {}", folder.display()),
+    }
+}
+
+pub fn describe(path: &Path, e: &io::Error, free: Option<u64>) -> String {
+    let enospc = cfg!(unix) && e.raw_os_error() == Some(28);
+    if enospc || e.kind() == io::ErrorKind::StorageFull {
+        return no_space_left(path.parent().unwrap_or(path), free);
+    }
+    format!("{}: {e}", path.display())
+}
+
+pub fn with_path(path: &Path, e: io::Error) -> io::Error {
+    let said = describe(path, &e, free_bytes(path));
+    io::Error::new(e.kind(), said)
+}
+
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let made = {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(path)
-    }
+    };
     #[cfg(not(unix))]
-    {
-        fs::create_dir_all(path)
-    }
+    let made = fs::create_dir_all(path);
+    made.map_err(|e| with_path(path, e))
 }
 
-/// Writes `data` to `path` with mode `0600`, replacing what was there. A file that already
-/// existed with a wider mode is narrowed too.
 pub fn write_private(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> io::Result<()> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path.as_ref())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(data.as_ref())
+    let path = path.as_ref();
+    let written = (|| {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(data.as_ref())
+    })();
+    written.map_err(|e| with_path(path, e))
 }
 
 /// Why `read_regular` read nothing.
@@ -243,6 +295,54 @@ mod tests {
 
     fn mode(p: &Path) -> u32 {
         fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_failed_private_write_names_the_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("no/such/dir/session.json");
+        let e = write_private(&file, "{}").unwrap_err();
+        assert!(e.to_string().contains(file.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn a_failed_private_dir_names_the_path_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        fs::write(&blocker, "").unwrap();
+        let dir = blocker.join("sessions");
+        let e = create_private_dir(&dir).unwrap_err();
+        assert!(e.to_string().contains(dir.to_str().unwrap()), "{e}");
+    }
+
+    #[test]
+    fn no_space_left_names_the_folder_and_the_free_space_915() {
+        let e = io::Error::from_raw_os_error(28);
+        let said = describe(
+            Path::new("/data/busfactory/sessions/x/session.json"),
+            &e,
+            Some(642 << 20),
+        );
+        assert!(
+            said.contains("no space left on the disk holding /data/busfactory/sessions/x"),
+            "{said}"
+        );
+        assert!(said.contains("642.0 MiB free"), "{said}");
+        assert!(!said.contains("os error"), "{said}");
+    }
+
+    #[test]
+    fn other_errors_keep_their_cause_and_gain_the_path_915() {
+        let e = io::Error::from(io::ErrorKind::PermissionDenied);
+        let said = describe(Path::new("/data/a.json"), &e, Some(1 << 40));
+        assert!(said.starts_with("/data/a.json: "), "{said}");
+    }
+
+    #[test]
+    fn free_bytes_reads_the_volume_under_a_folder_that_does_not_exist_yet_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let free = free_bytes(&tmp.path().join("not/yet/here"));
+        assert!(free.is_some_and(|f| f > 0), "{free:?}");
     }
 
     #[test]

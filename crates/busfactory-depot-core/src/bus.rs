@@ -526,9 +526,25 @@ impl BusInfo {
     }
 
     pub fn carries(&self, label: &str) -> bool {
+        use crate::request::{slug, BUS_LABEL, CPU_LABEL, DRIVER_LABEL};
         self.labels.iter().any(|l| l == label)
             || label
-                .strip_prefix(crate::request::DRIVER_LABEL)
+                .strip_prefix(DRIVER_LABEL)
                 .is_some_and(|driver| self.driver.as_deref() == Some(driver))
+            || label.strip_prefix(CPU_LABEL).is_some_and(|wanted| {
+                self.hardware
+                    .as_ref()
+                    .and_then(|h| h.cpu.as_ref()?.model.as_deref())
+                    .is_some_and(|model| slug(model).contains(wanted))
+            })
+            || label.strip_prefix(BUS_LABEL).is_some_and(|name| {
+                [
+                    self.id.as_str(),
+                    self.hostname.as_str(),
+                    self.display_name(),
+                ]
+                .iter()
+                .any(|own| slug(own) == name)
+            })
     }
 }

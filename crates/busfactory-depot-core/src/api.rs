@@ -276,6 +276,8 @@ pub struct QueueResponse {
     pub slow_pass: Option<crate::slow_pass::SlowPass>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_chains: Vec<CacheChain>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_waits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -415,6 +417,13 @@ impl QueueResponse {
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let profiles = profile_queues(&queued, now);
         let mut cache_chains: Vec<CacheChain> = Vec::new();
+        let key_waits: Vec<String> = queued
+            .iter()
+            .filter(|passenger| passenger.waits_on_cache_key())
+            .filter_map(|passenger| {
+                Some(format!("{}: {}", passenger.id, passenger.reason.as_ref()?))
+            })
+            .collect();
         for passenger in &queued {
             let Some(key) = &passenger.request.cache_key else {
                 continue;
@@ -477,6 +486,7 @@ impl QueueResponse {
             slow_passes: None,
             slow_pass: None,
             cache_chains,
+            key_waits,
             load: None,
             queues: Vec::new(),
         }
@@ -1003,6 +1013,12 @@ pub struct CacheDrop {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forget_bus: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_than_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1014,4 +1030,6 @@ pub struct CacheDropped {
     pub passengers_cancelled: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destroying: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }

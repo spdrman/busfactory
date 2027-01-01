@@ -22,6 +22,8 @@ pub struct BusReport {
     pub id: String,
     pub hostname: String,
     pub arch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
     pub eligible: bool,
     pub availability: Availability,
     pub capacity: ResourceRequest,
@@ -192,6 +194,10 @@ fn bus_report(
         id: w.id.clone(),
         hostname: w.hostname.clone(),
         arch: w.platform.arch.as_str().to_string(),
+        cpu: w
+            .hardware
+            .as_ref()
+            .and_then(|h| h.cpu.as_ref()?.model.clone()),
         eligible: w.eligible,
         availability: w.availability,
         capacity: w.total,
@@ -601,9 +607,13 @@ impl FleetReport {
             .collect();
         for n in &self.buses {
             lines.push(format!(
-                "{:<16} {:<6} reserved cpu {} mem {}  measured {}  idle {}",
+                "{:<16} {:<6} {}reserved cpu {} mem {}  measured {}  idle {}",
                 n.hostname,
                 n.arch,
+                n.cpu.as_ref().map_or_else(String::new, |cpu| format!(
+                    "cpu {}  ",
+                    cpu.chars().filter(|c| !c.is_control()).collect::<String>()
+                )),
                 percent(n.reserved_cpu_percent),
                 percent(n.reserved_memory_percent),
                 n.measured.map_or_else(

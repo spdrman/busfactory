@@ -18,7 +18,7 @@ use busfactory_depot_core::io_attribution::IoTop;
 use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
-use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
+use busfactory_depot_core::request::{is_env_name, placement_labels, MAX_EXTRA_LUGGAGE};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
@@ -826,17 +826,68 @@ async fn act(
                     repo,
                     reason,
                     forget_bus,
+                    older_than,
+                    principal,
+                    platform,
+                    dry_run,
                 } => {
+                    let older_than_seconds = older_than
+                        .as_deref()
+                        .map(|age| {
+                            let age = age.trim();
+                            if !age.ends_with(['s', 'm', 'h', 'd']) {
+                                return Err(DepotError::new(ErrorCode::InvalidArgument, ""));
+                            }
+                            match age.strip_suffix('d') {
+                                Some(days) => {
+                                    busfactory_depot_core::config::parse_duration_seconds(days)
+                                        .map(|n| n.saturating_mul(86_400))
+                                }
+                                None => busfactory_depot_core::config::parse_duration_seconds(age),
+                            }
+                        })
+                        .transpose()
+                        .map_err(|_| {
+                            DepotError::new(
+                                ErrorCode::InvalidArgument,
+                                format!(
+                                    "--older-than {:?} needs a unit, like 45s, 30m, 2h or 7d",
+                                    older_than.as_deref().unwrap_or_default()
+                                ),
+                            )
+                        })?;
+                    if older_than_seconds.is_none() && (principal.is_some() || platform.is_some()) {
+                        return Err(DepotError::new(
+                            ErrorCode::InvalidArgument,
+                            "--principal and --platform narrow an --older-than drop; a single key is named by its key",
+                        ));
+                    }
                     let drop = busfactory_depot_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
                         repo: repo.clone(),
                         reason: Some(reason.clone()),
                         forget_bus: forget_bus.clone(),
+                        older_than_seconds,
+                        principal: principal.clone(),
+                        platform: platform.clone(),
                     };
-                    let done = client.cache_drop(&drop).await?;
+                    let done = if *dry_run {
+                        client.cache_drop_plan(&drop).await?
+                    } else {
+                        client.cache_drop(&drop).await?
+                    };
                     if json {
                         say_json(&done);
+                    } else if *dry_run {
+                        say(&format!(
+                            "dry run, nothing removed: would drop {} key(s) ({}): {} volumes, {} freed, {} passengers cancelled",
+                            done.keys.len(),
+                            done.keys.join(", "),
+                            done.volumes,
+                            format_bytes(done.bytes),
+                            done.passengers_cancelled
+                        ));
                     } else {
                         say(&dropped_line(&done));
                     }
@@ -893,6 +944,9 @@ async fn act(
                         p.queued,
                         p.oldest_wait_ms / 1000
                     ));
+                }
+                for wait in &reply.key_waits {
+                    say(&plain(wait));
                 }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
@@ -957,6 +1011,19 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         } else {
             format!("{tags} only {} passengers", plain(&w.exclusive.join(",")))
         };
+        let cpu = w
+            .hardware
+            .as_ref()
+            .and_then(|h| h.cpu.as_ref())
+            .map_or_else(String::new, |cpu| {
+                let cores = cpu
+                    .cores
+                    .map_or_else(String::new, |n| format!(", {n} cores"));
+                format!(
+                    "  cpu {}{cores}",
+                    plain(cpu.model.as_deref().unwrap_or("model unknown"))
+                )
+            });
         let gpus = if w.gpus.is_none() {
             String::new()
         } else {
@@ -1057,7 +1124,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         };
         let space = format!("{space}{host_volume}");
         let driver = format!("  driver {}", plain(w.driver.as_deref().unwrap_or("swarm")));
-        let why = format!("{reason}{driver}{note}{space}{measured}{seats}{io}{gpus}{tags}");
+        let why = format!("{reason}{driver}{cpu}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -1329,16 +1396,28 @@ fn size(r: &ResourceRequest) -> String {
 }
 
 pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
+    let skipped = if done.skipped.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; skipped {}: {}",
+            done.skipped.len(),
+            done.skipped.join("; ")
+        )
+    };
+    if done.keys.is_empty() && done.skipped.is_empty() {
+        return "no cache key matched, nothing dropped".to_string();
+    }
     if done.destroying.is_empty() {
         return format!(
-            "dropped {}: {} volumes, {} freed",
+            "dropped {}: {} volumes, {} freed{skipped}",
             done.keys.join(", "),
             done.volumes,
             format_bytes(done.bytes)
         );
     }
     format!(
-        "destroying {}: {} volumes ({}) not removed yet because a bus has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone",
+        "destroying {}: {} volumes ({}) not removed yet because a bus has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone{skipped}",
         done.destroying.join(", "),
         done.volumes,
         format_bytes(done.bytes)
@@ -1843,7 +1922,14 @@ async fn send(
         execution_timeout_seconds: seconds(passenger.timeout)?,
         queue_timeout_seconds: seconds(passenger.queue_timeout)?,
         priority: passenger.priority,
-        requires: passenger.requires,
+        requires: passenger
+            .requires
+            .into_iter()
+            .chain(placement_labels(
+                passenger.cpu_model.as_deref(),
+                passenger.bus.as_deref(),
+            )?)
+            .collect(),
         gpus: passenger.gpus,
         retries: passenger.retries,
         retry_on_timeout: passenger.retry_on.is_some(),

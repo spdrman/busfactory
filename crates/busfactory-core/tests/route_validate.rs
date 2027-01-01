@@ -266,6 +266,30 @@ fn save_writes_the_golden_file_byte_for_byte_on_a_fixed_clock() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_save_that_cannot_make_its_folder_names_the_folder_once_915() {
+    use busfactory_core::route::save;
+    use std::time::SystemTime;
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    std::os::unix::fs::symlink(dir.path().join("nowhere/at/all"), &blocker).unwrap();
+    let folder = blocker.join("project");
+    let dirs = vec![folder.clone()];
+    let e = save(
+        &dirs,
+        false,
+        "review",
+        EXAMPLES[2].1,
+        false,
+        &roster(),
+        SystemTime::UNIX_EPOCH,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(e.matches(folder.to_str().unwrap()).count(), 1, "{e}");
+}
+
 /// #496: `lanes` stops of `driver` that nothing reads, then a last stop that reads no summary
 /// either. `leaf` is the extra line each lane carries.
 fn j496_lanes(lanes: usize, driver: &str, leaf: &str) -> String {
