@@ -69,8 +69,8 @@ fn submitted_requires(flags: &[&str]) -> Vec<String> {
 
 #[test]
 fn cpu_model_and_bus_flags_become_required_labels_947() {
-    let requires = submitted_requires(&["--cpu-model", "Apple M2", "--bus", "mercury"]);
-    assert_eq!(requires, ["bus:mercury", "cpu:apple-m2"]);
+    let requires = submitted_requires(&["--cpu-model", "Intel(R) Core(TM)", "--bus", "mercury"]);
+    assert_eq!(requires, ["bus:mercury", "cpu:intel-core"]);
 }
 
 #[test]

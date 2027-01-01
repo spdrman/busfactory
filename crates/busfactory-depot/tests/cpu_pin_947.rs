@@ -3,12 +3,16 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::bus::Hardware;
+use busfactory_depot::fleet_report::build;
+use busfactory_depot_core::api::{BusesResponse, FleetStatus, QueueResponse};
+use busfactory_depot_core::bus::{BusInfo, Hardware};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::driver::{service_name, Launch};
 use busfactory_depot_core::fake::FakeDriver;
-use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
+use busfactory_depot_core::{
+    DepotError, ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -50,8 +54,8 @@ fn fleet() -> Fleet {
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
     for (bus, model) in [
-        ("plain", "Intel(R) Xeon(R) Gold 6130"),
-        ("mercury", "Apple M2 Pro"),
+        ("plain", "Intel(R) Core(TM) i7-14700F"),
+        ("mercury", "Apple"),
     ] {
         let hardware: Hardware =
             serde_json::from_value(serde_json::json!({"cpu": {"model": model, "cores": 8}}))
@@ -67,6 +71,10 @@ fn fleet() -> Fleet {
 
 impl Fleet {
     fn submit(&self, key: &str, cpus: u64, requires: &[&str]) -> TicketId {
+        self.try_submit(key, cpus, requires).unwrap()
+    }
+
+    fn try_submit(&self, key: &str, cpus: u64, requires: &[&str]) -> Result<TicketId, DepotError> {
         let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "bench"],
             "image": "rust",
@@ -78,8 +86,7 @@ impl Fleet {
         .unwrap();
         self.coordinator
             .submit(&alice(), &request)
-            .unwrap()
-            .ticket_id
+            .map(|reply| reply.ticket_id)
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {
@@ -134,11 +141,11 @@ async fn a_pinned_passenger_waits_for_its_bus_instead_of_taking_another_947() {
 #[tokio::test]
 async fn a_cpu_model_filters_the_buses_by_what_they_report_947() {
     let fleet = fleet();
-    let apple = fleet.submit("apple", 1, &["cpu:apple-m2"]);
-    let xeon = fleet.submit("xeon", 1, &["cpu:xeon"]);
+    let apple = fleet.submit("apple", 1, &["cpu:apple"]);
+    let intel = fleet.submit("intel", 1, &["cpu:intel-core"]);
     fleet.tick().await;
     assert!(fleet.lands_on(apple, "mercury"));
-    assert!(fleet.lands_on(xeon, "plain"));
+    assert!(fleet.lands_on(intel, "plain"));
 }
 
 #[tokio::test]
@@ -169,8 +176,75 @@ async fn the_buses_list_shows_the_cpu_each_bus_reports_947() {
     let reply = fleet.coordinator.buses().await;
     let lines = bus_lines(&reply);
     let mercury = lines.iter().find(|l| l.starts_with("mercury")).unwrap();
-    assert!(mercury.contains("Apple M2 Pro"), "{mercury}");
+    assert!(mercury.contains("Apple"), "{mercury}");
     assert!(mercury.contains("8 cores"), "{mercury}");
     let plain = lines.iter().find(|l| l.starts_with("plain")).unwrap();
-    assert!(plain.contains("Xeon"), "{plain}");
+    assert!(plain.contains("i7-14700F"), "{plain}");
+}
+
+fn colima(id: &str) -> BusInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "hostname": "colima",
+        "platform": {"arch": "amd64"},
+        "eligible": true,
+        "availability": "ready",
+        "total": {"nano_cpus": 4_000_000_000u64, "memory_bytes": 8 * GIB},
+        "reserved": null,
+        "observed_at_ms": 1_000_000,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_bus_name_two_buses_share_is_refused_at_submit_with_the_candidates_947() {
+    let fleet = fleet();
+    fleet.backend.add_bus_info(colima("colima-a"));
+    fleet.backend.add_bus_info(colima("colima-b"));
+    fleet.tick().await;
+    let e = fleet.try_submit("shared", 1, &["bus:colima"]).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument, "{}", e.message);
+    assert!(e.message.contains("bus:colima"), "{}", e.message);
+    assert!(e.message.contains("colima-a"), "{}", e.message);
+    assert!(e.message.contains("colima-b"), "{}", e.message);
+}
+
+#[tokio::test]
+async fn a_bus_id_pins_one_of_two_buses_that_share_a_hostname_947() {
+    let fleet = fleet();
+    fleet.backend.add_bus_info(colima("colima-a"));
+    fleet.backend.add_bus_info(colima("colima-b"));
+    fleet.tick().await;
+    let passenger = fleet.submit("by-id", 1, &["bus:colima-b"]);
+    fleet.tick().await;
+    assert!(fleet.lands_on(passenger, "colima-b"));
+}
+
+#[test]
+fn the_fleet_status_lines_show_each_bus_cpu_947() {
+    let mut mars = colima("id-mars");
+    mars.hostname = "mars".into();
+    mars.hardware = Some(
+        serde_json::from_value(serde_json::json!({
+            "cpu": {"model": "Intel(R) Core(TM) i7-14700F", "cores": 20}
+        }))
+        .unwrap(),
+    );
+    let buses = BusesResponse {
+        buses: vec![mars],
+        observed_at_ms: 1_000_000,
+        backend_healthy: true,
+        ..BusesResponse::default()
+    };
+    let report = build(
+        1_000_000,
+        &buses,
+        &QueueResponse::default(),
+        &FleetStatus::default(),
+        None,
+        &[],
+    );
+    let lines = report.lines();
+    let line = lines.iter().find(|l| l.starts_with("mars")).unwrap();
+    assert!(line.contains("i7-14700F"), "{line}");
 }
