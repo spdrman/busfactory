@@ -344,10 +344,13 @@ fn profile_queues(queued: &[&PassengerStatus], now: u64) -> Vec<ProfileQueue> {
 }
 
 impl QueueBlock {
-    pub fn busy(queued: &[PassengerStatus], running: &[PassengerStatus]) -> BTreeSet<String> {
+    pub fn busy<'a>(
+        queued: impl IntoIterator<Item = &'a PassengerStatus>,
+        outstanding: impl IntoIterator<Item = &'a PassengerStatus>,
+    ) -> BTreeSet<String> {
         queued
-            .iter()
-            .chain(running)
+            .into_iter()
+            .chain(outstanding)
             .map(|p| p.queue_name().to_string())
             .collect()
     }
@@ -356,12 +359,12 @@ impl QueueBlock {
         config: &DepotConfig,
         buses: &[BusInfo],
         queued: &[PassengerStatus],
-        running: &[PassengerStatus],
+        outstanding: &[PassengerStatus],
         load: Option<&crate::stats::Load>,
         now: u64,
     ) -> Vec<Self> {
         let queues = config.queues();
-        let busy = Self::busy(queued, running);
+        let busy = Self::busy(queued, outstanding);
         let mut blocks: Vec<Self> = queues
             .iter()
             .map(|(name, queue)| {
@@ -388,10 +391,15 @@ impl QueueBlock {
                                     .memory_bytes
                                     .saturating_sub(held.memory_bytes),
                             }),
-                            running: running
+                            running: outstanding
                                 .iter()
                                 .filter(|p| {
-                                    p.queue_name() == name
+                                    matches!(
+                                        p.state,
+                                        PassengerState::Starting
+                                            | PassengerState::Running
+                                            | PassengerState::Collecting
+                                    ) && p.queue_name() == name
                                         && p.trip.bus_id.as_deref() == Some(bus.id.as_str())
                                 })
                                 .count() as u32,

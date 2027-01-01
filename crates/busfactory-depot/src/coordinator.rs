@@ -1902,14 +1902,7 @@ impl Coordinator {
     pub async fn queue(&self) -> Result<QueueResponse, DepotError> {
         let buses = self.buses().await.buses;
         let (mut queued, running) = self.queue_lists()?;
-        let outstanding = {
-            let db = self.readers.get()?;
-            let outstanding: Vec<PassengerState> = PassengerState::ALL
-                .into_iter()
-                .filter(|s| s.is_outstanding())
-                .collect();
-            store::in_states(&db, &outstanding)?.len()
-        };
+        let outstanding = running.len();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let head = queued
             .first()
@@ -1947,14 +1940,11 @@ impl Coordinator {
                 .map(|r| r.passenger)
                 .collect())
         };
-        Ok((
-            read(&[PassengerState::Queued])?,
-            read(&[
-                PassengerState::Starting,
-                PassengerState::Running,
-                PassengerState::Collecting,
-            ])?,
-        ))
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        Ok((read(&[PassengerState::Queued])?, read(&outstanding)?))
     }
 
     fn placement_of(
@@ -5166,10 +5156,10 @@ impl Coordinator {
             }
         }
         let now = self.clock.now_ms();
-        let queued_queues: HashSet<String> = queued
-            .iter()
-            .map(|r| r.passenger.queue_name().to_string())
-            .collect();
+        let busy = QueueBlock::busy(
+            queued.iter().map(|r| &r.passenger),
+            placed.iter().map(|r| &r.passenger),
+        );
         let mut borrowers: HashMap<String, u32> = HashMap::new();
         for Record { passenger, .. } in &placed {
             let on = passenger
@@ -5497,10 +5487,7 @@ impl Coordinator {
                 .filter_map(|w| {
                     lender_of(&queues, w, &queue_name).map(|(lender, _)| (w.id.as_str(), lender))
                 })
-                .filter(|(_, lender)| {
-                    !queued_queues.contains(*lender)
-                        && running.get(*lender).copied().unwrap_or(0) == 0
-                })
+                .filter(|(_, lender)| !busy.contains(*lender))
                 .collect();
             let lendable = |n: &Bus| {
                 lenders.iter().any(|(id, _)| *id == n.id)
