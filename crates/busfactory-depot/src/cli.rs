@@ -559,13 +559,13 @@ pub struct PassengerArgs {
     #[arg(
         long = "cpu-model",
         value_name = "TEXT",
-        help = "Only a bus whose reported CPU model contains this text, ignoring case and spacing, e.g. \"apple m2\""
+        help = "Only a bus whose reported CPU model contains this text, ignoring case, spacing and (R)/(TM) marks, e.g. \"intel core\". A Mac bus reports only \"Apple\""
     )]
     pub cpu_model: Option<String>,
     #[arg(
         long,
         value_name = "NAME",
-        help = "Only the bus with this name (its id or hostname, ignoring case)"
+        help = "Only the bus with this name (its id or hostname, ignoring case); two buses sharing a hostname need the id"
     )]
     pub bus: Option<String>,
     /// Save files matching this glob (repeatable)

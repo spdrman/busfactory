@@ -16,8 +16,8 @@ use crate::driver::MAX_FLEET_NAME;
 use crate::error::{DepotError, ErrorCode};
 use crate::id::TicketId;
 use crate::request::{
-    is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
-    DRIVER_LABEL,
+    is_label, is_name, Alternative, ParcelPattern, PassengerRequest, Priority, BUS_LABEL,
+    CPU_LABEL, DEFAULT_PIDS_LIMIT, DRIVER_LABEL,
 };
 use crate::resources::{
     format_bytes, format_cpu, format_memory, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
@@ -1133,6 +1133,8 @@ impl DepotConfig {
             if let Some(label) = profile.requires.iter().find(|l| {
                 !is_label(l)
                     || !(declared.contains(l.as_str())
+                        || l.starts_with(CPU_LABEL)
+                        || l.starts_with(BUS_LABEL)
                         || l.strip_prefix(DRIVER_LABEL)
                             .is_some_and(|driver| drivers.contains(driver)))
             }) {

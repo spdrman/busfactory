@@ -30,7 +30,7 @@ use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
-use busfactory_depot_core::request::DRIVER_LABEL;
+use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
@@ -1731,6 +1731,28 @@ impl Coordinator {
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
+        let seen = lock(&self.seen_buses).clone();
+        for label in request.requires.iter().filter(|l| l.starts_with(BUS_LABEL)) {
+            let named: Vec<&BusInfo> = seen.iter().filter(|w| w.carries(label)).collect();
+            let by_id = named
+                .iter()
+                .filter(|w| Some(slug(&w.id).as_str()) == label.strip_prefix(BUS_LABEL))
+                .count();
+            if named.len() > 1 && by_id != 1 {
+                let candidates: Vec<String> = named
+                    .iter()
+                    .map(|w| format!("{} ({})", w.id, w.hostname))
+                    .collect();
+                return Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "{label} names {} buses: {}; pin one by its id",
+                        named.len(),
+                        candidates.join(", ")
+                    ),
+                ));
+            }
+        }
         let queue = resolve_queue(&self.config(), request)?;
         self.config().admit_to_queue(&queue, &who.name, request)?;
         let hint = hint_from(&peaks, &starved, request);

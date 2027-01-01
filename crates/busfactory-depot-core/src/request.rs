@@ -173,9 +173,13 @@ pub const BUS_LABEL: &str = "bus:";
 
 pub fn slug(text: &str) -> String {
     let mut out = String::new();
-    for c in text.chars() {
+    let unmarked = text
+        .to_ascii_lowercase()
+        .replace("(r)", " ")
+        .replace("(tm)", " ");
+    for c in unmarked.chars() {
         if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
+            out.push(c);
         } else if !out.is_empty() && !out.ends_with('-') {
             out.push('-');
         }
