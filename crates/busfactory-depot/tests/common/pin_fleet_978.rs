@@ -63,6 +63,8 @@ pub async fn fleet(buses: &[(&str, Arch, u64)], extra_toml: &str) -> Fleet {
             driver: None,
             disk_note: None,
             disk_cache_bytes: None,
+            queues: Vec::new(),
+            lent_to: Vec::new(),
             host: None,
             availability_reason: None,
             disk: None,

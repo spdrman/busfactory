@@ -11,8 +11,9 @@ use async_trait::async_trait;
 
 use crate::api::{
     BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage,
-    ParcelInfo, ParcelList, QueueResponse, RetryResponse, StageResponse, SubmitResponse,
-    WaitManyResponse, WaitResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_PASSENGERS,
+    ParcelInfo, ParcelList, QueueBlock, QueueResponse, RetryResponse, StageResponse,
+    SubmitResponse, WaitManyResponse, WaitResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+    MAX_WAIT_PASSENGERS,
 };
 use crate::bus::BusInfo;
 use crate::client::DepotClient;
@@ -329,7 +330,7 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
-                    queue: None,
+                    queue: request.queue.clone(),
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),
@@ -615,14 +616,17 @@ impl DepotClient for FakeClient {
             .values()
             .filter(|j| j.status.state.is_outstanding())
             .count();
-        Ok(QueueResponse::build(
-            &self.config,
-            &state.buses,
-            &queued,
-            None,
-            outstanding,
-            self.clock.now_ms(),
-        ))
+        let running: Vec<PassengerStatus> = state
+            .passengers
+            .values()
+            .map(|j| j.status.clone())
+            .filter(|s| s.state.is_outstanding())
+            .collect();
+        let now = self.clock.now_ms();
+        let mut response =
+            QueueResponse::build(&self.config, &state.buses, &queued, None, outstanding, now);
+        response.queues = QueueBlock::all(&self.config, &state.buses, &queued, &running, None, now);
+        Ok(response)
     }
 
     async fn images(&self) -> Result<ImagesResponse, DepotError> {

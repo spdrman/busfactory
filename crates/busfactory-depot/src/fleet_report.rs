@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use busfactory_depot_core::api::{
     BusesResponse, CacheChain, CacheLeftover, CacheStatus, FleetStatus, ListQuery, ProfileQueue,
-    QueueResponse, Reapable, Spread, MAX_LIST_LIMIT, REPORT_FIELDS,
+    QueueBlock, QueueResponse, Reapable, Spread, MAX_LIST_LIMIT, REPORT_FIELDS,
 };
 use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
@@ -56,6 +56,8 @@ pub struct QueueReport {
     pub states: BTreeMap<String, u32>,
     pub profiles: Vec<ProfileQueue>,
     pub cache_chains: Vec<CacheChain>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<QueueBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +446,7 @@ pub fn build(
             states: fleet.queue.clone(),
             profiles: queue.profiles.clone(),
             cache_chains: queue.cache_chains.clone(),
+            queues: queue.queues.clone(),
         },
         waits: WaitReport {
             queue_wait_ms_hour: fleet.queue_wait_spread_hour,

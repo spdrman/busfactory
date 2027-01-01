@@ -62,6 +62,8 @@ fn bus(id: &str, total: ResourceRequest) -> BusInfo {
         driver: None,
         disk_note: None,
         disk_cache_bytes: None,
+        queues: Vec::new(),
+        lent_to: Vec::new(),
         load: None,
     }
 }

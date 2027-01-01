@@ -197,6 +197,75 @@ pub struct ProfileQueue {
     pub oldest_wait_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueLimits {
+    pub max_running: u32,
+    pub max_running_per_bus: u32,
+    pub max_unfinished: u32,
+    pub max_unfinished_per_project: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    Member,
+    Lent,
+    Kept,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueBus {
+    pub bus: String,
+    pub hostname: String,
+    pub arch: String,
+    pub availability: Availability,
+    pub standing: Standing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent_by: Option<String>,
+    pub total: ResourceRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<ResourceRequest>,
+    #[serde(default)]
+    pub running: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueBlock {
+    pub name: String,
+    pub priority: u32,
+    #[serde(default)]
+    pub derived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_wait_ms: Option<u64>,
+    #[serde(default)]
+    pub limits: QueueLimits,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lend_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<ProfileQueue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<QueueBus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<QueueHead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueHead {
+    pub ticket_id: TicketId,
+    pub profile: String,
+    pub waited_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueueResponse {
     pub queued: u32,
@@ -220,6 +289,8 @@ pub struct QueueResponse {
     pub key_waits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<QueueBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -251,6 +322,125 @@ impl CacheChain {
     }
 }
 
+fn profile_queues(queued: &[&PassengerStatus], now: u64) -> Vec<ProfileQueue> {
+    let mut profiles: Vec<ProfileQueue> = Vec::new();
+    for passenger in queued {
+        let name = passenger.request.profile.as_deref().unwrap_or("custom");
+        let waited = now.saturating_sub(passenger.trip.created_at_ms);
+        match profiles.iter_mut().find(|p| p.profile == name) {
+            Some(p) => {
+                p.queued += 1;
+                p.oldest_wait_ms = p.oldest_wait_ms.max(waited);
+            }
+            None => profiles.push(ProfileQueue {
+                profile: name.to_string(),
+                queued: 1,
+                oldest_wait_ms: waited,
+            }),
+        }
+    }
+    profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+    profiles
+}
+
+impl QueueBlock {
+    pub fn busy<'a>(
+        queued: impl IntoIterator<Item = &'a PassengerStatus>,
+        outstanding: impl IntoIterator<Item = &'a PassengerStatus>,
+    ) -> BTreeSet<String> {
+        queued
+            .into_iter()
+            .chain(outstanding)
+            .map(|p| p.queue_name().to_string())
+            .collect()
+    }
+
+    pub fn all(
+        config: &DepotConfig,
+        buses: &[BusInfo],
+        queued: &[PassengerStatus],
+        outstanding: &[PassengerStatus],
+        load: Option<&crate::stats::Load>,
+        now: u64,
+    ) -> Vec<Self> {
+        let queues = config.queues();
+        let busy = Self::busy(queued, outstanding);
+        let mut blocks: Vec<Self> = queues
+            .iter()
+            .map(|(name, queue)| {
+                let mut waiting: Vec<&PassengerStatus> =
+                    queued.iter().filter(|p| p.queue_name() == name).collect();
+                waiting.sort_by_key(|p| std::cmp::Reverse(p.request.priority));
+                let tick = load.and_then(|l| l.queues.get(name));
+                let rows = buses
+                    .iter()
+                    .filter_map(|bus| {
+                        let (standing, lent_by) = bus.standing_in(&queues, name, &busy)?;
+                        Some(QueueBus {
+                            bus: bus.id.clone(),
+                            hostname: bus.hostname.clone(),
+                            arch: bus.platform.arch.as_str().to_string(),
+                            availability: bus.availability,
+                            standing,
+                            lent_by,
+                            total: bus.total,
+                            free: bus.reserved.map(|held| ResourceRequest {
+                                nano_cpus: bus.total.nano_cpus.saturating_sub(held.nano_cpus),
+                                memory_bytes: bus
+                                    .total
+                                    .memory_bytes
+                                    .saturating_sub(held.memory_bytes),
+                            }),
+                            running: outstanding
+                                .iter()
+                                .filter(|p| {
+                                    matches!(
+                                        p.state,
+                                        PassengerState::Starting
+                                            | PassengerState::Running
+                                            | PassengerState::Collecting
+                                    ) && p.queue_name() == name
+                                        && p.trip.bus_id.as_deref() == Some(bus.id.as_str())
+                                })
+                                .count() as u32,
+                            held_back: bus.held_back.clone(),
+                        })
+                    })
+                    .collect();
+                Self {
+                    name: name.clone(),
+                    priority: queue.priority,
+                    derived: !config.queues.contains_key(name),
+                    queued: tick.map(|l| l.queued),
+                    running: tick.map(|l| l.running),
+                    oldest_wait_ms: tick.and_then(|l| l.oldest_pending_age_ms),
+                    limits: QueueLimits {
+                        max_running: queue.max_running,
+                        max_running_per_bus: queue.max_running_per_bus,
+                        max_unfinished: queue.max_unfinished,
+                        max_unfinished_per_project: queue.max_unfinished_per_project,
+                    },
+                    lend_to: queue.lend_to.clone(),
+                    profiles: profile_queues(&waiting, now),
+                    buses: rows,
+                    head: waiting.first().map(|p| QueueHead {
+                        ticket_id: p.id,
+                        profile: p
+                            .request
+                            .profile
+                            .clone()
+                            .unwrap_or_else(|| "custom".to_string()),
+                        waited_ms: now.saturating_sub(p.trip.created_at_ms),
+                        reason: p.reason.clone(),
+                    }),
+                }
+            })
+            .collect();
+        blocks.sort_by_key(|b| (b.name != "default", b.name.clone()));
+        blocks
+    }
+}
+
 impl QueueResponse {
     pub fn build(
         config: &DepotConfig,
@@ -262,23 +452,7 @@ impl QueueResponse {
     ) -> Self {
         let mut queued: Vec<&PassengerStatus> = queued.iter().collect();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
-        let mut profiles: Vec<ProfileQueue> = Vec::new();
-        for passenger in &queued {
-            let name = passenger.request.profile.as_deref().unwrap_or("custom");
-            let waited = now.saturating_sub(passenger.trip.created_at_ms);
-            match profiles.iter_mut().find(|p| p.profile == name) {
-                Some(p) => {
-                    p.queued += 1;
-                    p.oldest_wait_ms = p.oldest_wait_ms.max(waited);
-                }
-                None => profiles.push(ProfileQueue {
-                    profile: name.to_string(),
-                    queued: 1,
-                    oldest_wait_ms: waited,
-                }),
-            }
-        }
-        profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+        let profiles = profile_queues(&queued, now);
         let mut cache_chains: Vec<CacheChain> = Vec::new();
         let key_waits: Vec<String> = queued
             .iter()
@@ -351,6 +525,7 @@ impl QueueResponse {
             cache_chains,
             key_waits,
             load: None,
+            queues: Vec::new(),
         }
     }
 
@@ -566,6 +741,8 @@ pub struct FleetStatus {
     pub report_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<crate::stats::Load>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<QueueBlock>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
