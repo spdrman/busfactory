@@ -428,6 +428,7 @@ impl Default for Client {
 #[serde(default, deny_unknown_fields)]
 pub struct Cleanup {
     pub keep_last_images: u32,
+    pub registry_keep_last: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
     pub reap: ReapMode,
@@ -438,6 +439,7 @@ impl Default for Cleanup {
     fn default() -> Self {
         Self {
             keep_last_images: 3,
+            registry_keep_last: 3,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
             reap: ReapMode::Report,

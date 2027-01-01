@@ -91,6 +91,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a bus does not answer", "busfactory depot cache list shows the key as destroying and its buses; bring the bus back, or busfactory depot cache drop --forget-bus <bus> when it is gone for good"),
     ("cache-shared-volume", "a bus's work_volume points at a device, so every cache key on it would share one directory and keyed passengers run there without a saved cache", "remove work_volume from [buses.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload"),
     ("cache-no-engine", "keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache", "set [fleet.bus_engines] <bus> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"bus engine for <bus>\", since a reload keeps fleet.bus_engines as it was"),
+    ("registry-unused", "the registry holds much that no approved image, running service or newest-per-repo rule needs", "busfactory depot registry prune --dry-run on the manager says what would go; without --dry-run it deletes those manifests and garbage collects with the registry stopped for a moment, so run it when no passenger is starting (a registry started before REGISTRY_STORAGE_DELETE_ENABLED=true was added must be recreated with it first, see docs/depot/DEPLOY.md step 4)"),
     ("reapable", "exited task containers of finished trips sit on a bus and cleanup.reap is report", "run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
@@ -837,8 +838,31 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
     }
 }
 
-fn registry_check(_plan: Result<&crate::registry_prune::Plan, &str>) -> Check {
-    check("registry", Verdict::Ok, "")
+fn registry_check(plan: Result<&crate::registry_prune::Plan, &str>) -> Check {
+    match plan {
+        Err(why) => check(
+            "registry unused",
+            Verdict::Warn,
+            format!("cannot read the registry's images: {why}"),
+        ),
+        Ok(plan) => {
+            let unused = plan.freed_bytes();
+            let verdict = if unused * 4 > plan.total_bytes {
+                Verdict::Warn
+            } else {
+                Verdict::Ok
+            };
+            check(
+                "registry unused",
+                verdict,
+                format!(
+                    "the registry holds {} of images, {} of it not needed by the config, a running service or the newest kept per repo",
+                    crate::registry_prune::gib(plan.total_bytes),
+                    crate::registry_prune::gib(unused)
+                ),
+            )
+        }
+    }
 }
 
 fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Check> {
@@ -1375,6 +1399,15 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 format!("{} is in its registry", image.reference),
             ),
         });
+    }
+
+    if local.is_ok() && !approved.is_empty() {
+        checks.push(
+            match crate::registry_prune::read_plan(config, approved).await {
+                Ok(plan) => registry_check(Ok(&plan)),
+                Err(why) => registry_check(Err(&why)),
+            },
+        );
     }
 
     let state_dir = &config.server.state_dir;

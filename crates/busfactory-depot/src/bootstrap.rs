@@ -258,7 +258,7 @@ pub fn plan(b: &Bootstrap, m: &Material) -> Vec<Step> {
         step(
             "registry",
             format!(
-                "docker rm -f depot-registry; docker run -d --name depot-registry --restart unless-stopped -p {REGISTRY_PORT}:{REGISTRY_PORT} -v depot-registry:/var/lib/registry -v {scratch}/tls:/certs:ro -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt -e REGISTRY_HTTP_TLS_KEY=/certs/server.key {}",
+                "docker rm -f depot-registry; docker run -d --name depot-registry --restart unless-stopped -p {REGISTRY_PORT}:{REGISTRY_PORT} -v depot-registry:/var/lib/registry -v {scratch}/tls:/certs:ro -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt -e REGISTRY_HTTP_TLS_KEY=/certs/server.key -e REGISTRY_STORAGE_DELETE_ENABLED=true {}",
                 word(&b.registry_image)
             ),
             None,

@@ -75,11 +75,25 @@ Keep `ca.key` off the fleet. `server.key` is mode 600 and owned by whoever reads
 depot only runs images pinned by digest, from a registry every bus can pull from. On the manager, with `server.crt` and `server.key` in `/etc/depot/tls`:
 
 ```sh
-docker run -d --restart unless-stopped --name registry -p 5000:5000 \
+docker run -d --restart unless-stopped --name depot-registry -p 5000:5000 \
   -v depot-registry:/var/lib/registry -v /etc/depot/tls:/certs:ro \
   -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt -e REGISTRY_HTTP_TLS_KEY=/certs/server.key \
+  -e REGISTRY_STORAGE_DELETE_ENABLED=true \
   registry:2
 ```
+
+`REGISTRY_STORAGE_DELETE_ENABLED=true` is what lets `busfactory depot registry prune` delete manifests; without it the registry only grows. A registry that was started without it (an older `depot bootstrap`, or step 4 as it used to read) is recreated with the same command: `docker rm -f depot-registry`, then the `docker run` above. The images live in the `depot-registry` volume, so nothing is lost, and pulls and pushes fail only for the few seconds between the two commands. `prune` says so when it meets a registry that refuses deletes, and changes nothing.
+
+### Keeping the registry small
+
+Run this on the manager, with the coordinator's config (`--dry-run` first):
+
+```sh
+busfactory depot registry prune --dry-run
+busfactory depot registry prune
+```
+
+It asks the registry for every repository and tag (trial repositories included) and keeps, per repository: every digest under `[images]` (and `[guard_images]` of the `setup.toml` beside the config), every image a Swarm service or a container on the manager runs right now (a tag reference keeps the manifest the tag points at), and the newest `cleanup.registry_keep_last` (default 3, `--keep-last N` for one run) by the image's creation time; an index keeps the manifests it lists. It refuses to run when the config approves no image. The rest are deleted through the API, and it then runs `registry garbage-collect --delete-untagged` in a one-off container on the registry's volume. Collecting needs the registry stopped (or read-only), so it does `docker stop depot-registry`, collects, and `docker start depot-registry` again, and it starts the registry again even when the collection fails; pulls and pushes fail while it is down, so run it when no passenger is starting. `--no-collect` deletes the manifests and leaves the collection for a quiet moment, `--container NAME` names a registry container that is not called `depot-registry`, `--registry host:port` and `--ca <file>` override what it reads from the approved images and `client.ca_file`. `busfactory doctor --depot` shows the registry's size and how much of it a prune would free (`registry-unused`).
 
 On every bus, so the daemon trusts it:
 
