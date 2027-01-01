@@ -573,3 +573,101 @@ async fn an_old_client_reads_the_status_and_the_queue_that_now_carry_load_993() 
     assert_eq!((old.queued, old.outstanding), (0, 1));
     let _ = old.startable_within_timeout;
 }
+
+#[tokio::test]
+async fn a_retry_a_tick_after_the_failure_is_counted_once_and_the_first_trip_requeued_993() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    align(&fleet);
+    let a = fleet.submit("a", 1);
+    fleet.tick().await;
+    fleet.backend.finish(&service_name("local", a, 1), 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(a), PassengerState::Failed);
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    fleet.coordinator.retry(&alice(), a, false).unwrap();
+    fleet.tick().await;
+    fleet.backend.finish(&service_name("local", a, 2), 0);
+    fleet.tick().await;
+    assert_eq!(fleet.state(a), PassengerState::Succeeded);
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+
+    let hour = series(&fleet, "1h");
+    assert_eq!(sum(&hour, |p| p.accepted), 1);
+    assert_eq!(sum(&hour, |p| p.finished), 1);
+    assert_eq!(sum(&hour, |p| p.succeeded), 1);
+    assert_eq!(sum(&hour, |p| p.requeued), 1);
+    assert_eq!(hour.points.last().unwrap().in_system.last, 0);
+    assert_eq!(
+        fleet
+            .coordinator
+            .queue()
+            .await
+            .unwrap()
+            .load
+            .unwrap()
+            .in_system,
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_live_series_equals_a_replay_of_the_same_journal_993() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    align(&fleet);
+    let a = fleet.submit("a", 1);
+    let b = fleet.submit("b", 1);
+    let c = fleet.submit("c", 1);
+    fleet.tick().await;
+    fleet.backend.finish(&service_name("local", a, 1), 1);
+    fleet.tick().await;
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    fleet.coordinator.cancel(&alice(), c).unwrap();
+    fleet.tick().await;
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    fleet.coordinator.retry(&alice(), a, false).unwrap();
+    fleet.tick().await;
+    fleet.finish(b).await;
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    fleet.backend.finish(&service_name("local", a, 2), 0);
+    fleet.tick().await;
+    next_minute(&fleet);
+    fleet.coordinator.sample().unwrap();
+    let live = series(&fleet, "24h");
+    let live_hour = series(&fleet, "1h");
+
+    let Fleet {
+        dir,
+        clock,
+        backend,
+        coordinator,
+    } = fleet;
+    drop(coordinator);
+    let mut config = DepotConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let again = Fleet {
+        coordinator: Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap(),
+        dir,
+        clock,
+        backend,
+    };
+    again.coordinator.sample().unwrap();
+    assert_eq!(series(&again, "24h").points, live.points);
+    assert_eq!(series(&again, "1h").points, live_hour.points);
+    assert_eq!(sum(&live_hour, |p| p.accepted), 3);
+    assert_eq!(sum(&live_hour, |p| p.requeued), 1);
+}
