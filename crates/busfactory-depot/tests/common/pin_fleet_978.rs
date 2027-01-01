@@ -18,6 +18,7 @@ pub struct Fleet {
     pub clock: Arc<FakeClock>,
     pub backend: Arc<FakeDriver>,
     pub coordinator: Arc<Coordinator>,
+    pub config: DepotConfig,
 }
 
 fn size(cpus: u64, gib: u64) -> ResourceRequest {
@@ -75,6 +76,9 @@ pub async fn fleet(buses: &[(&str, Arch, u64)], extra_toml: &str) -> Fleet {
     config.fleet.max_outstanding_services = 200;
     config.fleet.max_accepted_passengers = 100_000;
     config.fleet.max_passengers_per_project = 100_000;
+    if !extra_toml.contains("pin_after_seconds") {
+        config.fleet.pin_after_seconds = 0;
+    }
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
         config.images.insert(
             alias.into(),
@@ -85,12 +89,14 @@ pub async fn fleet(buses: &[(&str, Arch, u64)], extra_toml: &str) -> Fleet {
             },
         );
     }
-    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
     Fleet {
         _dir: dir,
         clock,
         backend,
         coordinator,
+        config,
     }
 }
 
@@ -114,6 +120,43 @@ pub fn request(key: &str, arch: Arch, cpus: u64, timeout_seconds: u64) -> serde_
 }
 
 impl Fleet {
+    pub fn restart(self) -> Fleet {
+        let Fleet {
+            _dir,
+            clock,
+            backend,
+            coordinator,
+            config,
+        } = self;
+        drop(coordinator);
+        let coordinator =
+            Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
+        Fleet {
+            _dir,
+            clock,
+            backend,
+            coordinator,
+            config,
+        }
+    }
+
+    pub fn audited(&self, kind: &str) -> Vec<serde_json::Value> {
+        self.coordinator
+            .audit_since(0)
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.kind == kind)
+            .map(|entry| entry.detail)
+            .collect()
+    }
+
+    pub fn pinned(&self, passenger: TicketId) -> Vec<serde_json::Value> {
+        self.audited("pin_set")
+            .into_iter()
+            .filter(|d| d["passenger"] == passenger.to_string())
+            .collect()
+    }
+
     pub fn send(&self, wanted: serde_json::Value) -> TicketId {
         let wanted = serde_json::from_value(wanted).unwrap();
         self.coordinator

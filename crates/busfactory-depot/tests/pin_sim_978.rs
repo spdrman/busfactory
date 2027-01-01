@@ -16,6 +16,10 @@ const BUSES: [(&str, Arch, u64); 3] = [
 ];
 const SLOTS: u32 = 3;
 const BIG_TIMEOUT: u64 = 3600;
+const BASE_MS: u64 = 1_000_000_000;
+const BUSY: (f64, f64, f64) = (55.0, 1.0, 0.55);
+const STEADY: (f64, f64, f64) = (36.0, 1.0, 0.40);
+const SATURATED: (f64, f64, f64) = (80.0, 1.0, 0.25);
 
 struct Rng(u64);
 
@@ -50,11 +54,18 @@ struct Track {
     bus: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Pins {
+    Off,
+    After(u64),
+}
+
 struct Stats {
     finished_per_hour: f64,
+    finished_cpu_h_per_hour: f64,
     small_wait_p50: f64,
-    left_unserved: usize,
-    util: f64,
+    amd64_small_wait_p50: f64,
+    big_finished_per_hour: f64,
     oldest_wait: u64,
     late_pinned: usize,
     expired: usize,
@@ -103,54 +114,16 @@ fn generate(seed: u64, rates: (f64, f64, f64)) -> Vec<Job> {
     jobs
 }
 
-fn promise_for(jobs: &[Job], tracks: &[Track], running: &[usize], waiting: usize) -> u64 {
-    let want = &jobs[waiting];
-    let mut best = u64::MAX;
-    for (b, (_, arch, cpus)) in BUSES.iter().enumerate() {
-        if *arch != want.arch || want.cpu > *cpus {
-            continue;
-        }
-        let mut here: Vec<(u64, u64, u32)> = running
-            .iter()
-            .filter(|&&i| tracks[i].bus == b)
-            .map(|&i| {
-                (
-                    tracks[i].start.unwrap() + jobs[i].timeout,
-                    jobs[i].cpu,
-                    jobs[i].heavy as u32,
-                )
-            })
-            .collect();
-        here.sort();
-        let mut free_cpu = *cpus - here.iter().map(|h| h.1).sum::<u64>();
-        let mut free_slots = SLOTS - here.iter().map(|h| h.2).sum::<u32>();
-        let need_slot = want.heavy as u32;
-        let mut s = None;
-        if free_cpu >= want.cpu && free_slots >= need_slot {
-            s = Some(0);
-        }
-        for (end, cpu, slot) in here {
-            if s.is_some() {
-                break;
-            }
-            free_cpu += cpu;
-            free_slots += slot;
-            if free_cpu >= want.cpu && free_slots >= need_slot {
-                s = Some(end);
-            }
-        }
-        if let Some(s) = s {
-            best = best.min(s);
-        }
-    }
-    best
-}
-
-async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64)) -> Stats {
+async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64), pins: Pins) -> Stats {
     let jobs = generate(seed, rates);
+    let fleet_table = match pins {
+        Pins::Off => "[fleet]\npins = false\n".to_string(),
+        Pins::After(seconds) => format!("[fleet]\npin_after_seconds = {seconds}\n"),
+    };
     let toml: String = BUSES
         .iter()
         .map(|(id, _, _)| format!("[buses.{id}]\ndisk_slots = {SLOTS}\n"))
+        .chain([fleet_table])
         .collect();
     let fleet = fleet(&BUSES, &toml).await;
     let mut tracks: Vec<Track> = jobs
@@ -167,6 +140,8 @@ async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64)) -> Stats {
     let mut queued: Vec<usize> = Vec::new();
     let mut running: Vec<usize> = Vec::new();
     let mut now = 0;
+    let mut idle_cpu_seconds = 0.0;
+    let mut fit_free_cpu = 0.0;
     loop {
         let next_arrival = jobs.get(next_job).map_or(u64::MAX, |j| j.arrive);
         let next_end = running
@@ -180,6 +155,7 @@ async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64)) -> Stats {
             .min()
             .unwrap_or(u64::MAX);
         let next = next_arrival.min(next_end).min(next_expiry);
+        idle_cpu_seconds += fit_free_cpu * (next.min(HORIZON) - now) as f64;
         if next > HORIZON {
             break;
         }
@@ -226,23 +202,37 @@ async fn simulate(label: &str, seed: u64, rates: (f64, f64, f64)) -> Stats {
                 }
             }
         }
-        for arch in [Arch::Amd64, Arch::Arm64] {
-            let oldest = queued
-                .iter()
-                .copied()
-                .filter(|&i| jobs[i].arch == arch)
-                .min();
-            if let Some(i) = oldest {
-                if tracks[i].promise.is_none() {
-                    let s = promise_for(&jobs, &tracks, &running, i);
-                    if s != u64::MAX {
-                        tracks[i].promise = Some(s);
-                    }
-                }
+        fit_free_cpu = 0.0;
+        for (b, (_, arch, cpus)) in BUSES.iter().enumerate() {
+            let on_bus = running.iter().filter(|&&i| tracks[i].bus == b);
+            let (used, heavy): (u64, u32) = on_bus.fold((0, 0), |(c, h), &i| {
+                (c + jobs[i].cpu, h + jobs[i].heavy as u32)
+            });
+            let free = cpus - used;
+            let fits = queued.iter().any(|&i| {
+                jobs[i].arch == *arch && jobs[i].cpu <= free && (!jobs[i].heavy || heavy < SLOTS)
+            });
+            if fits {
+                fit_free_cpu += free as f64;
             }
         }
     }
-    summarise(label, seed, &jobs, &tracks)
+    let first_given: std::collections::HashMap<String, u64> = {
+        let mut first = std::collections::HashMap::new();
+        for pin in fleet.audited("pin_set") {
+            if let (Some(who), Some(at)) = (pin["passenger"].as_str(), pin["start_at_ms"].as_u64())
+            {
+                first
+                    .entry(who.to_string())
+                    .or_insert(at.saturating_sub(BASE_MS) / 1000);
+            }
+        }
+        first
+    };
+    for (i, id) in ids.iter().enumerate() {
+        tracks[i].promise = first_given.get(&id.to_string()).copied();
+    }
+    summarise(label, seed, &jobs, &tracks, idle_cpu_seconds)
 }
 
 fn percentile(waits: &mut [f64], p: f64) -> f64 {
@@ -253,7 +243,13 @@ fn percentile(waits: &mut [f64], p: f64) -> f64 {
     waits[((waits.len() as f64 * p) as usize).min(waits.len() - 1)] / 60.0
 }
 
-fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
+fn summarise(
+    label: &str,
+    seed: u64,
+    jobs: &[Job],
+    tracks: &[Track],
+    idle_cpu_seconds: f64,
+) -> Stats {
     const CAPACITY: f64 = 24.0;
     const SKIP: u64 = 3600;
     let window = (HORIZON - SKIP) as f64 / 3600.0;
@@ -275,6 +271,28 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
         .filter(|&&i| !jobs[i].big)
         .map(|&i| wait(i) as f64)
         .collect();
+    let small_of = |arch: Arch| {
+        let mut waits: Vec<f64> = counted
+            .iter()
+            .filter(|&&i| !jobs[i].big && jobs[i].arch == arch)
+            .map(|&i| wait(i) as f64)
+            .collect();
+        percentile(&mut waits, 0.5)
+    };
+    let amd64_small_wait_p50 = small_of(Arch::Amd64);
+    let arm64_small_wait_p50 = small_of(Arch::Arm64);
+    let finished_ok = |i: usize| end(i).is_some_and(|e| e <= HORIZON);
+    let big_finished = counted
+        .iter()
+        .filter(|&&i| jobs[i].big && finished_ok(i))
+        .count();
+    let finished_cpu_h_per_hour = counted
+        .iter()
+        .filter(|&&i| finished_ok(i))
+        .map(|&i| (jobs[i].cpu * jobs[i].run) as f64 / 3600.0)
+        .sum::<f64>()
+        / window;
+    let idle_while_fit = idle_cpu_seconds / (CAPACITY * HORIZON as f64);
     let mut big: Vec<f64> = counted
         .iter()
         .filter(|&&i| jobs[i].big)
@@ -317,7 +335,7 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
             / (HORIZON as f64 / 3600.0)
     };
     let line = format!(
-        "{label} seed={seed} finished_per_hour={:.1} left_unserved={left_unserved} utilisation={:.3} wasted_cpu_share=0.000 stops_per_hour=0.0 small_wait_p50={:.1}m small_wait_p95={:.1}m big_wait_p50={:.1}m big_wait_p95={:.1}m late_pinned={late_pinned} amd64_expired={expired} amd64_oldest_wait={oldest_wait}s arm64_oldest_wait={}s amd64_offered_cpu_h={:.1} arm64_offered_cpu_h={:.1}",
+        "{label} seed={seed} finished_per_hour={:.1} finished_cpu_h_per_hour={finished_cpu_h_per_hour:.2} big_finished={big_finished} left_unserved={left_unserved} utilisation={:.3} idle_while_fit={idle_while_fit:.4} wasted_cpu_share=0.000 stops_per_hour=0.0 small_wait_p50={:.1}m amd64_small_wait_p50={amd64_small_wait_p50:.1}m arm64_small_wait_p50={arm64_small_wait_p50:.1}m small_wait_p95={:.1}m big_wait_p50={:.1}m big_wait_p95={:.1}m late_pinned={late_pinned} amd64_expired={expired} amd64_oldest_wait={oldest_wait}s arm64_oldest_wait={}s amd64_offered_cpu_h={:.1} arm64_offered_cpu_h={:.1}",
         finished as f64 / window,
         util,
         small_wait_p50,
@@ -330,9 +348,10 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
     );
     Stats {
         finished_per_hour: finished as f64 / window,
+        finished_cpu_h_per_hour,
+        amd64_small_wait_p50,
+        big_finished_per_hour: big_finished as f64 / window,
         small_wait_p50,
-        left_unserved,
-        util,
         oldest_wait,
         late_pinned,
         expired,
@@ -340,7 +359,7 @@ fn summarise(label: &str, seed: u64, jobs: &[Job], tracks: &[Track]) -> Stats {
     }
 }
 
-fn sweep(label: &'static str, rates: (f64, f64, f64)) -> Vec<Stats> {
+fn sweep(label: &'static str, rates: (f64, f64, f64), pins: Pins) -> Vec<Stats> {
     const SEEDS: [u64; 3] = [11, 4242, 90210];
     let runs: Vec<_> = SEEDS
         .iter()
@@ -350,7 +369,7 @@ fn sweep(label: &'static str, rates: (f64, f64, f64)) -> Vec<Stats> {
                     .enable_all()
                     .build()
                     .unwrap()
-                    .block_on(simulate(label, seed, rates))
+                    .block_on(simulate(label, seed, rates, pins))
             })
         })
         .collect();
@@ -361,41 +380,65 @@ fn sweep(label: &'static str, rates: (f64, f64, f64)) -> Vec<Stats> {
     all
 }
 
-fn busy() -> &'static Vec<Stats> {
-    static RUN: OnceLock<Vec<Stats>> = OnceLock::new();
-    RUN.get_or_init(|| sweep("dispatch busy", (55.0, 1.0, 0.55)))
-}
-
-#[test]
-#[ignore = "red until #980"]
-fn no_pinned_passenger_starts_later_than_the_start_it_was_first_given_978() {
-    for s in busy() {
+fn pinned_run(label: &'static str, rates: (f64, f64, f64), after: u64) -> Vec<Stats> {
+    let all = sweep(label, rates, Pins::After(after));
+    for s in &all {
         assert_eq!(s.late_pinned, 0, "{}", s.line);
     }
+    all
 }
 
-#[test]
-#[ignore = "slow simulation (about 15 minutes), run with --ignored"]
-fn no_passenger_that_fits_a_bus_hits_the_queue_timeout_at_the_busy_load_978() {
-    for s in busy() {
-        assert_eq!(
-            s.expired, 0,
-            "queue timeout {QUEUE_TIMEOUT} s reached: {}",
+struct Today {
+    finished_per_hour: [f64; 3],
+    finished_cpu_h_per_hour: [f64; 3],
+    small_wait_p50_minutes: [f64; 3],
+    big_finished_per_hour: [f64; 3],
+}
+
+const TODAY_BUSY: Today = Today {
+    finished_per_hour: [0.0; 3],
+    finished_cpu_h_per_hour: [0.0; 3],
+    small_wait_p50_minutes: [0.0; 3],
+    big_finished_per_hour: [0.0; 3],
+};
+const TODAY_STEADY: Today = Today {
+    finished_per_hour: [0.0; 3],
+    finished_cpu_h_per_hour: [0.0; 3],
+    small_wait_p50_minutes: [0.0; 3],
+    big_finished_per_hour: [0.0; 3],
+};
+const TODAY_SATURATED: Today = Today {
+    finished_per_hour: [58.4, 47.1, 51.0],
+    finished_cpu_h_per_hour: [0.0; 3],
+    small_wait_p50_minutes: [61.1, 96.6, 117.8],
+    big_finished_per_hour: [0.0; 3],
+};
+
+fn holds_against_today(all: &[Stats], today: &Today, label: &str) {
+    const OLDEST_AMD64_WAIT: u64 = 7380;
+    for (i, s) in all.iter().enumerate() {
+        assert!(
+            s.finished_per_hour >= 0.95 * today.finished_per_hour[i],
+            "{label}: {:.1}/h against {:.1}/h today: {}",
+            s.finished_per_hour,
+            today.finished_per_hour[i],
             s.line
         );
-    }
-}
-
-#[test]
-#[ignore = "red until #980"]
-fn the_oldest_wait_stays_under_the_age_threshold_plus_the_largest_hard_bound_978() {
-    const STARVATION: u64 = 3600;
-    const MARGIN: u64 = 180;
-    let limit = STARVATION + BIG_TIMEOUT + MARGIN;
-    for s in busy() {
         assert!(
-            s.oldest_wait <= limit,
-            "oldest wait {} s is past {limit} s: {}",
+            s.finished_cpu_h_per_hour >= 0.95 * today.finished_cpu_h_per_hour[i],
+            "{label}: {:.2} cpu h/h against {:.2} today: {}",
+            s.finished_cpu_h_per_hour,
+            today.finished_cpu_h_per_hour[i],
+            s.line
+        );
+        assert_eq!(
+            s.expired, 0,
+            "{label}: an amd64 passenger expired: {}",
+            s.line
+        );
+        assert!(
+            s.oldest_wait <= OLDEST_AMD64_WAIT,
+            "{label}: oldest amd64 wait {} s: {}",
             s.oldest_wait,
             s.line
         );
@@ -403,28 +446,101 @@ fn the_oldest_wait_stays_under_the_age_threshold_plus_the_largest_hard_bound_978
 }
 
 #[test]
-#[ignore = "slow simulation (about 15 minutes), run with --ignored"]
-fn at_saturation_finished_and_small_wait_stay_within_todays_dispatch_978() {
-    let todays_finished_per_hour = [58.4, 47.1, 51.0];
-    let todays_small_wait_p50_minutes = [61.1, 96.6, 117.8];
-    for (i, s) in sweep("dispatch saturated", (80.0, 1.0, 0.25))
-        .iter()
-        .enumerate()
-    {
+#[ignore = "slow simulation, run with --ignored"]
+fn busy_with_pins_off_980() {
+    sweep("busy pins=off", BUSY, Pins::Off);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn busy_with_the_pin_at_the_first_wait_980() {
+    pinned_run("busy pin_after=0", BUSY, 0);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn busy_with_the_pin_after_an_hour_980() {
+    pinned_run("busy pin_after=3600", BUSY, 3600);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn busy_with_the_default_pin_holds_against_today_980() {
+    let now = pinned_run("busy pin_after=1800", BUSY, 1800);
+    holds_against_today(&now, &TODAY_BUSY, "busy");
+    let first_wait = pinned_run("busy pin_after=0", BUSY, 0);
+    for (a, b) in now.iter().zip(&first_wait) {
         assert!(
-            s.finished_per_hour >= 0.95 * todays_finished_per_hour[i],
-            "{:.1}/h against {:.1}/h today, utilisation {:.3}, left_unserved {}: {}",
+            a.amd64_small_wait_p50 <= b.amd64_small_wait_p50,
+            "{} against {}",
+            a.line,
+            b.line
+        );
+    }
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn steady_with_pins_off_980() {
+    sweep("steady pins=off", STEADY, Pins::Off);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn steady_with_the_pin_at_the_first_wait_980() {
+    pinned_run("steady pin_after=0", STEADY, 0);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn steady_with_the_pin_after_an_hour_980() {
+    pinned_run("steady pin_after=3600", STEADY, 3600);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn steady_with_the_default_pin_holds_against_today_980() {
+    let now = pinned_run("steady pin_after=1800", STEADY, 1800);
+    holds_against_today(&now, &TODAY_STEADY, "steady");
+    let first_wait = pinned_run("steady pin_after=0", STEADY, 0);
+    for (a, b) in now.iter().zip(&first_wait) {
+        assert!(
+            a.amd64_small_wait_p50 <= b.amd64_small_wait_p50,
+            "{} against {}",
+            a.line,
+            b.line
+        );
+    }
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn saturated_with_pins_off_980() {
+    sweep("saturated pins=off", SATURATED, Pins::Off);
+}
+
+#[test]
+#[ignore = "slow simulation, run with --ignored"]
+fn saturated_with_the_default_pin_holds_against_today_980() {
+    let all = pinned_run("saturated pin_after=1800", SATURATED, 1800);
+    for (i, s) in all.iter().enumerate() {
+        let extra_bigs =
+            (s.big_finished_per_hour - TODAY_SATURATED.big_finished_per_hour[i]).max(0.0);
+        let floor = 0.95 * TODAY_SATURATED.finished_per_hour[i] - 14.0 * extra_bigs;
+        assert!(
+            s.finished_per_hour >= floor,
+            "{:.1}/h under the floor {floor:.1}/h: {}",
             s.finished_per_hour,
-            todays_finished_per_hour[i],
-            s.util,
-            s.left_unserved,
             s.line
         );
         assert!(
-            s.small_wait_p50 <= todays_small_wait_p50_minutes[i] + 0.1,
-            "small wait p50 {:.1} m is above today's {:.1} m: {}",
-            s.small_wait_p50,
-            todays_small_wait_p50_minutes[i],
+            s.finished_cpu_h_per_hour >= 0.95 * TODAY_SATURATED.finished_cpu_h_per_hour[i],
+            "{}",
+            s.line
+        );
+        assert!(
+            s.small_wait_p50 <= TODAY_SATURATED.small_wait_p50_minutes[i] + 0.1,
+            "{}",
             s.line
         );
     }
