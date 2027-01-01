@@ -5156,10 +5156,10 @@ impl Coordinator {
             }
         }
         let now = self.clock.now_ms();
-        let busy = QueueBlock::busy(
-            queued.iter().map(|r| &r.passenger),
-            placed.iter().map(|r| &r.passenger),
-        );
+        let queued_queues: HashSet<String> = queued
+            .iter()
+            .map(|r| r.passenger.queue_name().to_string())
+            .collect();
         let mut borrowers: HashMap<String, u32> = HashMap::new();
         for Record { passenger, .. } in &placed {
             let on = passenger
@@ -5487,7 +5487,10 @@ impl Coordinator {
                 .filter_map(|w| {
                     lender_of(&queues, w, &queue_name).map(|(lender, _)| (w.id.as_str(), lender))
                 })
-                .filter(|(_, lender)| !busy.contains(*lender))
+                .filter(|(_, lender)| {
+                    !queued_queues.contains(*lender)
+                        && running.get(*lender).copied().unwrap_or(0) == 0
+                })
                 .collect();
             let lendable = |n: &Bus| {
                 lenders.iter().any(|(id, _)| *id == n.id)
