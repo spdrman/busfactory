@@ -618,6 +618,8 @@ pub struct BusesResponse {
     pub drive_life: BTreeMap<String, Vec<crate::drive_life::DriveLife>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seats: BTreeMap<String, crate::seats::BusSeats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

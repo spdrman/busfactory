@@ -58,6 +58,7 @@ pub struct DepotView {
 
 /// What the I/O side sends the screen.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Update {
     Fleet(Result<DepotView, DepotError>),
     /// A look at the watched passenger.
@@ -84,6 +85,7 @@ pub enum Effect {
     Cancel(TicketId),
     /// A new trip; `true` accepts that the previous one may already have had effects.
     Retry(TicketId, bool),
+    ToggleMouse,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -200,6 +202,7 @@ pub struct Depot {
     filter: String,
     typing: bool,
     help: bool,
+    mouse_released: bool,
     tip_pinned: bool,
     detail: Option<Detail>,
     bus: Option<BusView>,
@@ -221,6 +224,15 @@ pub fn now_ms() -> u64 {
 impl Depot {
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    pub fn coordinator_version(&self) -> Option<&str> {
+        self.fleet.as_ref()?.buses.coordinator_version.as_deref()
+    }
+
+    pub fn set_mouse(&mut self, captured: bool) {
+        self.mouse_released = !captured;
+        self.rev += 1;
     }
 
     pub fn sorted_by(&self) -> Option<(Column, Direction)> {
@@ -632,6 +644,10 @@ impl Depot {
                 self.cleared.extend(ended);
             }
             KeyCode::Char('r') => return Some(Effect::Refresh),
+            KeyCode::Char('m') => {
+                self.mouse_released = !self.mouse_released;
+                return Some(Effect::ToggleMouse);
+            }
             _ => {}
         }
         None
@@ -829,13 +845,25 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
         dim,
     );
     let keys = if d.typing {
-        "type to filter, Enter keeps it, Esc drops it"
-    } else if inner.width >= 76 {
-        "Enter open  Tab pane  s sort  f show  / filter  r refresh  ? keys  Esc close"
+        "type to filter, Enter keeps it, Esc drops it".to_owned()
+    } else if inner.width >= 92 {
+        let mouse = if d.mouse_released {
+            "m mouse on"
+        } else {
+            "m select text"
+        };
+        format!(
+            "Enter open  Tab pane  s sort  f show  / filter  r refresh  {mouse}  ? keys  Esc close"
+        )
     } else {
-        "Enter  Tab  s  f  /  r  ? keys  Esc"
+        let mouse = match (d.mouse_released, inner.width >= 48) {
+            (_, false) => "m",
+            (true, true) => "m mouse",
+            (false, true) => "m select",
+        };
+        format!("Enter  Tab  s  f  /  r  {mouse}  ? keys  Esc")
     };
-    bottom.line(buf, keys, dim);
+    bottom.line(buf, &keys, dim);
     if let Some(view) = &d.bus {
         let bus = d.buses().iter().find(|w| w.id == view.id);
         let running = d.fleet.as_ref().map_or_else(Vec::new, |p| {
@@ -863,7 +891,7 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
     body.cuts
 }
 
-const HELP: [&str; 14] = [
+const HELP: [&str; 16] = [
     "Enter             open the selected passenger: output, parcels, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the buses",
     "PgUp/PgDn, g/G    a page, the first, the last",
@@ -876,6 +904,8 @@ const HELP: [&str; 14] = [
     "r                 ask the fleet again now",
     "t                 the full text of the selected passenger's command, again to close",
     "c                 clear the shell passengers that have ended",
+    "m                 mouse capture off: a drag selects text; on: wheel and clicks work",
+    "                  Shift+drag (Option+drag in iTerm2 and Terminal) selects while it is on",
     "?                 this help",
     "Esc or q          close the screen; passengers go on",
 ];
@@ -1497,7 +1527,7 @@ async fn act(
     watched: &mut Option<Watched>,
 ) -> Option<Update> {
     match effect {
-        Effect::Close | Effect::Refresh => None,
+        Effect::Close | Effect::Refresh | Effect::ToggleMouse => None,
         Effect::Watch(passenger) => {
             *watched = passenger.map(|(passenger, generation)| Watched {
                 passenger,
