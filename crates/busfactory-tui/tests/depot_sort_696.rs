@@ -40,6 +40,7 @@ fn passenger(s: &Spec) -> PassengerStatus {
         .parse()
         .unwrap();
     PassengerStatus {
+        git_repo: None,
         id,
         state: s.state,
         reason: None,

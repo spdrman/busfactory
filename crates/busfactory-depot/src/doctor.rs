@@ -2096,6 +2096,7 @@ mod tests {
         }))
         .unwrap();
         PassengerStatus {
+            git_repo: None,
             id: TicketId::new(),
             state,
             reason: None,

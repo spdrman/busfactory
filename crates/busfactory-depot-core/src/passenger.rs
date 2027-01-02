@@ -113,6 +113,8 @@ pub struct PassengerStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate: Option<crate::estimates::Estimate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submitter: Option<String>,

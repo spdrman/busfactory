@@ -101,17 +101,19 @@ pub enum Column {
     Queue,
     Duration,
     Bus,
+    Repo,
     Resources,
     Command,
 }
 
 impl Column {
-    pub const ALL: [Column; 7] = [
+    pub const ALL: [Column; 8] = [
         Self::Passenger,
         Self::State,
         Self::Queue,
         Self::Duration,
         Self::Bus,
+        Self::Repo,
         Self::Resources,
         Self::Command,
     ];
@@ -123,6 +125,7 @@ impl Column {
             Self::Queue => "queue",
             Self::Duration => "dur",
             Self::Bus => "bus",
+            Self::Repo => "repo",
             Self::Resources => "cpu/memory",
             Self::Command => "command",
         }
@@ -394,6 +397,7 @@ impl Depot {
                     (None, None) => Ordering::Equal,
                 },
                 Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
+                Column::Repo => directed(a.git_repo.cmp(&b.git_repo)),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
                         (
@@ -1112,10 +1116,13 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
-    let (dur_w, bus_w, res_w, state_w) = match width {
-        100.. => (6, 12, 12, 17),
-        70.. => (6, 12, 0, 17),
-        _ => (0, 7, 0, 15),
+    let has_repo = list.iter().any(|j| j.git_repo.is_some());
+    let (dur_w, bus_w, res_w, state_w, repo_w) = match width {
+        140.. => (6, 12, 12, 17, 20),
+        100.. if has_repo => (6, 12, 0, 17, 12),
+        100.. => (6, 12, 12, 17, 0),
+        70.. => (6, 12, 0, 17, 0),
+        _ => (0, 7, 0, 15, 0),
     };
     let longest_number = list
         .iter()
@@ -1133,11 +1140,12 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         (Column::Queue, queue_w),
         (Column::Duration, dur_w),
         (Column::Bus, bus_w),
+        (Column::Repo, repo_w),
         (Column::Resources, res_w),
         (Column::Command, 0),
     ];
     let columns =
-        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 8], styles: [Style; 8]| {
+        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 9], styles: [Style; 9]| {
             let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
             for (column, w) in widths {
                 let at = Column::ALL.iter().position(|c| *c == column).unwrap_or(0) + 1;
@@ -1156,7 +1164,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             _ => c.heading().to_owned(),
         })
         .collect();
-    let mut styles = [dim; 8];
+    let mut styles = [dim; 9];
     for (i, c) in Column::ALL.iter().enumerate() {
         if d.sort.is_some_and(|(s, _)| s == *c) {
             styles[i + 1] = fg.add_modifier(Modifier::BOLD);
@@ -1171,6 +1179,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         row,
         [
             " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5], &named[6],
+            &named[7],
         ],
         styles,
     );
@@ -1273,15 +1282,16 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         );
         let argv = j.request.argv.join(" ");
         let full_command = clean(&argv, 4000);
+        let repo = clean(j.git_repo.as_deref().unwrap_or(""), 32);
         let mut command = clean(&argv, 200);
         let wait = j.wait_reason();
-        if let (true, Some(reason)) = (res_w > 0, &wait) {
+        if let (true, Some(reason)) = (width >= 100, &wait) {
             command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
         }
         let queue = j
             .queue_number()
             .map_or_else(|| "-".to_owned(), |n| n.to_string());
-        let mut styles = [fg; 8];
+        let mut styles = [fg; 9];
         styles[2] = Style::new().fg(state_colour(j.state, th));
         let before = body.cuts.len();
         columns(
@@ -1295,6 +1305,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
                 &queue,
                 &ran,
                 &bus,
+                &repo,
                 &res,
                 &command,
             ],
@@ -1302,7 +1313,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
             last.text = full_command;
-            if let (true, Some(reason)) = (res_w > 0, &wait) {
+            if let (true, Some(reason)) = (width >= 100, &wait) {
                 last.text = format!("{}\nreason: {}", last.text, clean(reason, 300));
             }
         }
@@ -1332,10 +1343,14 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             |t| format!("{} ago", ago(now.saturating_sub(t))),
         )
     };
+    let repo = j
+        .git_repo
+        .as_deref()
+        .map_or_else(String::new, |r| format!(", repo {}", clean(r, 32)));
     body.line(
         buf,
         &format!(
-            "{} created {}, started {}, finished {}",
+            "{} created {}, started {}, finished {}{repo}",
             short_id(j.id),
             since(Some(j.created_at_ms)),
             since(j.trip.started_at_ms),

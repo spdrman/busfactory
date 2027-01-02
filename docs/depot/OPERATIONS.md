@@ -203,3 +203,7 @@ Before I switch to the new build I keep three things next to each other on the c
 To check the version by hand, in a throw-away container that mounts the state directory read only: `sqlite3 /state/journal.sqlite 'PRAGMA user_version'` prints 100.
 
 Going forward again is the same steps with the names swapped. The audit rows the new build wrote (`job_launch`, `job_stop`, and the `driver` key of `cancel_force`) stay in the journal and the old build leaves them alone.
+
+## The repo column
+
+The repo column adds no journal version. Each passenger's `git_repo` is a column that the journal gains at open when it is missing, so the journal stays at the version it was and the steps above apply unchanged. An older coordinator names its columns on read and write, so it opens a journal that has the column, and it never reports the field. The value is the `owner/name` of the workspace's origin, or its folder name, and the client sends it in the `x-busfactory-repo` header.

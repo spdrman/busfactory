@@ -275,6 +275,14 @@ impl DepotClient for FakeClient {
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
+        self.submit_for_repo(request, None).await
+    }
+
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         self.config.admit(request)?;
         let now = self.clock.now_ms();
         let mut state = self.up()?;
@@ -341,6 +349,7 @@ impl DepotClient for FakeClient {
                     estimate: None,
                     submitter: None,
                     queue: request.queue.clone(),
+                    git_repo: git_repo.map(str::to_owned),
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),

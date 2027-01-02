@@ -39,6 +39,7 @@ fn passenger(
         .unwrap();
     let created = T0 - u64::from(100 - n) * 60_000;
     PassengerStatus {
+        git_repo: None,
         id: format!("019a000000007000800000000000{n:04}")
             .parse()
             .unwrap(),

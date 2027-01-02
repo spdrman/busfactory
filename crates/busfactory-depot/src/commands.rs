@@ -1706,8 +1706,8 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
         String::new()
     };
     let mut lines = vec![format!(
-        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_header}COMMAND",
-        "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
+        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_header}{:<24}  COMMAND",
+        "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE", "REPO"
     )];
     for passenger in &page.passengers {
         let queue_cell = if named {
@@ -1716,7 +1716,7 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
             String::new()
         };
         lines.push(format!(
-            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_cell}{}",
+            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_cell}{:<24}  {}",
             passenger.id.to_string(),
             passenger.state.as_str(),
             plain(&passenger.principal),
@@ -1732,6 +1732,7 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
                 .peak_memory_bytes
                 .map_or_else(|| "-".into(), format_bytes),
             passenger.trip.cache_start.map_or("-", |s| s.as_str()),
+            plain(passenger.git_repo.as_deref().unwrap_or("")),
             plain(&passenger.request.argv.join(" "))
         ));
     }
@@ -1800,6 +1801,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
         "command  {}",
         plain(&passenger.request.argv.join(" "))
     ));
+    if let Some(repo) = &passenger.git_repo {
+        say(&format!("repo     {}", plain(repo)));
+    }
     say(&format!("wants    {}", size(&passenger.request.resources)));
     say(&format!("trip  {}", passenger.trip.number));
     if let Some(peak) = passenger.trip.peak_memory_bytes {
@@ -2011,6 +2015,7 @@ async fn send(
             )
         })?;
     let root = workspace(config, &here, passenger.workspace.as_deref())?;
+    let git_repo = busfactory_depot_core::request::git_repo_of(root.as_deref().unwrap_or(&here));
     if passenger.extra_workspaces.len() > MAX_EXTRA_LUGGAGE {
         return Err(DepotError::new(
             ErrorCode::InvalidArgument,
@@ -2168,7 +2173,9 @@ async fn send(
         let digest = stage_workspace(client, config, tree).await?;
         request.extra_luggage.insert(name, digest);
     }
-    let (reply, fell_back) = submit_portable(client, &request, !asked_any).await.inspect_err(|e| {
+    let (reply, fell_back) = submit_portable(client, &request, !asked_any, git_repo.as_deref())
+        .await
+        .inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "depot: the passenger may have been accepted; to try again without making a second one, add --idempotency-key {}",

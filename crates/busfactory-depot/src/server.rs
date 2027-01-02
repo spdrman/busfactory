@@ -528,9 +528,31 @@ impl Api {
                 self.upload(digest, &who.name, request.into_body()).await
             }
             (&Method::POST, ["v1", "passengers"]) => {
+                let git_repo = match request
+                    .headers()
+                    .get(busfactory_depot_core::request::GIT_REPO_HEADER)
+                {
+                    None => None,
+                    Some(value) => Some(
+                        value
+                            .to_str()
+                            .ok()
+                            .filter(|name| busfactory_depot_core::request::is_git_repo(name))
+                            .ok_or_else(|| {
+                                DepotError::new(
+                                    ErrorCode::InvalidArgument,
+                                    "the repo header must be owner/name or a folder name",
+                                )
+                            })?
+                            .to_owned(),
+                    ),
+                };
                 let body: PassengerRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 let coordinator = c.clone();
-                ok(&blocking(move || coordinator.submit(&who, &body)).await?)
+                ok(
+                    &blocking(move || coordinator.submit_from(&who, &body, git_repo.as_deref()))
+                        .await?,
+                )
             }
             (&Method::GET, ["v1", "passengers"]) => {
                 let list = ListQuery {

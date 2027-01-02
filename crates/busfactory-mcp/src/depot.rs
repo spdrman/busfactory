@@ -514,8 +514,10 @@ async fn answer(
                 ..PassengerSpec::default()
             })?;
             let root = inside_roots(depot, project, Path::new(workspace))?;
+            let git_repo = busfactory_depot_core::request::git_repo_of(&root);
             request.luggage = Some((depot.stage)(root).await?);
-            let (reply, fell_back) = submit_portable(&*depot.client, &request, !asked_any).await?;
+            let (reply, fell_back) =
+                submit_portable(&*depot.client, &request, !asked_any, git_repo.as_deref()).await?;
             let mut made = json!(reply);
             made["idempotency_key"] = json!(request.idempotency_key);
             if let Some(note) = note.or(fell_back) {
