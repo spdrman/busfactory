@@ -32,6 +32,11 @@ impl Bench {
         let log = root.path().join("log");
         let grand = root.path().join("grand");
         fs::write(root.path().join("free"), "40").unwrap();
+        fs::write(
+            root.path().join("Cargo.toml"),
+            format!("[workspace.package]\nversion = \"{VERSION}\"\n"),
+        )
+        .unwrap();
         tool(
             &bin,
             "cargo",
@@ -87,6 +92,7 @@ impl Bench {
                 format!("{}:/usr/bin:/bin", self.path("bin").display()),
             )
             .env("BUSFACTORY_MAC_LOCK", self.path("lock"))
+            .env("BUSFACTORY_MANIFEST", self.path("Cargo.toml"))
             .env("BUSFACTORY_MAC_WRITE_ROOTS", self.root.path())
             .env("CARGO_TARGET_DIR", self.path("target"))
             .env("CARGO_HOME", self.path("cargo-home"))
@@ -204,6 +210,11 @@ fn it_runs_the_one_capped_release_build_and_stamps_commit_and_tag_916() {
 fn the_version_can_come_from_the_environment_916() {
     let bench = Bench::building();
     let out = bench.path("out");
+    fs::write(
+        bench.path("Cargo.toml"),
+        "[workspace.package]\nversion = \"0.4.4-rc7\"\n",
+    )
+    .unwrap();
     let result = bench.run_args(&[out.to_str().unwrap()], &[("BUSFACTORY_RC", "0.4.4-rc7")]);
     assert_eq!(result.status.code(), Some(0), "{}", said(&result));
     assert!(bench.log().contains("tag=v0.4.4-rc7"), "{}", bench.log());
