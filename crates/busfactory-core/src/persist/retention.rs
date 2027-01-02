@@ -14,6 +14,9 @@ use super::paths::Paths;
 use super::session::SessionMeta;
 
 const DAY: Duration = Duration::from_secs(86_400);
+pub const LIVE_WINDOW: Duration = Duration::from_secs(3_600);
+pub const MAX_CLEAR_SESSIONS: usize = 10;
+pub const MAX_CLEAR_BYTES: u64 = 8 << 30;
 pub const MODEL_CACHE_TTL: Duration = Duration::from_secs(7 * 86_400);
 
 /// `30d`, `12h` or `2w`.
@@ -83,9 +86,38 @@ fn remove_session(paths: &Paths, name: &str, index: &mut Option<Index>) -> io::R
     Ok(())
 }
 
+#[derive(Default)]
 pub struct Scratch {
     pub removed: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, io::Error)>,
+    pub bytes: u64,
+}
+
+fn newest_write(dir: &Path) -> Option<SystemTime> {
+    let mut newest = fs::metadata(dir).and_then(|m| m.modified()).ok();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        let at = if meta.is_dir() {
+            newest_write(&entry.path())
+        } else {
+            meta.modified().ok()
+        };
+        newest = newest.max(at);
+    }
+    newest
+}
+
+fn tree_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        total = total.saturating_add(if meta.is_dir() {
+            tree_bytes(&entry.path())
+        } else {
+            meta.len()
+        });
+    }
+    total
 }
 
 pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u64>) -> Scratch {
@@ -94,10 +126,7 @@ pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u
     let short = |dir: &Path| free(dir).is_some_and(|f| f < target);
     let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
     let real_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
-    let mut out = Scratch {
-        removed: Vec::new(),
-        failed: Vec::new(),
-    };
+    let mut out = Scratch::default();
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = fs::read_dir(dir)
             .into_iter()
@@ -141,10 +170,7 @@ pub fn free_sessions(
     free: impl Fn(&Path) -> Option<u64>,
 ) -> Scratch {
     let sessions = paths.state.join("sessions");
-    let mut out = Scratch {
-        removed: Vec::new(),
-        failed: Vec::new(),
-    };
+    let mut out = Scratch::default();
     let mut index = open_index(paths).unwrap_or_else(|e| {
         out.failed.push((paths.data.join("index.sqlite"), e));
         None
@@ -160,16 +186,33 @@ pub fn free_sessions(
                 .is_ok_and(|u| now.duration_since(u.datetime()).is_ok_and(|age| age > DAY))
         })
         .filter(|name| !SessionMeta::read(&sessions.join(name)).is_ok_and(|m| m.pinned))
+        .filter(|name| {
+            !newest_write(&sessions.join(name)).is_some_and(|at| {
+                now.duration_since(at)
+                    .map_or(true, |quiet| quiet < LIVE_WINDOW)
+            })
+        })
         .collect();
     candidates.sort();
     for name in candidates {
-        if !free(&sessions).is_some_and(|f| f < target) {
+        let before = free(&sessions);
+        if before.is_none_or(|f| f >= target)
+            || out.removed.len() >= MAX_CLEAR_SESSIONS
+            || out.bytes >= MAX_CLEAR_BYTES
+        {
             break;
         }
         let path = sessions.join(&name);
+        let size = tree_bytes(&path);
         match remove_session(paths, &name, &mut index) {
-            Ok(()) => out.removed.push(path),
+            Ok(()) => {
+                out.removed.push(path);
+                out.bytes = out.bytes.saturating_add(size);
+            }
             Err(e) => out.failed.push((path, e)),
+        }
+        if free(&sessions) <= before {
+            break;
         }
     }
     out
@@ -192,10 +235,7 @@ pub fn free_space(
     let sessions = if persist.disk_clear && state_short {
         free_sessions(paths, now, persist.disk_clear_target, keep, &free)
     } else {
-        Scratch {
-            removed: Vec::new(),
-            failed: Vec::new(),
-        }
+        Scratch::default()
     };
     Freed { scratch, sessions }
 }
@@ -292,6 +332,7 @@ mod tests {
         )
         .unwrap();
         age_files(&dir, at);
+        fs::File::open(&dir).unwrap().set_modified(at).unwrap();
         id
     }
 
@@ -562,8 +603,11 @@ mod tests {
             let file =
                 fs::File::create(p.state.join("sessions").join(&id).join("big.bin")).unwrap();
             file.set_len(big).unwrap();
-            file.set_modified(now - Duration::from_secs(age * 86_400))
-                .unwrap();
+            let at = now - Duration::from_secs(age * 86_400);
+            file.set_modified(at).unwrap();
+            let dir = p.state.join("sessions").join(&id);
+            age_files(&dir, at);
+            fs::File::open(&dir).unwrap().set_modified(at).unwrap();
             ids.push(id);
         }
         let out = free_sessions(&p, now, u64::MAX, None, per_session_room(&p));
@@ -578,11 +622,11 @@ mod tests {
         let p = paths(tmp.path());
         let now = SystemTime::now();
         let id = make(&p, 9, false, now);
-        fs::write(
-            p.state.join("sessions").join(&id).join("blob"),
-            vec![0u8; 5_000],
-        )
-        .unwrap();
+        let dir = p.state.join("sessions").join(&id);
+        fs::write(dir.join("blob"), vec![0u8; 5_000]).unwrap();
+        let at = now - Duration::from_secs(9 * 86_400);
+        age_files(&dir, at);
+        fs::File::open(&dir).unwrap().set_modified(at).unwrap();
         let out = free_sessions(&p, now, u64::MAX, None, |_| Some(1));
         assert_eq!(out.removed, vec![p.state.join("sessions").join(&id)]);
         assert!(out.bytes >= 5_000, "{}", out.bytes);

@@ -400,8 +400,17 @@ impl Step for OpenSession {
             };
             if !out.sessions.removed.is_empty() {
                 said.push_str(&format!(
-                    ", removed {} old sessions, oldest first (pinned ones and the last day are never removed)",
-                    out.sessions.removed.len()
+                    ", removed {} old sessions, oldest first, {} freed (pinned ones, the last day and any session written to in the last hour are never removed; at most {} per start): {}",
+                    out.sessions.removed.len(),
+                    human_bytes(out.sessions.bytes),
+                    busfactory_core::persist::retention::MAX_CLEAR_SESSIONS,
+                    out.sessions
+                        .removed
+                        .iter()
+                        .filter_map(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
             for (path, e) in out.scratch.failed.iter().chain(&out.sessions.failed) {
