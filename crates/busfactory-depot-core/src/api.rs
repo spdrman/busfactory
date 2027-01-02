@@ -576,7 +576,7 @@ impl QueueResponse {
                 chains.join("; ")
             )
         });
-        let capacity = (self.queued > self.startable_within_timeout).then(|| {
+        let capacity = (self.load.is_none() && self.queued > self.startable_within_timeout).then(|| {
             format!(
                 "{} passengers are queued and the fleet can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
                 self.queued,
@@ -936,6 +936,9 @@ impl FleetStatus {
                 w.binds_first.as_deref().unwrap_or("nothing"),
                 w.driver.as_deref().unwrap_or("swarm")
             ));
+        }
+        if let Some(load) = &self.load {
+            lines.splice(0..0, load.render().lines().map(str::to_string));
         }
         lines.join("\n")
     }

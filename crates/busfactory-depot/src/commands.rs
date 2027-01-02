@@ -681,7 +681,22 @@ async fn act(
                 }
             }
         }
-        Action::Status { passenger: None } => {
+        Action::Status {
+            series: Some(window),
+            ..
+        } => {
+            let reply = client.series(&window, None).await?;
+            if json {
+                say_json(&reply);
+            } else {
+                for line in series_lines(&reply) {
+                    say(&line);
+                }
+            }
+        }
+        Action::Status {
+            passenger: None, ..
+        } => {
             let fleet = client.fleet_status().await?;
             if json {
                 say_json(&fleet);
@@ -691,6 +706,7 @@ async fn act(
         }
         Action::Status {
             passenger: Some(passenger),
+            ..
         } => {
             let status = client.status(passenger).await?;
             if json {
@@ -984,11 +1000,37 @@ fn standing_label(standing: Standing, lent_by: Option<&str>) -> String {
     }
 }
 
+pub fn series_lines(reply: &busfactory_depot_core::api::SeriesResponse) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{:>7} {:>8} {:>7} {:>8} {:>6} {:>7} {:>5} {:>5}",
+        "ago", "accepted", "started", "finished", "queued", "running", "room", "rule"
+    )];
+    lines.extend(reply.points.iter().map(|point| {
+        let ago = reply.observed_at_ms.saturating_sub(point.at_ms) / 60_000;
+        format!(
+            "{:>6}m {:>8} {:>7} {:>8} {:>6} {:>7} {:>5} {:>5}{}",
+            ago,
+            point.accepted,
+            point.started,
+            point.finished,
+            point.queued.last,
+            point.running.last,
+            point.waiting_for_room.last,
+            point.waiting_by_rule.last,
+            if point.partial { " partial" } else { "" }
+        )
+    }));
+    lines
+}
+
 pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
         reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
     )];
+    if let Some(load) = &reply.load {
+        lines.extend(load.render().lines().map(str::to_string));
+    }
     let blocks = &reply.queues;
     let summary = |p: &ProfileQueue| {
         format!(
@@ -1021,6 +1063,9 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
                     .oldest_wait_ms
                     .map_or_else(|| "-".to_string(), |ms| format!("{}s", ms / 1000))
             ));
+            if let Some(load) = reply.load.as_ref().and_then(|l| l.queues.get(&block.name)) {
+                lines.extend(load.render().lines().map(|line| format!("  {line}")));
+            }
         }
         for row in &block.buses {
             let lent_to = blocks
