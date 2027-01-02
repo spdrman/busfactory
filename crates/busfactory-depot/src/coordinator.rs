@@ -348,6 +348,10 @@ fn check_passenger_count(passengers: &[TicketId]) -> Result<(), DepotError> {
     Ok(())
 }
 
+pub(crate) fn near_floor(volume: &busfactory_depot_core::api::StateVolume) -> bool {
+    !volume.below_floor && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3
+}
+
 fn luggage_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
     db.query_row(
         "SELECT EXISTS (SELECT 1 FROM luggage WHERE digest = ?1)",

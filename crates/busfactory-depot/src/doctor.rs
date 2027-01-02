@@ -442,8 +442,7 @@ fn io_attribution_checks(
 
 fn state_volume_check(volume: &busfactory_depot_core::api::StateVolume) -> Check {
     let mut detail = volume.describe();
-    let near_floor = !volume.below_floor
-        && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3;
+    let near_floor = crate::coordinator::near_floor(volume);
     if near_floor {
         detail.push_str("; the free space is under 1.5 times the floor");
     }
