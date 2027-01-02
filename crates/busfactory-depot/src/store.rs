@@ -417,6 +417,8 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             hint: None,
             placement: None,
             estimate: None,
+            estimate_seconds: None,
+            estimate_source: None,
             submitter: r.get(20)?,
             group: r.get(21)?,
             queue: Some(r.get(18)?),
@@ -1443,6 +1445,50 @@ pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_journal_from_before_the_estimate_columns_gets_them_at_open_and_old_rows_read_null_981() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.sqlite");
+        let ticket = TicketId::new();
+        let trip = busfactory_depot_core::TripId::new();
+        {
+            let db = open(&path, "p").unwrap();
+            for column in ["estimate_seconds", "estimate_source"] {
+                let _ = db.execute(&format!("ALTER TABLE passengers DROP COLUMN {column}"), []);
+            }
+            db.execute(
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', 'k', '{\"argv\":[\"x\"],\"image\":\"i\",\"resources\":{\"nano_cpus\":1,\"memory_bytes\":1},\"execution_timeout_seconds\":60,\"idempotency_key\":\"k\"}', ?2, 1)",
+                params![ticket.to_string(), trip.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms) VALUES (?2, ?1, 1, 'queued', 1, 1)",
+                params![ticket.to_string(), trip.to_string()],
+            )
+            .unwrap();
+            let version: u32 = db
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 102);
+        }
+        let db = open(&path, "p").unwrap();
+        let columns: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name IN ('estimate_seconds', 'estimate_source')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 2);
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 102);
+        let old = passenger(&db, ticket).unwrap().unwrap();
+        assert_eq!(old.passenger.estimate_seconds, None);
+        assert_eq!(old.passenger.estimate_source, None);
+    }
 
     #[test]
     fn the_run_time_query_reads_through_the_trips_finished_index_981() {

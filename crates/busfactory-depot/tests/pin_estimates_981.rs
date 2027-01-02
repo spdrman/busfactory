@@ -58,16 +58,16 @@ async fn twenty_finished_runs_give_a_history_estimate_at_p90_frozen_at_submit_98
     }
     fleet.coordinator.refresh_run_times().unwrap();
     let first = fleet.send(hist("after"));
-    let estimate = fleet.status(first).request.estimate_seconds;
+    let estimate = fleet.status(first).estimate_seconds;
     assert!(
         matches!(estimate, Some(180..=190)),
         "the p90 of 10 to 200 s is about 180 s, got {estimate:?}"
     );
     runs(&fleet, "slow", 40, 1000, 0).await;
     fleet.coordinator.refresh_run_times().unwrap();
-    assert_eq!(fleet.status(first).request.estimate_seconds, estimate);
+    assert_eq!(fleet.status(first).estimate_seconds, estimate);
     let later = fleet.send(hist("later"));
-    assert_ne!(fleet.status(later).request.estimate_seconds, estimate);
+    assert_ne!(fleet.status(later).estimate_seconds, estimate);
 }
 
 #[tokio::test]
@@ -76,7 +76,7 @@ async fn nineteen_finished_runs_give_no_history_estimate_981() {
     runs(&fleet, "r", 19, 60, 0).await;
     fleet.coordinator.refresh_run_times().unwrap();
     let next = fleet.send(hist("after"));
-    assert_eq!(fleet.status(next).request.estimate_seconds, None);
+    assert_eq!(fleet.status(next).estimate_seconds, None);
     assert_eq!(expected_run_ms(&fleet, next), None);
 }
 
@@ -87,7 +87,7 @@ async fn a_class_of_twenty_crashes_and_five_good_runs_gets_no_history_estimate_9
     runs(&fleet, "good", 5, 60, 0).await;
     fleet.coordinator.refresh_run_times().unwrap();
     let next = fleet.send(hist("after"));
-    assert_eq!(fleet.status(next).request.estimate_seconds, None);
+    assert_eq!(fleet.status(next).estimate_seconds, None);
     assert_eq!(expected_run_ms(&fleet, next), None);
 }
 
@@ -255,6 +255,192 @@ async fn depot_tune_recommends_no_estimate_under_twenty_runs_981() {
     assert!(text.contains("profile hist: 19 runs"), "{text}");
     assert!(
         text.contains("no estimate recommended yet (needs 20)"),
+        "{text}"
+    );
+}
+
+const RC1_REQUEST_KEYS: [&str; 32] = [
+    "argv",
+    "cwd",
+    "image",
+    "resources",
+    "reserve_memory_bytes",
+    "platform",
+    "queue_timeout_seconds",
+    "execution_timeout_seconds",
+    "pids_limit",
+    "env",
+    "parcels",
+    "idempotency_key",
+    "luggage",
+    "extra_luggage",
+    "profile",
+    "project",
+    "driver",
+    "priority",
+    "disk_bytes",
+    "requires",
+    "gpus",
+    "retries",
+    "retry_on_timeout",
+    "cache_key",
+    "pr",
+    "repo",
+    "cache_reset",
+    "class",
+    "submitter",
+    "queue",
+    "group",
+    "alternatives",
+];
+const RC1_STATUS_KEYS: [&str; 16] = [
+    "id",
+    "state",
+    "reason",
+    "trip",
+    "request",
+    "principal",
+    "created_at_ms",
+    "updated_at_ms",
+    "hint",
+    "placement",
+    "queue",
+    "target",
+    "git_repo",
+    "estimate",
+    "submitter",
+    "group",
+];
+
+fn stored_request(fleet: &Fleet, id: TicketId) -> serde_json::Value {
+    let text: String = journal(fleet)
+        .query_row(
+            "SELECT request FROM passengers WHERE id = ?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn keys_outside(value: &serde_json::Value, known: &[&str]) -> Vec<String> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|k| !known.contains(&k.as_str()))
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn the_stored_request_never_carries_an_estimate_and_older_parsers_read_it_981() {
+    let fleet = history_fleet("").await;
+    let mut declared = hist("declared");
+    declared["estimate_seconds"] = 90.into();
+    let declared = fleet.send(declared);
+    runs(&fleet, "r", 20, 30, 0).await;
+    fleet.coordinator.refresh_run_times().unwrap();
+    let resolved = fleet.send(hist("resolved"));
+    for id in [declared, resolved] {
+        let stored = stored_request(&fleet, id);
+        assert_eq!(
+            keys_outside(&stored, &RC1_REQUEST_KEYS),
+            Vec::<String>::new()
+        );
+        let shown = serde_json::to_value(fleet.status(id)).unwrap();
+        assert_eq!(
+            keys_outside(&shown["request"], &RC1_REQUEST_KEYS),
+            Vec::<String>::new()
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_frozen_estimate_is_a_top_level_status_field_with_its_source_981() {
+    let fleet = history_fleet("").await;
+    let mut declared = hist("declared");
+    declared["estimate_seconds"] = 90.into();
+    let declared = fleet.send(declared);
+    assert_eq!(fleet.status(declared).estimate_seconds, Some(90));
+    assert_eq!(
+        fleet.status(declared).estimate_source.as_deref(),
+        Some("declared")
+    );
+    let shown = serde_json::to_value(fleet.status(declared)).unwrap();
+    assert_eq!(
+        keys_outside(&shown, &RC1_STATUS_KEYS),
+        vec![
+            "estimate_seconds".to_string(),
+            "estimate_source".to_string()
+        ]
+    );
+    runs(&fleet, "r", 20, 30, 0).await;
+    fleet.coordinator.refresh_run_times().unwrap();
+    let resolved = fleet.send(hist("resolved"));
+    assert_eq!(
+        fleet.status(resolved).estimate_source.as_deref(),
+        Some("history")
+    );
+    let plain = fleet.send(request("plain", Arch::Amd64, 1, 600));
+    let shown = serde_json::to_value(fleet.status(plain)).unwrap();
+    assert_eq!(keys_outside(&shown, &RC1_STATUS_KEYS), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_older_shaped_stored_request_still_parses_981() {
+    let old = serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "old",
+    });
+    let parsed: busfactory_depot_core::PassengerRequest = serde_json::from_value(old).unwrap();
+    assert_eq!(parsed.estimate_seconds, None);
+}
+
+#[tokio::test]
+async fn a_declared_estimate_outside_the_bounds_is_refused_naming_both_limits_981() {
+    let fleet = history_fleet("").await;
+    let mut long = request("long", Arch::Amd64, 1, 600);
+    long["estimate_seconds"] = 601.into();
+    let wanted = serde_json::from_value(long).unwrap();
+    let refused = fleet.coordinator.submit(&operator(), &wanted).unwrap_err();
+    assert!(
+        refused.message.contains("600") && refused.message.contains("estimate_seconds"),
+        "{}",
+        refused.message
+    );
+    let mut short = request("short", Arch::Amd64, 1, 600);
+    short["estimate_seconds"] = 1.into();
+    let wanted = serde_json::from_value(short).unwrap();
+    let refused = fleet.coordinator.submit(&operator(), &wanted).unwrap_err();
+    assert!(
+        refused.message.contains("at least 5"),
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
+async fn depot_tune_keeps_declared_and_history_estimates_apart_981() {
+    let fleet = history_fleet("").await;
+    for n in 0..20 {
+        let mut wanted = hist(&format!("d{n}"));
+        wanted["estimate_seconds"] = 60.into();
+        run_for(&fleet, wanted, 30, 0).await;
+    }
+    fleet.coordinator.refresh_run_times().unwrap();
+    runs(&fleet, "h", 5, 30, 0).await;
+    let text = profile_text(&journal(&fleet), &fleet.config, fleet.clock.now_ms()).unwrap();
+    let who = operator().name;
+    assert!(
+        text.contains(&format!("profile hist, {who}: 20 with an estimate")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("profile hist, {who}: 5 with a history estimate")),
         "{text}"
     );
 }
