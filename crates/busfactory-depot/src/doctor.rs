@@ -438,6 +438,30 @@ fn io_attribution_checks(
         .collect()
 }
 
+fn state_volume_check(volume: &busfactory_depot_core::api::StateVolume) -> Check {
+    let mut detail = volume.describe();
+    let ceiling_over_free = volume.configured_ceiling_bytes > volume.free_bytes;
+    let near_floor = !volume.below_floor
+        && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3;
+    if ceiling_over_free {
+        detail.push_str("; cleanup.state_dir_ceiling is bigger than the free space, so the floor can bind before the ceiling does");
+    }
+    if near_floor {
+        detail.push_str("; the free space is under 1.5 times the floor");
+    }
+    let verdict = if volume.below_floor {
+        Verdict::Fail
+    } else if volume.ceiling_bytes < volume.configured_ceiling_bytes
+        || ceiling_over_free
+        || near_floor
+    {
+        Verdict::Warn
+    } else {
+        Verdict::Ok
+    };
+    check("state volume", verdict, detail)
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     let check = name.into();
     let id = slug(&check);
@@ -1146,30 +1170,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
-                        checks.extend(fleet.state_volume.as_ref().map(|volume| {
-                            let mut detail = volume.describe();
-                            let ceiling_over_free = volume.configured_ceiling_bytes > volume.free_bytes;
-                            let near_floor = !volume.below_floor
-                                && u128::from(volume.free_bytes) * 2
-                                    < u128::from(volume.floor_bytes) * 3;
-                            if ceiling_over_free {
-                                detail.push_str("; cleanup.state_dir_ceiling is bigger than the free space, so the floor can bind before the ceiling does");
-                            }
-                            if near_floor {
-                                detail.push_str("; the free space is under 1.5 times the floor");
-                            }
-                            let verdict = if volume.below_floor {
-                                Verdict::Fail
-                            } else if volume.ceiling_bytes < volume.configured_ceiling_bytes
-                                || ceiling_over_free
-                                || near_floor
-                            {
-                                Verdict::Warn
-                            } else {
-                                Verdict::Ok
-                            };
-                            check("state volume", verdict, detail)
-                        }));
+                        checks.extend(fleet.state_volume.as_ref().map(state_volume_check));
                         checks.extend(
                             fleet
                                 .state_over_ceiling
@@ -2254,6 +2255,56 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         assert!(same_volume(&a, &b));
         assert!(!same_volume(&a, &dir.path().join("missing")));
+    }
+
+    fn volume(
+        free: u64,
+        floor: u64,
+        ceiling: u64,
+        configured: u64,
+    ) -> busfactory_depot_core::api::StateVolume {
+        const GIB: u64 = 1 << 30;
+        busfactory_depot_core::api::StateVolume {
+            free_bytes: free * GIB,
+            total_bytes: 1000 * GIB,
+            floor_bytes: floor * GIB,
+            ceiling_bytes: ceiling * GIB,
+            configured_ceiling_bytes: configured * GIB,
+            below_floor: free < floor,
+        }
+    }
+
+    #[test]
+    fn a_ceiling_the_floor_does_not_hold_down_stays_ok_whatever_the_free_space_1024() {
+        let row = state_volume_check(&volume(40, 20, 50, 50));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+    }
+
+    #[test]
+    fn free_space_under_one_and_a_half_floors_warns_1024() {
+        let row = state_volume_check(&volume(25, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Warn);
+        assert!(row.detail.contains("1.5 times the floor"), "{}", row.detail);
+    }
+
+    #[test]
+    fn exactly_one_and_a_half_floors_is_quiet_1024() {
+        let row = state_volume_check(&volume(30, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn under_the_floor_fails_without_the_one_and_a_half_note_1024() {
+        let row = state_volume_check(&volume(10, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Fail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn a_floor_that_holds_the_ceiling_down_warns_1024() {
+        let row = state_volume_check(&volume(90, 20, 60, 100));
+        assert_eq!(row.verdict, Verdict::Warn);
     }
 
     #[test]

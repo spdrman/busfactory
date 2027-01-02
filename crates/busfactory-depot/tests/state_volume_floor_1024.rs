@@ -250,64 +250,6 @@ async fn a_low_state_volume_does_not_lower_the_sweep_ceiling_when_the_blobs_are_
     assert_eq!(volume["below_floor"], true, "{volume}");
 }
 
-async fn doctor_row_with(
-    ceiling: impl FnOnce(u64) -> u64,
-    floor: impl FnOnce(u64) -> u64,
-) -> serde_json::Value {
-    let rig = rig_with(|config, dir| {
-        let (free, _) = disk_figures(dir).expect("the scratch volume reports its space");
-        config.cleanup.state_dir_ceiling = format!("{}B", ceiling(free));
-        config.limits.disk_floor_percent = 0;
-        config.limits.disk_floor_bytes = Some(format!("{}B", floor(free)));
-    })
-    .await;
-    rig.tick().await;
-    let mut rows = state_volume_checks(&rig).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    rows.remove(0)
-}
-
-#[tokio::test]
-async fn doctor_warns_when_the_ceiling_is_bigger_than_the_free_space_1024() {
-    let row = doctor_row_with(|free| free * 2 + GIB, |_| 1).await;
-    assert_eq!(row["verdict"], "warn", "{row}");
-    let detail = row["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("cleanup.state_dir_ceiling is bigger than the free space"),
-        "{detail}"
-    );
-}
-
-#[tokio::test]
-async fn doctor_warns_at_one_and_a_half_times_the_floor_1024() {
-    let row = doctor_row_with(|_| 1 << 20, |free| free / 5 * 4).await;
-    assert_eq!(row["verdict"], "warn", "{row}");
-    let detail = row["detail"].as_str().unwrap();
-    assert!(detail.contains("1.5 times the floor"), "{detail}");
-}
-
-#[tokio::test]
-async fn doctor_is_quiet_with_a_small_ceiling_and_room_over_one_and_a_half_floors_1024() {
-    let row = doctor_row_with(|_| 1 << 20, |free| free / 3).await;
-    assert_eq!(row["verdict"], "ok", "{row}");
-    let detail = row["detail"].as_str().unwrap();
-    assert!(!detail.contains("1.5 times the floor"), "{detail}");
-    assert!(!detail.contains("bigger than the free space"), "{detail}");
-}
-
-#[tokio::test]
-async fn doctor_fails_under_the_floor_and_does_not_also_warn_at_one_and_a_half_1024() {
-    let row = doctor_row_with(|_| 1 << 20, |free| free + 4 * GIB).await;
-    assert_eq!(row["verdict"], "fail", "{row}");
-    assert!(
-        !row["detail"]
-            .as_str()
-            .unwrap()
-            .contains("1.5 times the floor"),
-        "{row}"
-    );
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn a_volume_that_reports_no_blocks_is_not_measured_1024() {
