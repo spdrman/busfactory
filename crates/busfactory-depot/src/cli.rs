@@ -104,7 +104,17 @@ pub enum Action {
     #[command(
         about = "One passenger, or with no passenger id the fleet: queue, waits, buses and what binds first"
     )]
-    Status { passenger: Option<TicketId> },
+    Status {
+        passenger: Option<TicketId>,
+        #[arg(
+            long,
+            value_name = "WINDOW",
+            value_parser = ["1h", "6h", "24h"],
+            conflicts_with = "passenger",
+            help = "Print the fleet's series as a table (with --json, as the coordinator sent it)"
+        )]
+        series: Option<String>,
+    },
     /// Wait until a passenger settles; giving up never cancels it
     Wait {
         #[arg(required = true, value_name = "PASSENGER")]

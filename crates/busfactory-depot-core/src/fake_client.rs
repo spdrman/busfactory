@@ -45,6 +45,7 @@ struct State {
     down: bool,
     refused: BTreeMap<&'static str, ErrorCode>,
     older: bool,
+    load: Option<crate::stats::Load>,
 }
 
 struct Passenger {
@@ -127,6 +128,10 @@ impl FakeClient {
 
     pub fn refuse(&self, call: &'static str, code: ErrorCode) {
         self.lock().refused.insert(call, code);
+    }
+
+    pub fn set_load(&self, load: crate::stats::Load) {
+        self.lock().load = Some(load);
     }
 
     pub fn set_cache(&self, status: crate::api::CacheStatus) {
@@ -550,8 +555,11 @@ impl DepotClient for FakeClient {
     }
 
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
-        drop(self.answer("status")?);
+        let state = self.answer("status")?;
+        let load = state.load.clone().filter(|_| !state.older);
+        drop(state);
         Ok(FleetStatus {
+            load,
             observed_at_ms: self.clock.now_ms(),
             report_fields: crate::api::REPORT_FIELDS
                 .iter()
@@ -567,10 +575,32 @@ impl DepotClient for FakeClient {
         queue: Option<&str>,
     ) -> Result<crate::api::SeriesResponse, DepotError> {
         drop(self.answer("series")?);
+        let (count, step_ms) = match window {
+            "1h" => (60u64, 60_000u64),
+            "6h" => (72, 300_000),
+            "24h" => (96, 900_000),
+            other => {
+                return Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("window {other} is not 1h, 6h or 24h"),
+                ))
+            }
+        };
+        let now = self.clock.now_ms();
+        let points = (0..count)
+            .map(|n| crate::stats::Bucket {
+                at_ms: now.saturating_sub((count - n) * step_ms),
+                accepted: (n % 5) as u32,
+                finished: (n % 3) as u32,
+                ..crate::stats::Bucket::default()
+            })
+            .collect();
         Ok(crate::api::SeriesResponse {
             window: window.to_string(),
-            observed_at_ms: self.clock.now_ms(),
+            step_ms,
+            observed_at_ms: now,
             queue: queue.map(str::to_string),
+            points,
             ..crate::api::SeriesResponse::default()
         })
     }
@@ -643,9 +673,18 @@ impl DepotClient for FakeClient {
             .filter(|s| s.state.is_outstanding())
             .collect();
         let now = self.clock.now_ms();
+        let load = state.load.clone().filter(|_| !state.older);
         let mut response =
             QueueResponse::build(&self.config, &state.buses, &queued, None, outstanding, now);
-        response.queues = QueueBlock::all(&self.config, &state.buses, &queued, &running, None, now);
+        response.queues = QueueBlock::all(
+            &self.config,
+            &state.buses,
+            &queued,
+            &running,
+            load.as_ref(),
+            now,
+        );
+        response.load = load;
         Ok(response)
     }
 
