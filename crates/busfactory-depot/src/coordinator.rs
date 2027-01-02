@@ -64,6 +64,7 @@ mod fleet;
 mod fleet_watch;
 mod gc;
 mod headroom;
+mod luggage_objects;
 mod reap;
 mod routes;
 mod runner;
