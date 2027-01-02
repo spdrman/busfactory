@@ -1461,12 +1461,26 @@ impl Link {
 
 /// One look at the fleet.
 pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
+    fetch_with(client, None).await
+}
+
+async fn fetch_with(
+    client: &dyn DepotClient,
+    cached: Option<&BusesResponse>,
+) -> Result<DepotView, DepotError> {
     let query = ListQuery {
         limit: Some(MAX_LIST_LIMIT),
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
-    let buses = client.buses().await?;
+    let buses = match cached {
+        Some(last) if !page.buses.is_empty() => BusesResponse {
+            buses: page.buses.clone(),
+            observed_at_ms: page.observed_at_ms,
+            ..last.clone()
+        },
+        _ => client.buses().await?,
+    };
     Ok(DepotView {
         passengers: page.passengers,
         more: page.next_cursor.is_some(),
@@ -1481,6 +1495,7 @@ struct Watched {
     generation: u32,
     trip: Option<TripId>,
     cursor: u64,
+    parcels_of: Option<(TripId, PassengerState)>,
 }
 
 /// One look at the watched passenger: its status, what its output added, its parcels. The place in
@@ -1507,7 +1522,16 @@ async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView
             break;
         }
     }
-    let parcels = client.parcels(w.passenger).await.ok().map(|a| a.parcels);
+    let parcels_now = (status.trip.id, status.state);
+    let parcels = if w.parcels_of == Some(parcels_now) {
+        None
+    } else {
+        let read = client.parcels(w.passenger).await.ok().map(|a| a.parcels);
+        if read.is_some() {
+            w.parcels_of = Some(parcels_now);
+        }
+        read
+    };
     w.trip = Some(status.trip.id);
     w.cursor = cursor;
     Ok(PassengerView {
@@ -1534,6 +1558,7 @@ async fn act(
                 generation,
                 trip: None,
                 cursor: 0,
+                parcels_of: None,
             });
             None
         }
@@ -1559,6 +1584,10 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
     let (open, mut open_rx) = watch::channel(false);
     tokio::spawn(async move {
         let mut watched = None;
+        let mut buses: Option<BusesResponse> = None;
+        let mut last_fleet = None;
+        let mut last_look = None;
+        let (mut passes, mut quiet) = (0u32, 0u32);
         loop {
             // What was asked for happens even if the screen closed right after.
             let mut said = Vec::new();
@@ -1567,15 +1596,39 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
             }
             let is_open = *open_rx.borrow_and_update();
             if is_open {
-                said.push(Update::Fleet(fetch(&*client).await));
+                let cached = buses.as_ref().filter(|_| passes % 5 != 0);
+                let fleet = fetch_with(&*client, cached).await;
+                passes = passes.wrapping_add(1);
+                let mut changed = true;
+                if let Ok(view) = &fleet {
+                    buses = Some(view.buses.clone());
+                    let seen = (
+                        view.passengers.clone(),
+                        view.buses
+                            .buses
+                            .iter()
+                            .map(|bus| BusInfo {
+                                observed_at_ms: 0,
+                                ..bus.clone()
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    changed = last_fleet.replace(seen.clone()) != Some(seen);
+                }
+                said.push(Update::Fleet(fleet));
                 if let Some(w) = &mut watched {
                     let result = look(&*client, w).await.map(Box::new);
+                    if let Ok(view) = &result {
+                        let now = (w.passenger, view.status.state, view.status.updated_at_ms);
+                        changed |= !view.chunks.is_empty() || last_look.replace(now) != Some(now);
+                    }
                     said.push(Update::Passenger {
                         passenger: w.passenger,
                         generation: w.generation,
                         result,
                     });
                 }
+                quiet = if changed { 0 } else { (quiet + 1).min(2) };
             }
             for update in said {
                 if updates_tx.send(update).await.is_err() {
@@ -1583,13 +1636,19 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
                 }
             }
             let next = tokio::select! {
-                () = tokio::time::sleep(every), if is_open => None,
+                () = tokio::time::sleep(every * (1 << quiet)), if is_open => None,
                 r = requests_rx.recv() => match r {
-                    Some(effect) => Some(effect),
+                    Some(effect) => {
+                        quiet = 0;
+                        Some(effect)
+                    }
                     None => return,
                 },
                 r = open_rx.changed() => match r {
-                    Ok(()) => None,
+                    Ok(()) => {
+                        quiet = 0;
+                        None
+                    }
                     Err(_) => return,
                 },
             };

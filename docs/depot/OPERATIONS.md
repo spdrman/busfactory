@@ -218,3 +218,7 @@ Going forward again is the same steps with the names swapped. The audit rows the
 ## The repo column
 
 The repo column adds no journal version. Each passenger's `git_repo` is a column that the journal gains at open when it is missing, so the journal stays at the version it was and the steps above apply unchanged. An older coordinator names its columns on read and write, so it opens a journal that has the column, and it never reports the field. The value is the `owner/name` of the workspace's origin, or its folder name, and the client sends it in the `x-busfactory-repo` header.
+
+## What the depot screen asks for (#1047)
+
+While the screen is open it asks the coordinator for one page of passengers (up to 500 rows, newest first) and, because that page carries the buses, asks for the full bus list only on every fifth look. The base pace is one look every 2 seconds. When a look shows nothing changed (same passengers, same buses, and nothing new from the watched passenger), the pace slows to every 4 seconds and then every 8 seconds, never slower, so the data never reads as stale (the screen calls data older than 10 seconds stale). Any change, a key that asks for a refresh, or opening the screen puts it back to 2 seconds. The watched passenger reads its status and new output each look, and its parcels once per state. Against a coordinator that sends no buses on the page the screen asks for the bus list at every look, as before. A page of 500 rows is about 790 KB on the live fleet, so a quiet screen costs about 100 KB/s and a busy one about 400 KB/s.
