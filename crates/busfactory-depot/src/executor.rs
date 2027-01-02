@@ -377,6 +377,7 @@ fn throw_away(
         class: None,
         submitter: None,
         queue: None,
+        group: None,
     }
 }
 

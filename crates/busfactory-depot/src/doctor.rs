@@ -2127,6 +2127,7 @@ mod tests {
             estimate: None,
             submitter: None,
             queue: None,
+            group: None,
         }
     }
 

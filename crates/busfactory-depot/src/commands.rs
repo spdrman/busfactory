@@ -1002,6 +1002,17 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
         lines.extend(reply.profiles.iter().map(summary));
     }
     lines.extend(reply.key_waits.iter().map(|wait| plain(wait)));
+    if let Some(load) = reply.load.as_ref().filter(|load| load.groups_active > 0) {
+        lines.push(format!("{} groups active", load.groups_active));
+        lines.extend(load.groups.iter().map(|(name, count)| {
+            format!(
+                "{:<16}  {:>4} queued  {:>4} running",
+                plain(name),
+                count.queued,
+                count.running
+            )
+        }));
+    }
     if blocks.len() < 2 {
         if let Some(head) = &reply.head {
             lines.push("head of the queue:".to_string());
@@ -1791,6 +1802,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut say = |line: &str| lines.push(line.to_string());
     say(&format!("passenger      {}", passenger.id));
     say(&format!("state    {}", passenger.state.as_str()));
+    if let Some(group) = &passenger.group {
+        say(&format!("group    {}", plain(group)));
+    }
     if let Some(queue) = &passenger.queue {
         say(&format!("queue    {}", plain(queue)));
     }
@@ -2124,6 +2138,9 @@ async fn send(
         class: passenger.class,
         submitter: passenger.submitter,
         queue: passenger.queue,
+        group: passenger
+            .group
+            .or_else(|| std::env::var("DEPOT_GROUP").ok().filter(|g| !g.is_empty())),
         branch,
         project: passenger.project,
         driver: passenger.driver,

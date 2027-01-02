@@ -705,6 +705,7 @@ pub struct PassengerSpec {
     pub class: Option<String>,
     pub submitter: Option<String>,
     pub queue: Option<String>,
+    pub group: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1725,6 +1726,7 @@ impl DepotConfig {
             class: spec.class,
             submitter: spec.submitter,
             queue: spec.queue,
+            group: spec.group,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

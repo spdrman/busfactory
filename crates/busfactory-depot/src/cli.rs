@@ -694,6 +694,12 @@ pub struct PassengerArgs {
         help = "Send the passenger to a named queue of the fleet (lower case letters, digits, . _ -); without it the coordinator picks one"
     )]
     pub queue: Option<String>,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Label the agent this passenger belongs to (lower case letters, digits, . _ -), so the depot can count agents; DEPOT_GROUP is the default"
+    )]
+    pub group: Option<String>,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]

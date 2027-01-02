@@ -1703,6 +1703,7 @@ impl Coordinator {
             let mut incoming = request.clone();
             let asked = incoming.queue.take();
             incoming.submitter = None;
+            incoming.group = None;
             if asked.is_some() && asked != passenger.queue {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1876,9 +1877,10 @@ impl Coordinator {
         let mut stored = request.clone();
         stored.queue = None;
         stored.submitter = None;
+        stored.group = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1888,6 +1890,7 @@ impl Coordinator {
                 request.cache_key,
                 queue,
                 git_repo,
+                request.group,
             ],
         )
         .map_err(internal)?;
@@ -1958,6 +1961,29 @@ impl Coordinator {
         );
         response.held = self.degraded();
         response.load = lock(&self.sampler).load.clone();
+        if let Some(load) = response.load.as_mut() {
+            let waiting = queued.iter().map(|p| (p, true));
+            for (passenger, is_waiting) in waiting.chain(running.iter().map(|p| (p, false))) {
+                let key = passenger.group.clone().unwrap_or_else(|| {
+                    match passenger
+                        .request
+                        .project
+                        .as_deref()
+                        .filter(|p| !p.is_empty())
+                    {
+                        Some(project) => format!("{}/{project}", passenger.principal),
+                        None => passenger.principal.clone(),
+                    }
+                });
+                let count = load.groups.entry(key).or_default();
+                if is_waiting {
+                    count.queued += 1;
+                } else {
+                    count.running += 1;
+                }
+            }
+            load.groups_active = u32::try_from(load.groups.len()).unwrap_or(u32::MAX);
+        }
         response.queues = QueueBlock::all(
             &self.config(),
             &buses,

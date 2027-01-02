@@ -667,6 +667,16 @@ pub struct Load {
     pub advice: Advice,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queues: BTreeMap<String, Load>,
+    #[serde(default, skip_serializing_if = "crate::request::is_zero")]
+    pub groups_active: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, GroupLoad>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupLoad {
+    pub queued: u32,
+    pub running: u32,
 }
 
 impl Load {

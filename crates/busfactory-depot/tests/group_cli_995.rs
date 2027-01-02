@@ -109,6 +109,7 @@ fn requests(cli: &Cli) -> Vec<serde_json::Value> {
         .unwrap()
         .passengers
         .into_iter()
+        .rev()
         .map(|j| serde_json::to_value(j.request).unwrap())
         .collect()
 }

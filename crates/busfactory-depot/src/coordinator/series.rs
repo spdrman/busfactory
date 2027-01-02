@@ -268,6 +268,8 @@ fn scope_load(
         run_ms: timings.run,
         advice,
         queues: BTreeMap::new(),
+        groups_active: 0,
+        groups: BTreeMap::new(),
     }
 }
 
