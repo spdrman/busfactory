@@ -94,6 +94,7 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
             }
         };
         tokio::spawn(coordinator.clone().series_loop());
+        tokio::spawn(coordinator.clone().run_times_loop());
         let ended = tokio::select! {
             served = server::serve(coordinator.clone(), tokens, listener, stop) => served,
             () = coordinator.run() => Ok(()),

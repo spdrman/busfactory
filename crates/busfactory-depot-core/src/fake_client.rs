@@ -46,6 +46,7 @@ struct State {
     refused: BTreeMap<&'static str, ErrorCode>,
     older: bool,
     load: Option<crate::stats::Load>,
+    coordinator_version: Option<String>,
 }
 
 struct Passenger {
@@ -141,6 +142,10 @@ impl FakeClient {
 
     pub fn refuse(&self, call: &'static str, code: ErrorCode) {
         self.lock().refused.insert(call, code);
+    }
+
+    pub fn set_coordinator_version(&self, version: &str) {
+        self.lock().coordinator_version = Some(version.to_string());
     }
 
     pub fn set_load(&self, load: crate::stats::Load) {
@@ -365,6 +370,8 @@ impl DepotClient for FakeClient {
                     hint: None,
                     placement: None,
                     estimate: None,
+                    estimate_seconds: None,
+                    estimate_source: None,
                     submitter: None,
                     group: None,
                     queue: request.queue.clone(),
@@ -576,9 +583,11 @@ impl DepotClient for FakeClient {
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
         let state = self.answer("status")?;
         let load = state.load.clone().filter(|_| !state.older);
+        let coordinator_version = state.coordinator_version.clone().filter(|_| !state.older);
         drop(state);
         Ok(FleetStatus {
             load,
+            coordinator_version,
             observed_at_ms: self.clock.now_ms(),
             report_fields: crate::api::REPORT_FIELDS
                 .iter()
@@ -704,6 +713,7 @@ impl DepotClient for FakeClient {
             now,
         );
         response.load = load;
+        response.coordinator_version = state.coordinator_version.clone().filter(|_| !state.older);
         Ok(response)
     }
 

@@ -343,6 +343,7 @@ fn throw_away(
     nano_cpus: u64,
 ) -> PassengerRequest {
     PassengerRequest {
+        estimate_seconds: None,
         alternatives: Vec::new(),
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         cwd: ".".into(),

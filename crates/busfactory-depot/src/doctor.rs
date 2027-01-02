@@ -96,6 +96,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-no-engine", "keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache", "set [fleet.bus_engines] <bus> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"bus engine for <bus>\", since a reload keeps fleet.bus_engines as it was"),
     ("registry-unused", "the registry holds much that no approved image, running service or newest-per-repo rule needs", "busfactory depot registry prune --dry-run on the manager says what would go; without --dry-run it deletes those manifests and garbage collects with the registry stopped for a moment, so run it when no passenger is starting (a registry started before REGISTRY_STORAGE_DELETE_ENABLED=true was added must be recreated with it first, see docs/depot/DEPLOY.md step 4)"),
     ("reapable", "exited task containers of finished trips sit on a bus and cleanup.reap is report", "run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
+    ("client-version", "the client and the coordinator run different builds, or the coordinator is too old to say", "update the older side: deploy the coordinator build with busfactory depot restart --reason \"<build>\" (DEPLOY.md, \"Deploying a new build\") or install the client of the same build (tools/macos-client.sh on a Mac); busfactory version prints the client's, busfactory depot status the coordinator's"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -441,8 +442,7 @@ fn io_attribution_checks(
 
 fn state_volume_check(volume: &busfactory_depot_core::api::StateVolume) -> Check {
     let mut detail = volume.describe();
-    let near_floor = !volume.below_floor
-        && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3;
+    let near_floor = crate::coordinator::near_floor(volume);
     if near_floor {
         detail.push_str("; the free space is under 1.5 times the floor");
     }
@@ -1079,6 +1079,28 @@ fn expected_check(expected: &[String], buses: &[BusInfo]) -> Option<Check> {
     })
 }
 
+fn version_check(coordinator: Option<&str>, client: &str) -> Check {
+    match coordinator {
+        Some(version) if version == client => check(
+            "client version",
+            Verdict::Ok,
+            format!("coordinator and client are both {client}"),
+        ),
+        Some(version) => check(
+            "client version",
+            Verdict::Warn,
+            busfactory_depot_core::api::version_line(version, client),
+        ),
+        None => check(
+            "client version",
+            Verdict::Warn,
+            format!(
+                "the coordinator reports no version, so it is older than this client ({client})"
+            ),
+        ),
+    }
+}
+
 fn services_check(services: &[FleetService]) -> Check {
     let down: Vec<String> = services
         .iter()
@@ -1186,6 +1208,10 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
+                        checks.push(version_check(
+                            fleet.coordinator_version.as_deref(),
+                            busfactory_depot_core::api::CLIENT_VERSION,
+                        ));
                         checks.extend(fleet.state_volume.as_ref().map(state_volume_check));
                         checks.extend(
                             fleet
@@ -2063,6 +2089,28 @@ mod tests {
         assert!(expected_check(&[], &[ok]).is_none());
     }
 
+    #[test]
+    fn the_same_version_passes_and_a_different_one_warns_with_its_fix_1041() {
+        let same = version_check(Some("0.4.4-rc3"), "0.4.4-rc3");
+        assert!(same.verdict == Verdict::Ok);
+        assert_eq!(same.id, "client-version");
+        assert!(same.detail.contains("0.4.4-rc3"), "{}", same.detail);
+
+        let apart = version_check(Some("0.4.4-rc3"), "0.4.4-rc2");
+        assert!(apart.verdict == Verdict::Warn);
+        assert!(apart.detail.contains("0.4.4-rc3"), "{}", apart.detail);
+        assert!(apart.detail.contains("0.4.4-rc2"), "{}", apart.detail);
+        assert!(!apart.fix.is_empty());
+        assert_ne!(apart.fix, "nothing to fix");
+    }
+
+    #[test]
+    fn a_coordinator_that_reports_no_version_warns_as_older_1041() {
+        let old = version_check(None, "0.4.4-rc3");
+        assert!(old.verdict == Verdict::Warn);
+        assert!(old.detail.contains("older"), "{}", old.detail);
+    }
+
     fn service(name: &str, running: u32, failed: &[&str]) -> FleetService {
         FleetService {
             name: name.into(),
@@ -2161,6 +2209,8 @@ mod tests {
             hint: None,
             placement: None,
             estimate: None,
+            estimate_seconds: None,
+            estimate_source: None,
             submitter: None,
             queue: None,
             group: None,

@@ -119,6 +119,10 @@ pub struct PassengerStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate: Option<crate::estimates::Estimate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submitter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

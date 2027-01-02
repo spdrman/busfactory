@@ -73,6 +73,8 @@ fn passenger(
         placement: None,
         queue: queue.map(str::to_owned),
         estimate: None,
+        estimate_seconds: None,
+        estimate_source: None,
         submitter: None,
         group: None,
         target: None,

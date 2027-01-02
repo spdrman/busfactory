@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use busfactory_depot_core::api::{ListQuery, MAX_WAIT_MS};
+use busfactory_depot_core::api::{version_line, ListQuery, CLIENT_VERSION, MAX_WAIT_MS};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{
     parse_duration_seconds, DepotConfig, PassengerSpec, ProfilePlatform,
@@ -621,6 +621,10 @@ async fn answer(
             let queue = depot.client.queue().await?;
             let mut answer = json!(queue);
             answer["warning"] = json!(queue.warning());
+            if let Some(coordinator) = &queue.coordinator_version {
+                answer["client_version"] = json!(CLIENT_VERSION);
+                answer["versions"] = json!(version_line(coordinator, CLIENT_VERSION));
+            }
             answer
         }
         "depot_cache_list" => {

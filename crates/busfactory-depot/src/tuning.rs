@@ -1,10 +1,12 @@
 use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::outcome::exit;
+use busfactory_depot_core::run_times::{RunSpread, MIN_SAMPLES};
+use busfactory_depot_core::stats::percentile;
 use busfactory_depot_core::tuning::{tune, Knobs, Spread, TripTimes, Tuning};
 use busfactory_depot_core::{DepotError, ErrorCode};
 use rusqlite::Connection;
 
-use crate::store::internal;
+use crate::store::{finished_runs, internal, FinishedRun};
 
 pub const OUTAGE_GAP_MS: u64 = 90_000;
 pub const PROPOSED_START_TIMEOUT_S: u64 = 600;
@@ -176,6 +178,84 @@ pub fn render(days: u64, tuning: &Tuning) -> String {
     text
 }
 
+pub fn profile_text(
+    db: &Connection,
+    config: &DepotConfig,
+    now_ms: u64,
+) -> Result<String, DepotError> {
+    let mut by_profile: std::collections::BTreeMap<String, Vec<FinishedRun>> = Default::default();
+    for run in finished_runs(db, now_ms.saturating_sub(7 * DAY_MS))? {
+        let profile = run
+            .request
+            .profile
+            .clone()
+            .unwrap_or_else(|| "default".into());
+        by_profile.entry(profile).or_default().push(run);
+    }
+    let sorted = |mut seconds: Vec<f64>| {
+        seconds.sort_by(f64::total_cmp);
+        seconds
+    };
+    let mut text = String::new();
+    for (profile, runs) in &by_profile {
+        let ran = sorted(runs.iter().map(|r| r.run_s).collect());
+        let spread = RunSpread::of(&ran).filter(RunSpread::trusted);
+        text.push_str(&match spread {
+            Some(s) => format!(
+                "  profile {profile}: {} runs, recommended estimate {:.0} s (p90)\n",
+                ran.len(),
+                s.p90
+            ),
+            None => format!(
+                "  profile {profile}: {} runs, no estimate recommended yet (needs {MIN_SAMPLES})\n",
+                ran.len()
+            ),
+        });
+        let mut principals: Vec<&str> = runs.iter().map(|r| r.principal.as_str()).collect();
+        principals.sort_unstable();
+        principals.dedup();
+        for principal in principals {
+            for (source, noun) in [
+                ("declared", "an estimate"),
+                ("history", "a history estimate"),
+            ] {
+                let group: Vec<(&FinishedRun, u64)> = runs
+                    .iter()
+                    .filter(|r| {
+                        r.principal == principal && r.estimate_source.as_deref() == Some(source)
+                    })
+                    .filter_map(|r| r.estimate_seconds.map(|e| (r, e)))
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                let estimates = sorted(group.iter().map(|(_, e)| *e as f64).collect());
+                let actual = sorted(group.iter().map(|(r, _)| r.run_s).collect());
+                let past = group.iter().filter(|(r, e)| r.run_s > *e as f64).count();
+                text.push_str(&format!(
+                    "  profile {profile}, {principal}: {} with {noun}, {source} p50 {:.0} s p90 {:.0} s, ran p50 {:.0} s p90 {:.0} s, {past} of {} ({}%) ran past the estimate\n",
+                    group.len(),
+                    percentile(&estimates, 50),
+                    percentile(&estimates, 90),
+                    percentile(&actual, 50),
+                    percentile(&actual, 90),
+                    group.len(),
+                    past * 100 / group.len()
+                ));
+            }
+        }
+        let timeout = config.profile(profile).ok().map_or_else(
+            || runs[runs.len() - 1].request.execution_timeout_seconds,
+            |p| p.execution_timeout_seconds,
+        );
+        text.push_str(&format!(
+            "  profile {profile}: execution timeout {timeout} s, p99 run time {:.0} s\n",
+            percentile(&ran, 99)
+        ));
+    }
+    Ok(text)
+}
+
 pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
     let loaded = DepotConfig::load(discover(config).as_deref());
     let config = match loaded {
@@ -232,6 +312,14 @@ pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
     } else {
         for (days, tuning) in &windows {
             print!("{}", render(*days, tuning));
+        }
+        match profile_text(&db, &config, now) {
+            Ok(text) if !text.is_empty() => print!("per profile, last 7 days\n{text}"),
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("depot: {} [{}]", e.message, e.code.as_str());
+                return exit::INFRASTRUCTURE;
+            }
         }
     }
     0

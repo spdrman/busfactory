@@ -29,6 +29,7 @@ pub mod probe;
 pub mod report;
 pub mod request;
 pub mod resources;
+pub mod run_times;
 pub mod seat_reservations;
 pub mod seats;
 pub mod slow_pass;

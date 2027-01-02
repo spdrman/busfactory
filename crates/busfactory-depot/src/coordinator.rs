@@ -31,7 +31,7 @@ use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
-use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
+use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL, MIN_ESTIMATE_SECONDS};
 use busfactory_depot_core::resources::{
     format_bytes, format_cpu, format_memory, format_size, parse_bytes,
 };
@@ -70,6 +70,7 @@ mod headroom;
 mod luggage_objects;
 mod reap;
 mod routes;
+mod run_times;
 mod runner;
 mod seat_reservations;
 mod seats;
@@ -131,6 +132,7 @@ pub struct Coordinator {
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     pins: Mutex<dispatch::Pins>,
+    run_spreads: Mutex<HashMap<String, busfactory_depot_core::run_times::RunSpread>>,
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
@@ -346,6 +348,10 @@ fn check_passenger_count(passengers: &[TicketId]) -> Result<(), DepotError> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn near_floor(volume: &busfactory_depot_core::api::StateVolume) -> bool {
+    !volume.below_floor && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3
 }
 
 fn luggage_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
@@ -573,6 +579,7 @@ impl Coordinator {
             warned: Mutex::default(),
             cooling: Mutex::new(cooling),
             pins: Mutex::default(),
+            run_spreads: Mutex::default(),
             disk_placed: Mutex::default(),
             holding: Mutex::default(),
             pulls: Mutex::default(),
@@ -1710,6 +1717,7 @@ impl Coordinator {
             let asked = incoming.queue.take();
             incoming.submitter = None;
             incoming.group = None;
+            incoming.estimate_seconds = None;
             if asked.is_some() && asked != passenger.queue {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1754,6 +1762,29 @@ impl Coordinator {
             .derived_reserve(request, &peaks)
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
+        let history = match (request.estimate_seconds, request.profile.as_deref()) {
+            (None, Some(name))
+                if self
+                    .config()
+                    .profiles
+                    .get(name)
+                    .is_some_and(|p| p.estimate.as_deref() == Some("history")) =>
+            {
+                self.class_spread(request).map(|s| {
+                    (s.p90.ceil() as u64)
+                        .max(MIN_ESTIMATE_SECONDS)
+                        .min(request.execution_timeout_seconds.max(MIN_ESTIMATE_SECONDS))
+                })
+            }
+            _ => None,
+        };
+        let frozen_estimate = request
+            .estimate_seconds
+            .map(|seconds| (seconds, "declared"))
+            .or(history.map(|seconds| (seconds, "history")));
+        let class_mean_ms = self
+            .class_spread(request)
+            .map(|s| int((s.mean * 1000.0).round() as u64));
         self.config().admit(request)?;
         let seen = lock(&self.seen_buses).clone();
         for label in request.requires.iter().filter(|l| l.starts_with(BUS_LABEL)) {
@@ -1884,9 +1915,10 @@ impl Coordinator {
         stored.queue = None;
         stored.submitter = None;
         stored.group = None;
+        stored.estimate_seconds = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group, expected_run_ms, estimate_seconds, estimate_source)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1897,6 +1929,9 @@ impl Coordinator {
                 queue,
                 git_repo,
                 request.group,
+                class_mean_ms,
+                frozen_estimate.map(|(seconds, _)| int(seconds)),
+                frozen_estimate.map(|(_, source)| source),
             ],
         )
         .map_err(internal)?;
@@ -1966,6 +2001,7 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
+        response.coordinator_version = Some(env!("CARGO_PKG_VERSION").to_string());
         response.load = lock(&self.sampler).load.clone();
         response.queues = QueueBlock::all(
             &self.config(),
@@ -2925,6 +2961,7 @@ impl Coordinator {
                 }),
         };
         status.observed_at_ms = now;
+        status.coordinator_version = Some(env!("CARGO_PKG_VERSION").to_string());
         let unremoved: Vec<(String, u64)> = lock(&self.unremoved)
             .iter()
             .map(|(name, since)| (name.clone(), *since))
