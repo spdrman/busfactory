@@ -70,3 +70,37 @@ fn the_host_volume_message_reads_in_gib_too_1043() {
         "host volume below the free-space floor: 61GiB free of 89GiB (floor 99% or 20GiB)"
     );
 }
+
+#[test]
+fn sizes_just_under_a_unit_roll_over_to_the_next_one_1043() {
+    let at = |free: u64| disk(free, 100 * GIB << 10).below_floor(1, 1 << 50).unwrap();
+    assert!(at(MIB - 1).contains(": 1MiB free of"), "{}", at(MIB - 1));
+    assert!(at(GIB - 1).contains(": 1GiB free of"), "{}", at(GIB - 1));
+    assert!(
+        at((GIB << 10) - 1).contains(": 1TiB free of"),
+        "{}",
+        at((GIB << 10) - 1)
+    );
+    assert!(at(1023).contains(": 1023B free of"), "{}", at(1023));
+    assert!(
+        at(1023 * KIB).contains(": 1023KiB free of"),
+        "{}",
+        at(1023 * KIB)
+    );
+}
+
+#[test]
+fn the_state_volume_row_reads_in_gib_1043() {
+    let volume = busfactory_depot_core::api::StateVolume {
+        free_bytes: 64_230_044 * KIB,
+        total_bytes: 92_855_424 * KIB,
+        floor_bytes: 20_496_742 * KIB,
+        ceiling_bytes: GIB * 55 / 10,
+        configured_ceiling_bytes: GIB * 75 / 10,
+        below_floor: false,
+    };
+    assert_eq!(
+        volume.describe(),
+        "the state volume has 61GiB free of 89GiB, floor 20GiB, ceiling in force 5.5GiB (cleanup.state_dir_ceiling is 7.5GiB; the floor holds it lower)"
+    );
+}

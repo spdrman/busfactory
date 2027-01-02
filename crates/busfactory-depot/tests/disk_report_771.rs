@@ -353,3 +353,44 @@ async fn a_probe_without_a_host_volume_mount_reports_no_host_figures_943() {
     assert!(disk["host_total"].is_null(), "{disk}");
     assert!(disk["total"].as_u64().unwrap() > 0, "{disk}");
 }
+
+#[tokio::test]
+async fn a_cache_suffix_on_the_floor_reason_reads_in_gib_1043() {
+    let rig = rig::rig_with(|config, _| {
+        config
+            .fleet
+            .bus_engines
+            .insert("w1".into(), "tcp://127.0.0.1:1".into());
+    })
+    .await;
+    let mut request = request("cached-1043", &[]);
+    request.cache_key = Some("tree-1043".into());
+    rig.coordinator.submit(&rig::operator(), &request).unwrap();
+    settle(&rig).await;
+    let journal =
+        rusqlite::Connection::open(rig.dir.path().join("state").join("journal.sqlite")).unwrap();
+    journal
+        .execute(
+            "UPDATE cache_key_buses SET bytes = ?1",
+            [(6 * GIB + GIB / 2) as i64],
+        )
+        .unwrap();
+    report_disk(&rig, GIB, 100 * GIB).await;
+    settle(&rig).await;
+    let bus = buses_json(&rig).await["buses"][0].clone();
+    let why = bus["availability_reason"].as_str().unwrap_or_default();
+    assert!(
+        why.ends_with(", 6.5GiB of it held by saved build caches"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn the_disk_cell_of_the_buses_table_reads_in_gib_1043() {
+    let rig = rig().await;
+    report_disk(&rig, GIB * 75 / 10, 100 * GIB).await;
+    settle(&rig).await;
+    let table = bus_lines(&rig.coordinator.buses().await).join("\n");
+    assert!(table.contains("7.5GiB free"), "{table}");
+    assert!(!table.contains("7680MiB"), "{table}");
+}
