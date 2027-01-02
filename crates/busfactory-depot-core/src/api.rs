@@ -732,15 +732,15 @@ impl StateVolume {
     pub fn describe(&self) -> String {
         let mut text = format!(
             "the state volume has {} free of {}, floor {}, ceiling in force {}",
-            crate::resources::format_bytes(self.free_bytes),
-            crate::resources::format_bytes(self.total_bytes),
-            crate::resources::format_bytes(self.floor_bytes),
-            crate::resources::format_bytes(self.ceiling_bytes)
+            crate::resources::format_size(self.free_bytes),
+            crate::resources::format_size(self.total_bytes),
+            crate::resources::format_size(self.floor_bytes),
+            crate::resources::format_size(self.ceiling_bytes)
         );
         if self.ceiling_bytes < self.configured_ceiling_bytes {
             text.push_str(&format!(
                 " (cleanup.state_dir_ceiling is {}; the floor holds it lower)",
-                crate::resources::format_bytes(self.configured_ceiling_bytes)
+                crate::resources::format_size(self.configured_ceiling_bytes)
             ));
         }
         text

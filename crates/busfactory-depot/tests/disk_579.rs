@@ -302,3 +302,25 @@ fn a_budget_that_is_not_a_size_is_a_config_error() {
         floor.message
     );
 }
+
+#[tokio::test]
+async fn the_budget_cell_and_the_budget_left_reason_read_in_gib_1043() {
+    let fleet = fleet_with(|config| {
+        config.buses.get_mut("w1").unwrap().disk = Some("9728MiB".into());
+    });
+    fleet.submit("a", Some(8));
+    let waiting = fleet.submit("b", Some(4));
+    fleet.tick().await;
+    let table = bus_lines(&fleet.coordinator.buses().await).join("\n");
+    assert!(table.contains("8GiB/9.5GiB"), "{table}");
+    let why = fleet
+        .coordinator
+        .status(&alice(), waiting)
+        .unwrap()
+        .reason
+        .unwrap();
+    assert!(
+        why.contains("disk (wants 4GiB, budget left 1.5GiB)"),
+        "{why}"
+    );
+}
