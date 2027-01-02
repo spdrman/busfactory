@@ -4,11 +4,23 @@ use std::time::Duration;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::{PassengerState, TicketId};
+use busfactory_depot_core::{BusInfo, PassengerState, TicketId};
 use busfactory_tui::depot::{spawn, Effect, Link, Update};
 
 async fn fleet_of(passengers: usize) -> (Arc<FakeClient>, Vec<TicketId>) {
     let client = Arc::new(FakeClient::default());
+    let bus: BusInfo = serde_json::from_value(serde_json::json!({
+        "id": "mars-1",
+        "hostname": "mars",
+        "platform": {"arch": "amd64"},
+        "eligible": true,
+        "availability": "ready",
+        "total": {"nano_cpus": 8_000_000_000u64, "memory_bytes": 17_179_869_184u64},
+        "reserved": null,
+        "observed_at_ms": 1_000_000
+    }))
+    .unwrap();
+    client.set_buses(vec![bus]);
     let mut ids = Vec::new();
     for n in 0..passengers {
         let request = DepotConfig::default()
