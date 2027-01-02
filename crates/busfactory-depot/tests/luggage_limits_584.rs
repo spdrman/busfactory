@@ -152,5 +152,5 @@ async fn client_exclude_keeps_build_output_out_of_the_luggage() {
 
     let digest = stage_workspace(&client, &config, tree).await.unwrap();
 
-    assert!(rig.coordinator.has_luggage(&digest).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &digest).unwrap());
 }

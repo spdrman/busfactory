@@ -331,8 +331,8 @@ async fn two_luggage_sharing_a_new_file_commit_at_once_and_a_running_one_keeps_i
     start(&rig, "keep", &mb.digest()).await;
     rig.clock.advance(8 * DAY_MS);
     rig.tick().await;
-    assert!(rig.coordinator.has_luggage(&mb.digest()).unwrap());
-    assert!(!rig.coordinator.has_luggage(&ma.digest()).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &mb.digest()).unwrap());
+    assert!(!rig.coordinator.has_luggage("local", &ma.digest()).unwrap());
     assert_eq!(objects(&rig), 2);
     let again = start(&rig, "again", &mb.digest()).await;
     let (s, _, b) = fetch(&rig, &again).await;

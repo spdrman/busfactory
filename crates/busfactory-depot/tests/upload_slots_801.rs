@@ -120,7 +120,7 @@ async fn many_clients_all_succeed(slots: u32, clients: usize) {
     }
     for run in runs {
         let digest = run.await.unwrap().unwrap();
-        assert!(rig.coordinator.has_luggage(&digest).unwrap());
+        assert!(rig.coordinator.has_luggage("local", &digest).unwrap());
     }
 }
 
@@ -226,7 +226,10 @@ async fn an_older_client_upload_into_free_slots_is_still_stored() {
     assert_eq!(answer.status(), 200);
     let staged: StageResponse = serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap();
     assert!(!staged.already_present);
-    assert!(rig.coordinator.has_luggage(&staged.digest).unwrap());
+    assert!(rig
+        .coordinator
+        .has_luggage("local", &staged.digest)
+        .unwrap());
 }
 
 #[tokio::test]

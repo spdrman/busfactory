@@ -31,7 +31,7 @@ fn stage(rig: &Rig, content: &str) -> String {
     let id = packed.manifest.digest();
     let bytes = std::fs::metadata(&upload).unwrap().len();
     rig.coordinator
-        .stage(&id, &packed.manifest, &upload, bytes)
+        .stage("local", &id, &packed.manifest, &upload, bytes)
         .unwrap();
     id
 }

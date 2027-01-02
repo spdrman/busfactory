@@ -161,5 +161,5 @@ async fn a_source_upload_waits_for_a_free_staging_slot() {
     .await;
     released.await.unwrap();
     let digest = sent.expect("the upload gave up while the fleet was only busy");
-    assert!(rig.coordinator.has_luggage(&digest).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &digest).unwrap());
 }

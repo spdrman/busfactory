@@ -72,7 +72,7 @@ fn stage(rig: &Rig, name: &str, size: usize) -> String {
     let id = packed.manifest.digest();
     let bytes = std::fs::metadata(&upload).unwrap().len();
     rig.coordinator
-        .stage(&id, &packed.manifest, &upload, bytes)
+        .stage("local", &id, &packed.manifest, &upload, bytes)
         .unwrap();
     id
 }
@@ -175,7 +175,7 @@ async fn unused_luggage_goes_before_any_result_901() {
     let old = finish(&rig, "old", Some(&luggage), 3000).await;
     rig.clock.advance(30 * HOUR_MS);
     let new = finish(&rig, "new", None, 3000).await;
-    assert!(!rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(!rig.coordinator.has_luggage("local", &luggage).unwrap());
     assert!(!rig
         .dir
         .path()
@@ -197,9 +197,9 @@ async fn the_luggage_used_longest_ago_goes_first_901() {
     finish(&rig, "c", Some(&reused), 100).await;
     rig.clock.advance(2 * HOUR_MS);
     finish(&rig, "d", None, 1000).await;
-    assert!(!rig.coordinator.has_luggage(&idle).unwrap());
+    assert!(!rig.coordinator.has_luggage("local", &idle).unwrap());
     assert!(
-        rig.coordinator.has_luggage(&reused).unwrap(),
+        rig.coordinator.has_luggage("local", &reused).unwrap(),
         "one was enough"
     );
 }
@@ -210,11 +210,11 @@ async fn luggage_staged_a_moment_ago_waits_for_its_passenger_901() {
     let luggage = stage(&rig, "source", 5000);
     rig.clock.advance(60_000);
     rig.tick().await;
-    assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &luggage).unwrap());
     finish(&rig, "a", Some(&luggage), 10).await;
     rig.clock.advance(2 * HOUR_MS);
     rig.tick().await;
-    assert!(!rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(!rig.coordinator.has_luggage("local", &luggage).unwrap());
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn an_unfinished_trip_and_its_luggage_count_and_are_never_touched_901() {
         .await
         .unwrap();
     assert_eq!(output.chunks.len(), 1);
-    assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &luggage).unwrap());
 }
 
 async fn start_unfinished(rig: &Rig, luggage: Option<&str>, extra: Option<&str>) -> Trip {
@@ -280,7 +280,7 @@ async fn luggage_of_an_unfinished_trip_outlives_the_retention_901() {
     forget_how_it_ended(&rig, "outcome_unknown");
     rig.clock.advance(30 * 24 * HOUR_MS);
     rig.coordinator.reconcile().await.unwrap();
-    assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &luggage).unwrap());
 }
 
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn luggage_shared_with_an_unfinished_trip_stays_901() {
     start_unfinished(&rig, Some(&shared), None).await;
     rig.clock.advance(3 * HOUR_MS);
     rig.coordinator.reconcile().await.unwrap();
-    assert!(rig.coordinator.has_luggage(&shared).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &shared).unwrap());
 }
 
 #[tokio::test]
@@ -301,7 +301,7 @@ async fn extra_luggage_of_an_unfinished_trip_stays_901() {
     start_unfinished(&rig, None, Some(&extra)).await;
     rig.clock.advance(3 * HOUR_MS);
     rig.coordinator.reconcile().await.unwrap();
-    assert!(rig.coordinator.has_luggage(&extra).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &extra).unwrap());
 }
 
 #[tokio::test]
