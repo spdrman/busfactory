@@ -68,7 +68,7 @@ fn stage(rig: &Rig, name: &str, size: usize) -> String {
     let id = packed.manifest.digest();
     let bytes = std::fs::metadata(&upload).unwrap().len();
     rig.coordinator
-        .stage(&id, &packed.manifest, &upload, bytes)
+        .stage("local", &id, &packed.manifest, &upload, bytes)
         .unwrap();
     id
 }
@@ -179,7 +179,7 @@ async fn luggage_a_queued_passenger_names_is_never_deleted_954() {
     for _ in 0..3 {
         rig.tick().await;
     }
-    assert!(rig.coordinator.has_luggage(&luggage).unwrap());
+    assert!(rig.coordinator.has_luggage("local", &luggage).unwrap());
 }
 
 #[tokio::test]

@@ -197,7 +197,10 @@ async fn a_similar_luggage_uploads_only_what_the_coordinator_lacks_1025() {
         uploaded < (SHARED as u64) / 8,
         "a luggage sharing a {SHARED} byte file sent {uploaded} bytes"
     );
-    assert!(rig.coordinator.has_luggage(&manifest.digest()).unwrap());
+    assert!(rig
+        .coordinator
+        .has_luggage("local", &manifest.digest())
+        .unwrap());
 }
 
 #[tokio::test]

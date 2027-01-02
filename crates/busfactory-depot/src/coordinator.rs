@@ -363,6 +363,24 @@ fn luggage_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
     .map_err(internal)
 }
 
+fn luggage_owned(db: &Connection, principal: &str, digest: &str) -> Result<bool, DepotError> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM luggage_owners WHERE digest = ?1 AND principal = ?2)",
+        params![digest, principal],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+fn grant_luggage(db: &Connection, principal: &str, digest: &str) -> Result<(), DepotError> {
+    db.execute(
+        "INSERT OR IGNORE INTO luggage_owners (digest, principal) VALUES (?1, ?2)",
+        params![digest, principal],
+    )
+    .map(|_| ())
+    .map_err(internal)
+}
+
 /// What changes with a state. `None` fields keep what is there.
 #[derive(Default)]
 struct Change<'a> {
@@ -1828,7 +1846,7 @@ impl Coordinator {
         .reduce(|said, more| format!("{said}; {more}"));
         let tx = db.transaction().map_err(internal)?;
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
-            if !luggage_known(&tx, digest)? {
+            if !luggage_owned(&tx, &who.name, digest)? {
                 return Err(DepotError::new(
                     ErrorCode::LuggageInvalid,
                     "that luggage was never staged",
@@ -3424,12 +3442,9 @@ impl Coordinator {
         lock(&self.warned).remove(key);
     }
 
-    /// Checks an uploaded luggage against its digest, the limits and every file's hash, then
-    /// journals it: `archive` is a finished file inside the state directory, which moves to its
-    /// content address. A refusal records nothing, so no passenger can name it. This reads the whole
-    /// archive; call it off the async buses.
     pub fn stage(
         &self,
+        principal: &str,
         digest: &str,
         manifest: &LuggageManifest,
         archive: &Path,
@@ -3445,9 +3460,9 @@ impl Coordinator {
             DepotError::new(ErrorCode::Internal, format!("storing the luggage: {e}"))
         };
         let db = lock(&self.db);
-        let already_present = luggage_known(&db, digest)?;
-        if already_present {
-            // Staged again, so about to be submitted: its retention starts over.
+        let known = luggage_known(&db, digest)?;
+        let already_present = known && luggage_owned(&db, principal, digest)?;
+        if known {
             db.execute(
                 "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
                 params![digest, int(self.clock.now_ms())],
@@ -3463,15 +3478,20 @@ impl Coordinator {
             )
             .map_err(internal)?;
         }
+        grant_luggage(&db, principal, digest)?;
         Ok(StageResponse {
             digest: digest.to_string(),
             already_present,
         })
     }
 
-    pub fn restage(&self, digest: &str) -> Result<Option<StageResponse>, DepotError> {
+    pub fn restage(
+        &self,
+        principal: &str,
+        digest: &str,
+    ) -> Result<Option<StageResponse>, DepotError> {
         let db = lock(&self.db);
-        if !luggage_known(&db, digest)? {
+        if !luggage_owned(&db, principal, digest)? {
             return Ok(None);
         }
         db.execute(
@@ -3485,8 +3505,8 @@ impl Coordinator {
         }))
     }
 
-    pub fn has_luggage(&self, digest: &str) -> Result<bool, DepotError> {
-        luggage_known(&*self.readers.get()?, digest)
+    pub fn has_luggage(&self, principal: &str, digest: &str) -> Result<bool, DepotError> {
+        luggage_owned(&*self.readers.get()?, principal, digest)
     }
 
     /// Where uploads are written before [`Self::stage`] takes them.
