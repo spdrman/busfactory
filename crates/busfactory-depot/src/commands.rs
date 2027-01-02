@@ -19,7 +19,9 @@ use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, placement_labels, MAX_EXTRA_LUGGAGE};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{
+    format_bytes, format_cpu, format_memory, format_size, parse_bytes,
+};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
     Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
@@ -1240,8 +1242,8 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .map_or_else(String::new, |(free, total)| {
                 format!(
                     "  host volume {} free of {}",
-                    format_bytes(free),
-                    format_bytes(total)
+                    format_size(free),
+                    format_size(total)
                 )
             });
         let space = match (
@@ -1251,11 +1253,11 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         ) {
             (Some((free, total)), _, cache) => format!(
                 "  disk {} free of {}{}",
-                format_bytes(free),
-                format_bytes(total),
+                format_size(free),
+                format_size(total),
                 cache.map_or_else(String::new, |c| format!(
                     ", {} in saved caches",
-                    format_bytes(c)
+                    format_size(c)
                 ))
             ),
             (None, Some(note), _) => format!("  {note}"),

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::api::Standing;
 use crate::config::Queue;
-use crate::resources::{format_bytes, ResourceRequest};
+use crate::resources::{format_size, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
 #[derive(
@@ -322,9 +322,9 @@ impl DiskInfo {
         low.then(|| {
             format!(
                 "host volume below the free-space floor: {} free of {} (floor {percent}% or {})",
-                format_bytes(free),
-                format_bytes(total),
-                format_bytes(bytes)
+                format_size(free),
+                format_size(total),
+                format_size(bytes)
             )
         })
     }
@@ -344,9 +344,9 @@ impl DiskInfo {
         low.then(|| {
             format!(
                 "disk below the free-space floor: {} free of {} (floor {percent}% or {})",
-                format_bytes(free),
-                format_bytes(total),
-                format_bytes(bytes)
+                format_size(free),
+                format_size(total),
+                format_size(bytes)
             )
         })
     }
