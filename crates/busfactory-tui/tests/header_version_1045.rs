@@ -1,6 +1,5 @@
 mod common;
 
-use busfactory_core::*;
 use busfactory_depot_core::api::BusesResponse;
 use busfactory_tui::depot::{DepotView, Update};
 use busfactory_tui::Theme;

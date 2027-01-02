@@ -224,6 +224,7 @@ pub struct Scene<'a> {
     pub popup: Option<(&'a busfactory_core::attach::Waiting, &'a str, &'a str)>,
     /// A line of news over the top right corner for a few seconds (#476).
     pub toast: Option<&'a str>,
+    pub version: (String, bool),
 }
 
 /// Dotted cells in `dim`, with a brighter `●` at stop `at` of the path when there is one. Only
@@ -557,7 +558,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         ..a.prompt
     };
     a.status.y += extra;
-    widgets::header(buf, a.header, v.header, th);
+    widgets::header(buf, a.header, v.header, th, &sc.version);
     widgets::legend(buf, a.legend, v.header, th);
     let marks = widgets::rail(buf, a.rail, v.rail, th);
     // A diagram shown over a pinned pane takes the top half of the column (#539).
@@ -1047,6 +1048,7 @@ pub struct Ui {
     /// The depot screen's state (#421).
     pub depot: crate::depot::Depot,
     pub telemetry: crate::telemetry_screen::TelemetryScreen,
+    pub version: String,
 }
 
 /// What a frame was drawn from, to tell whether the next one would differ.
@@ -1067,11 +1069,26 @@ struct State {
     over: Option<crate::flowview::FlowView>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
+    version: (String, bool),
     depot: u64,
     telemetry: u64,
 }
 
 impl Ui {
+    fn version_label(&self) -> (String, bool) {
+        if self.version.is_empty() {
+            return (String::new(), false);
+        }
+        match self
+            .depot
+            .coordinator_version()
+            .filter(|c| *c != env!("CARGO_PKG_VERSION"))
+        {
+            Some(c) => (format!("[{} | coordinator {c}]", self.version), true),
+            None => (format!("[{}]", self.version), false),
+        }
+    }
+
     pub fn take_depot_registered(&mut self) -> Vec<crate::depot_passengers::Entry> {
         std::mem::take(&mut self.depot_registered)
     }
@@ -1117,6 +1134,7 @@ impl Ui {
             draws: 0,
             depot: crate::depot::Depot::default(),
             telemetry: crate::telemetry_screen::TelemetryScreen::default(),
+            version: String::new(),
         }
     }
 
@@ -1184,6 +1202,7 @@ impl Ui {
                 .clone()
                 .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
             toast: self.toast.as_ref().map(|(t, _)| t.clone()),
+            version: self.version_label(),
             depot: chrome
                 .modal
                 .as_deref()
@@ -1222,6 +1241,7 @@ impl Ui {
                 .as_ref()
                 .map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
             toast: self.toast.as_ref().map(|(t, _)| t.as_str()),
+            version: self.version_label(),
         };
         let mut drawn = None;
         let mut cuts = Vec::new();

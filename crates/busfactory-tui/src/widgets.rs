@@ -178,9 +178,15 @@ fn role_colour(role: &str, th: &Theme) -> Color {
 }
 
 /// Two rows: the three role claims, then a rule. Then the legend row below it.
-pub fn header(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
+pub fn header(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, version: &(String, bool)) {
     fill(buf, area, th.bg);
     let bold = Modifier::BOLD;
+    let taken = if version.0.is_empty() {
+        0
+    } else {
+        let style = Style::new().fg(if version.1 { th.warn } else { th.dim_text });
+        put(buf, area, 1, 0, &version.0, style) + 3
+    };
     let lead = text(v, "lead_label").to_uppercase();
     let swarm = text(v, "swarm_label").to_uppercase();
     let mut parts = vec![(
@@ -204,7 +210,9 @@ pub fn header(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
         .map(|(t, _)| t.chars().count() + 7)
         .sum::<usize>()
         - 7;
-    let mut x = u16::try_from(usize::from(area.width).saturating_sub(width) / 2).unwrap_or(0);
+    let mut x = u16::try_from(usize::from(area.width).saturating_sub(width) / 2)
+        .unwrap_or(0)
+        .max(taken);
     for (i, (t, style)) in parts.iter().enumerate() {
         if i > 0 {
             x = put(buf, area, x, 0, "   ·   ", Style::new().fg(th.dim_text));

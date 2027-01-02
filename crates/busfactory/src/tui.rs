@@ -94,6 +94,7 @@ pub fn options(
             p
         },
         mouse: cfg.ui.mouse && !global.no_mouse,
+        version: crate::doctor::build_label(),
         term: env.term.clone(),
         layout_file: Some(paths.state.join("ui.toml")),
         log_rows: cfg.ui.log_rows,

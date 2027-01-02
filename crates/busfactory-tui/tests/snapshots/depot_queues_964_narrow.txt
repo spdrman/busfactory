@@ -19,6 +19,6 @@
   │ 00000095 created 5m ago, started -, finis… │
   │ reason: -                                  │
   │ bars are declared seat reservations, not … │
-  │ Enter  Tab  s  f  /  r  ? keys  Esc        │
+  │ Enter  Tab  s  f  /  r  m  ? keys  Esc     │
   └────────────────────────────────────────────┘
 
