@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::config::Persist;
+
 use super::index::Index;
 use super::paths::Paths;
 use super::session::SessionMeta;
@@ -32,12 +34,7 @@ pub fn parse_age(text: &str) -> Result<Duration, String> {
 /// their ids. Directories that are not session ids are left alone.
 pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result<Vec<String>> {
     let sessions = paths.state.join("sessions");
-    let index_path = paths.data.join("index.sqlite");
-    let mut index = if index_path.is_file() {
-        Some(Index::open(&index_path)?)
-    } else {
-        None
-    };
+    let mut index = open_index(paths)?;
     let mut removed = Vec::new();
     let entries = match fs::read_dir(&sessions) {
         Ok(e) => Some(e),
@@ -57,19 +54,33 @@ pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result
         if !old || pinned {
             continue;
         }
-        fs::remove_dir_all(entry.path())?;
-        match fs::remove_dir_all(paths.state.join("logs/hooks").join(&name)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        if let Some(i) = &mut index {
-            i.forget(&name)?;
-        }
+        remove_session(paths, &name, &mut index)?;
         removed.push(name);
     }
     expire_model_cache(paths, now)?;
     removed.sort();
     Ok(removed)
+}
+
+fn open_index(paths: &Paths) -> io::Result<Option<Index>> {
+    let index_path = paths.data.join("index.sqlite");
+    if index_path.is_file() {
+        Index::open(&index_path).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn remove_session(paths: &Paths, name: &str, index: &mut Option<Index>) -> io::Result<()> {
+    fs::remove_dir_all(paths.state.join("sessions").join(name))?;
+    match fs::remove_dir_all(paths.state.join("logs/hooks").join(name)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    if let Some(i) = index {
+        i.forget(name)?;
+    }
+    Ok(())
 }
 
 pub struct Scratch {
@@ -120,6 +131,73 @@ pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u
         }
     }
     out
+}
+
+pub fn free_sessions(
+    paths: &Paths,
+    now: SystemTime,
+    target: u64,
+    keep: Option<&str>,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Scratch {
+    let sessions = paths.state.join("sessions");
+    let mut out = Scratch {
+        removed: Vec::new(),
+        failed: Vec::new(),
+    };
+    let mut index = open_index(paths).unwrap_or_else(|e| {
+        out.failed.push((paths.data.join("index.sqlite"), e));
+        None
+    });
+    let mut candidates: Vec<String> = fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| Some(name.as_str()) != keep)
+        .filter(|name| {
+            ulid::Ulid::from_string(name)
+                .is_ok_and(|u| now.duration_since(u.datetime()).is_ok_and(|age| age > DAY))
+        })
+        .filter(|name| !SessionMeta::read(&sessions.join(name)).is_ok_and(|m| m.pinned))
+        .collect();
+    candidates.sort();
+    for name in candidates {
+        if !free(&sessions).is_some_and(|f| f < target) {
+            break;
+        }
+        let path = sessions.join(&name);
+        match remove_session(paths, &name, &mut index) {
+            Ok(()) => out.removed.push(path),
+            Err(e) => out.failed.push((path, e)),
+        }
+    }
+    out
+}
+
+pub struct Freed {
+    pub scratch: Scratch,
+    pub sessions: Scratch,
+}
+
+pub fn free_space(
+    paths: &Paths,
+    persist: &Persist,
+    now: SystemTime,
+    keep: Option<&str>,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Freed {
+    let scratch = free_scratch(paths, persist.disk_warn_free, &free);
+    let state_short = free(&paths.state).is_some_and(|f| f < persist.disk_clear_free);
+    let sessions = if persist.disk_clear && state_short {
+        free_sessions(paths, now, persist.disk_clear_target, keep, &free)
+    } else {
+        Scratch {
+            removed: Vec::new(),
+            failed: Vec::new(),
+        }
+    };
+    Freed { scratch, sessions }
 }
 
 /// `cache/models/<provider>.json` files older than 7 days; `account test` writes them again.
@@ -317,7 +395,7 @@ mod tests {
         let young = make(&p, 0, false, now);
         let resumed = make(&p, 40, false, now);
         let old = make(&p, 41, false, now);
-        let out = free_sessions(&p, now, u64::MAX, Some(&resumed), |_| Some(1));
+        let out = free_sessions(&p, now, u64::MAX, Some(resumed.as_str()), |_| Some(1));
         assert_eq!(out.removed, vec![p.state.join("sessions").join(&old)]);
         for kept in [&pinned, &young, &resumed] {
             assert!(p.state.join("sessions").join(kept).is_dir(), "{kept}");
@@ -330,7 +408,7 @@ mod tests {
         let p = paths(tmp.path());
         let now = SystemTime::now();
         let old = make(&p, 9, false, now);
-        let kept = make(&p, 2, false, now);
+        let kept = make(&p, 0, false, now);
         let mut idx = Index::open(&p.data.join("index.sqlite")).unwrap();
         idx.rebuild(&p.state.join("sessions")).unwrap();
         free_sessions(&p, now, u64::MAX, None, |_| Some(1));

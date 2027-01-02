@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed
+
+* A nearly full disk no longer stops a session from starting (#915). Under `persist.disk_clear_free` (2 GiB) busfactory removes its own old sessions, oldest first, until `persist.disk_clear_target` (4 GiB) is free, after the cache and hook logs it already cleared; pinned sessions, the session being resumed and anything started in the last day are never removed, and `persist.disk_clear = false` turns it off. A write that fails in a frame file (commit log, messages) now names the file or the folder and the free space instead of a bare OS error.
+
 ### Changed (depot)
 
 * Named queues are documented and have a live switch (#973, EPIC #964). RUNBOOK.md says when to share a bus between queues and when to lend it (lending only happens when the lender is idle, and a reclaim stops a borrower and reruns it from the start, about 7 minutes of work per borrower for each benchmark, around 1% of a day at ten benchmarks), OPERATIONS.md says a `max_running` style cap can strand a machine, and DEPLOY.md has the order for the live switch: deploy the build first and add `[queues]` after (an older binary refuses the tables), write down whether Mercury rests paused or takes ordinary passengers before it stops resting paused, back up and time the migration on a copy, measure the day before and the day after. Anything that parses the text of `depot queue`, `buses` or `status` needs a look, the layout is per queue now; the JSON keeps its old fields. What each number in the per queue blocks means is in docs/depot/NUMBERS.md.

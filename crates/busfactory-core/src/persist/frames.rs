@@ -6,8 +6,10 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use super::fs::with_path;
 
 pub const FLUSH_LINES: usize = 100;
 pub const FLUSH_EVERY: Duration = Duration::from_secs(2);
@@ -15,6 +17,7 @@ pub const LEVEL: i32 = 3;
 
 pub struct FrameWriter {
     file: File,
+    path: PathBuf,
     pending: Vec<u8>,
     lines: usize,
     last_flush: Instant,
@@ -31,7 +34,8 @@ impl FrameWriter {
             opts.mode(0o600);
         }
         Ok(Self {
-            file: opts.open(path)?,
+            file: opts.open(path).map_err(|e| with_path(path, e))?,
+            path: path.to_owned(),
             pending: Vec::new(),
             lines: 0,
             last_flush: now,
@@ -62,8 +66,10 @@ impl FrameWriter {
             return Ok(());
         }
         let frame = zstd::bulk::compress(&self.pending, LEVEL)?;
-        self.file.write_all(&frame)?;
-        self.file.sync_data()?;
+        self.file
+            .write_all(&frame)
+            .and_then(|()| self.file.sync_data())
+            .map_err(|e| with_path(&self.path, e))?;
         self.pending.clear();
         self.lines = 0;
         Ok(())
