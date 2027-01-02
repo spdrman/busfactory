@@ -1466,9 +1466,25 @@ pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
+    let mut passengers = page.passengers;
+    if page.next_cursor.is_some() {
+        let cursor = passengers.last().map(|p| p.id);
+        for state in PassengerState::ALL.into_iter().filter(|s| !s.is_settled()) {
+            let older = client
+                .list(&ListQuery {
+                    state: Some(state),
+                    cursor,
+                    limit: Some(ROWS),
+                    ..ListQuery::default()
+                })
+                .await?;
+            passengers.extend(older.passengers);
+        }
+        passengers.sort_by(newest_first_by_uuid_v7_id);
+    }
     let buses = client.buses().await?;
     Ok(DepotView {
-        passengers: page.passengers,
+        passengers,
         more: page.next_cursor.is_some(),
         buses,
         observed_at_ms: page.observed_at_ms,

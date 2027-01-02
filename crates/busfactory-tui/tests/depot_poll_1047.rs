@@ -74,7 +74,10 @@ async fn passes_in(link: &mut Link, span: Duration) -> u32 {
 
 #[tokio::test(start_paused = true)]
 async fn a_look_reads_a_bounded_page_not_five_hundred_rows_1047() {
-    let (client, _) = fleet_of(300).await;
+    let (client, ids) = fleet_of(300).await;
+    for id in &ids {
+        finished(&client, *id);
+    }
     let mut link = spawn(client.clone(), Duration::from_secs(2));
     link.set_open(true);
     let mut more = false;
@@ -92,7 +95,11 @@ async fn a_look_reads_a_bounded_page_not_five_hundred_rows_1047() {
         link.send(Effect::Refresh);
     }
     assert!(more, "the screen is told there are older passengers");
-    assert_eq!(client.calls("list"), 5);
+    let unfinished = PassengerState::ALL
+        .iter()
+        .filter(|s| !s.is_settled())
+        .count() as u32;
+    assert_eq!(client.calls("list"), 5 * (1 + unfinished));
     assert!(
         client.calls("rows") <= 500,
         "{} rows in 5 looks",
