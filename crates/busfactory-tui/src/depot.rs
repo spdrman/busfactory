@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::{BusesResponse, ListQuery, MAX_LIST_LIMIT};
+use busfactory_depot_core::api::{BusesResponse, ListQuery};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::resources::{format_cpu, format_memory};
 use busfactory_depot_core::{
@@ -1459,34 +1459,58 @@ impl Link {
     }
 }
 
-/// One look at the fleet.
 pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
+    const ROWS: u32 = 100;
+    const PAGES_PER_STATE: usize = 12;
     let query = ListQuery {
-        limit: Some(MAX_LIST_LIMIT),
+        limit: Some(ROWS),
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
+    let mut passengers = page.passengers;
+    if page.next_cursor.is_some() {
+        let below_page = passengers.last().map(|p| p.id);
+        let unfinished = PassengerState::ALL
+            .into_iter()
+            .filter(|s| !s.is_settled() || *s == PassengerState::OutcomeUnknown);
+        for state in unfinished {
+            let mut cursor = below_page;
+            for _ in 0..PAGES_PER_STATE {
+                let older = client
+                    .list(&ListQuery {
+                        state: Some(state),
+                        cursor,
+                        limit: Some(ROWS),
+                        ..ListQuery::default()
+                    })
+                    .await?;
+                passengers.extend(older.passengers);
+                cursor = older.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        passengers.sort_by(newest_first_by_uuid_v7_id);
+    }
     let buses = client.buses().await?;
     Ok(DepotView {
-        passengers: page.passengers,
+        passengers,
         more: page.next_cursor.is_some(),
         buses,
         observed_at_ms: page.observed_at_ms,
     })
 }
 
-/// Where the watched passenger's output has been read to.
 struct Watched {
     passenger: TicketId,
     generation: u32,
     trip: Option<TripId>,
     cursor: u64,
+    parcels_of: Option<(TripId, PassengerState)>,
 }
 
-/// One look at the watched passenger: its status, what its output added, its parcels. The place in
-/// the output only moves when the look is handed back, so a failed call loses nothing.
 async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView, DepotError> {
-    /// Pages read in one look; a faster passenger is caught up on over the next ones.
     const PAGES: usize = 16;
     let status = client.status(w.passenger).await?;
     let restarted = w.trip.is_some_and(|a| a != status.trip.id);
@@ -1507,7 +1531,16 @@ async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView
             break;
         }
     }
-    let parcels = client.parcels(w.passenger).await.ok().map(|a| a.parcels);
+    let parcels_now = (status.trip.id, status.state);
+    let parcels = if w.parcels_of == Some(parcels_now) {
+        None
+    } else {
+        let read = client.parcels(w.passenger).await.ok().map(|a| a.parcels);
+        if read.is_some() {
+            w.parcels_of = Some(parcels_now);
+        }
+        read
+    };
     w.trip = Some(status.trip.id);
     w.cursor = cursor;
     Ok(PassengerView {
@@ -1520,7 +1553,6 @@ async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView
     })
 }
 
-/// Does what a key asked; a cancel or a retry answers with what came of it.
 async fn act(
     client: &dyn DepotClient,
     effect: Effect,
@@ -1534,6 +1566,7 @@ async fn act(
                 generation,
                 trip: None,
                 cursor: 0,
+                parcels_of: None,
             });
             None
         }
@@ -1550,7 +1583,6 @@ async fn act(
     }
 }
 
-/// Starts the I/O task, closed. Call it inside a tokio runtime.
 pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
     let (updates_tx, updates) = mpsc::channel(64);
     let registrations = updates_tx.clone();
@@ -1559,23 +1591,52 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
     let (open, mut open_rx) = watch::channel(false);
     tokio::spawn(async move {
         let mut watched = None;
+        let mut last_fleet = None;
+        let mut last_look = None;
+        let mut quiet = 0u32;
         loop {
-            // What was asked for happens even if the screen closed right after.
             let mut said = Vec::new();
             while let Ok(effect) = requests_rx.try_recv() {
                 said.extend(act(&*client, effect, &mut watched).await);
             }
             let is_open = *open_rx.borrow_and_update();
             if is_open {
-                said.push(Update::Fleet(fetch(&*client).await));
+                let fleet = fetch(&*client).await;
+                let mut changed = true;
+                if let Ok(view) = &fleet {
+                    let seen = (
+                        view.passengers.clone(),
+                        view.buses.backend_healthy,
+                        view.buses
+                            .buses
+                            .iter()
+                            .map(|bus| {
+                                (
+                                    bus.id.clone(),
+                                    bus.availability,
+                                    bus.eligible,
+                                    bus.reserved,
+                                    bus.lent_to.clone(),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    changed = last_fleet.replace(seen.clone()) != Some(seen);
+                }
+                said.push(Update::Fleet(fleet));
                 if let Some(w) = &mut watched {
                     let result = look(&*client, w).await.map(Box::new);
+                    if let Ok(view) = &result {
+                        let now = (w.passenger, view.status.state, view.status.updated_at_ms);
+                        changed |= !view.chunks.is_empty() || last_look.replace(now) != Some(now);
+                    }
                     said.push(Update::Passenger {
                         passenger: w.passenger,
                         generation: w.generation,
                         result,
                     });
                 }
+                quiet = if changed { 0 } else { (quiet + 1).min(2) };
             }
             for update in said {
                 if updates_tx.send(update).await.is_err() {
@@ -1583,13 +1644,19 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
                 }
             }
             let next = tokio::select! {
-                () = tokio::time::sleep(every), if is_open => None,
+                () = tokio::time::sleep(every * (1 << quiet)), if is_open => None,
                 r = requests_rx.recv() => match r {
-                    Some(effect) => Some(effect),
+                    Some(effect) => {
+                        quiet = 0;
+                        Some(effect)
+                    }
                     None => return,
                 },
                 r = open_rx.changed() => match r {
-                    Ok(()) => None,
+                    Ok(()) => {
+                        quiet = 0;
+                        None
+                    }
                     Err(_) => return,
                 },
             };

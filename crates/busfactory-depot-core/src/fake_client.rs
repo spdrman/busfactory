@@ -46,6 +46,7 @@ struct State {
     refused: BTreeMap<&'static str, ErrorCode>,
     older: bool,
     load: Option<crate::stats::Load>,
+    calls: BTreeMap<&'static str, u32>,
     coordinator_version: Option<String>,
 }
 
@@ -128,7 +129,17 @@ impl FakeClient {
         Ok(f(j, now))
     }
 
+    pub fn calls(&self, call: &str) -> u32 {
+        self.lock().calls.get(call).copied().unwrap_or(0)
+    }
+
+    fn counted(&self, call: &'static str) -> Result<MutexGuard<'_, State>, DepotError> {
+        *self.lock().calls.entry(call).or_default() += 1;
+        self.up()
+    }
+
     fn answer(&self, call: &'static str) -> Result<MutexGuard<'_, State>, DepotError> {
+        *self.lock().calls.entry(call).or_default() += 1;
         let state = self.up()?;
         match state.refused.get(call) {
             Some(code) => Err(DepotError::new(*code, format!("{call} did not answer"))),
@@ -393,7 +404,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("status")?;
         state
             .passengers
             .get(&passenger)
@@ -402,7 +413,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DepotError> {
-        let state = self.answer("list")?;
+        let mut state = self.answer("list")?;
         let limit = query
             .limit
             .unwrap_or(DEFAULT_LIST_LIMIT)
@@ -422,6 +433,8 @@ impl DepotClient for FakeClient {
             .map(|s| self.with_target(&state.buses, s))
             .collect();
         let next_cursor = matches.next().and(passengers.last().map(|j| j.id));
+        drop(matches);
+        *state.calls.entry("rows").or_default() += passengers.len() as u32;
         Ok(ListPage {
             passengers,
             next_cursor,
@@ -487,7 +500,7 @@ impl DepotClient for FakeClient {
         cursor: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("logs")?;
         let j = state
             .passengers
             .get(&passenger)
@@ -725,7 +738,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("parcels")?;
         let j = state
             .passengers
             .get(&passenger)
