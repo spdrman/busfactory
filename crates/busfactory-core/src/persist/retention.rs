@@ -77,8 +77,38 @@ pub fn free_scratch(
     target: u64,
     free: impl Fn() -> Option<u64>,
 ) -> io::Result<Vec<PathBuf>> {
-    let _ = (paths, target, free);
-    Ok(Vec::new())
+    let short = || free().is_some_and(|f| f < target);
+    let mut gone = Vec::new();
+    let mut models: Vec<PathBuf> = fs::read_dir(paths.cache.join("models"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    models.sort();
+    for file in models {
+        if !short() {
+            return Ok(gone);
+        }
+        fs::remove_file(&file)?;
+        gone.push(file);
+    }
+    let mut logs: Vec<PathBuf> = fs::read_dir(paths.state.join("logs/hooks"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| ulid::Ulid::from_string(&e.file_name().to_string_lossy()).is_ok())
+        .map(|e| e.path())
+        .collect();
+    logs.sort();
+    for dir in logs {
+        if !short() {
+            break;
+        }
+        fs::remove_dir_all(&dir)?;
+        gone.push(dir);
+    }
+    Ok(gone)
 }
 
 /// `cache/models/<provider>.json` files older than 7 days; `account test` writes them again.

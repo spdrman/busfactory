@@ -17,10 +17,10 @@ use busfactory_core::config::{self, Loaded};
 use busfactory_core::continuity::{transfer, Layout};
 use busfactory_core::driver::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::permission::bypass_allowed;
-use busfactory_core::persist::fs::create_private_dir;
+use busfactory_core::persist::fs::{create_private_dir, free_bytes, human_bytes};
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
-use busfactory_core::persist::retention::prune_if_due;
+use busfactory_core::persist::retention::{free_scratch, prune_if_due};
 use busfactory_core::persist::session::{check_current, read_runs, SessionMeta, SessionWriter};
 use busfactory_core::route::host::{Grants, RouteSchedule};
 use busfactory_core::{
@@ -367,6 +367,30 @@ impl Step for OpenSession {
         let days = u64::from(cfg.persist.session_retention_days);
         if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
             eprintln!("busfactory: warning: pruning old sessions: {e}");
+        }
+        let least_free = || {
+            [&paths.data, &paths.state, &paths.cache]
+                .into_iter()
+                .filter_map(|p| free_bytes(p))
+                .min()
+        };
+        let floor = cfg.persist.disk_warn_free;
+        if let Some(free) = least_free().filter(|f| *f < floor) {
+            let said = match free_scratch(paths, floor, least_free) {
+                Ok(gone) if gone.is_empty() => "nothing of its own to remove".to_owned(),
+                Ok(gone) => format!(
+                    "removed {} cache and log entries, {} free now",
+                    gone.len(),
+                    least_free().map_or_else(|| "unknown".to_owned(), human_bytes)
+                ),
+                Err(e) => format!("removing its own cache and logs failed: {e}"),
+            };
+            eprintln!(
+                "busfactory: warning: the disk holding {} has {} free, floor is {}; {said}",
+                paths.data.display(),
+                human_bytes(free),
+                human_bytes(floor)
+            );
         }
         let id = SessionId::new();
         let dir = ctx
