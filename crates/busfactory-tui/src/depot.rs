@@ -1150,7 +1150,18 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .map(|t| t.chars().count().min(28) as u16)
         .max()
         .unwrap_or(0);
-    let bus_w = if width >= 70 { bus_w.max(wish) } else { bus_w };
+    let fixed: u16 = [10, state_w, queue_w, dur_w, bus_w, repo_w, res_w]
+        .iter()
+        .filter(|w| **w > 0)
+        .map(|w| w + 1)
+        .sum::<u16>()
+        + 2;
+    let room = width.saturating_sub(fixed + 20);
+    let bus_w = if width >= 70 {
+        bus_w.max(wish.min(bus_w + room))
+    } else {
+        bus_w
+    };
     let widths = [
         (Column::Passenger, 10),
         (Column::State, state_w),
@@ -1311,7 +1322,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         let mut styles = [fg; 9];
         styles[2] = Style::new().fg(state_colour(j.state, th));
         if shows_target(j) {
-            styles[4] = Style::new().fg(th.waiting);
+            styles[5] = Style::new().fg(th.waiting);
         }
         let before = body.cuts.len();
         columns(
@@ -1382,7 +1393,12 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .reason
         .as_deref()
         .map_or_else(|| "-".into(), |r| clean(r, 300));
-    body.line(buf, &format!("reason: {why}"), fg);
+    let target = j
+        .target
+        .as_deref()
+        .filter(|_| shows_target(j))
+        .map_or_else(String::new, |t| format!("  target: {}", clean(t, 120)));
+    body.line(buf, &format!("reason: {why}{target}"), fg);
 }
 
 /// The I/O side of the screen. Dropping it stops the task; no passenger is touched.

@@ -65,7 +65,7 @@ fn passenger(n: u32, bus: Option<&str>, target: Option<&str>) -> PassengerStatus
         placement: None,
         estimate: None,
         submitter: None,
-        git_repo: None,
+        git_repo: Some("spdrman/busfactory".into()),
         queue: None,
         target: target.map(str::to_owned),
     }
@@ -91,7 +91,11 @@ fn fleet() -> DepotView {
 }
 
 fn open() -> Rig {
-    let mut r = Rig::new(session(), (160, 40), Theme::recording());
+    open_at((160, 40))
+}
+
+fn open_at(size: (u16, u16)) -> Rig {
+    let mut r = Rig::new(session(), size, Theme::recording());
     r.type_text("/depot");
     r.key(K::Enter);
     assert_eq!(modal(&r).as_deref(), Some("depot"));
@@ -266,4 +270,15 @@ fn the_filter_finds_a_waiting_passenger_by_its_target_1034() {
         });
     }
     assert_eq!(order(&d), [2]);
+}
+
+#[test]
+fn next_to_the_repo_column_the_selected_row_still_carries_the_whole_target_1034() {
+    let mut r = open_at((100, 40));
+    let mut seen = false;
+    for _ in 0..6 {
+        r.key(K::Down);
+        seen |= r.text().contains("target: label bench, arm64 (1 bus)");
+    }
+    assert!(seen, "{}", r.text());
 }
