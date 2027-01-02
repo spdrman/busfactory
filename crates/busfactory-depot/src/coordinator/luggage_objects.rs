@@ -118,7 +118,7 @@ impl Coordinator {
         let mut db = lock(&self.db);
         if luggage_known(&db, digest)? {
             grant_luggage(&db, principal, digest)?;
-            return Ok(present(true));
+            return Ok(present(false));
         }
         let json = serde_json::to_vec(manifest).map_err(internal)?;
         let dir = self.config().server.blob_dir().join("luggage");

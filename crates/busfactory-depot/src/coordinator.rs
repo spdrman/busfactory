@@ -3411,10 +3411,6 @@ impl Coordinator {
         lock(&self.warned).remove(key);
     }
 
-    /// Checks an uploaded luggage against its digest, the limits and every file's hash, then
-    /// journals it: `archive` is a finished file inside the state directory, which moves to its
-    /// content address. A refusal records nothing, so no passenger can name it. This reads the whole
-    /// archive; call it off the async buses.
     pub fn stage(
         &self,
         principal: &str,
@@ -3433,9 +3429,9 @@ impl Coordinator {
             DepotError::new(ErrorCode::Internal, format!("storing the luggage: {e}"))
         };
         let db = lock(&self.db);
-        let already_present = luggage_known(&db, digest)?;
-        if already_present {
-            // Staged again, so about to be submitted: its retention starts over.
+        let known = luggage_known(&db, digest)?;
+        let already_present = known && luggage_owned(&db, principal, digest)?;
+        if known {
             db.execute(
                 "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
                 params![digest, int(self.clock.now_ms())],

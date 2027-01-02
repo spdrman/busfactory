@@ -1,5 +1,3 @@
-//! #412: the coordinator against the fake backend and a clock that only moves when told to.
-
 use std::sync::Arc;
 
 use busfactory_depot::auth::{Principal, Tokens};
@@ -167,7 +165,6 @@ async fn accepted_passengers_survive_a_restart_and_run_once() {
     assert_eq!(rig.state(running), PassengerState::Succeeded);
     assert_eq!(rig.state(waiting), PassengerState::Running);
     assert_eq!(rig.backend.creates(), 2);
-    // The service is gone, the result and the output are not.
     assert!(rig
         .backend
         .inspect(&service_name("local", running, 1))
@@ -264,7 +261,6 @@ async fn concurrent_submissions_with_one_key_make_one_passenger() {
             .len(),
         1
     );
-    // The same key with other content is a conflict; another principal has keys of its own.
     let conflict = rig
         .coordinator
         .submit(&alice(), &request("same", 2))
@@ -336,14 +332,12 @@ async fn quotas_bound_what_is_accepted_and_what_is_outstanding() {
     rig.tick().await;
     assert_eq!(rig.backend.creates(), 2);
     assert_eq!(rig.state(passengers[2]), PassengerState::Queued);
-    // A finished passenger leaves the quota and the ceiling.
     rig.backend.finish(&rig.name(passengers[0]), 1);
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(passengers[0]), PassengerState::Failed);
     assert_eq!(rig.state(passengers[2]), PassengerState::Running);
     rig.submit("d", 1);
-    // Over the per-passenger cap.
     let big = rig
         .coordinator
         .submit(&alice(), &request("e", 64))
@@ -428,7 +422,6 @@ async fn a_second_coordinator_is_refused() {
     );
     assert_eq!(refused.err().unwrap().code, ErrorCode::InvalidState);
 
-    // Same fleet name, another state directory.
     let locks = rig.dir.path().join("locks");
     let mut config = config(&rig.dir.path().join("one"));
     let _first = Coordinator::open(
@@ -447,7 +440,6 @@ async fn a_second_coordinator_is_refused() {
     );
     assert_eq!(second.err().unwrap().code, ErrorCode::InvalidState);
 
-    // A state directory stays with its fleet.
     let mut renamed = rig.coordinator.config().as_ref().clone();
     let (backend, clock) = (rig.backend.clone(), rig.clock.clone());
     drop(rig.coordinator);
@@ -499,7 +491,6 @@ async fn cancel_waits_for_the_manager_to_confirm() {
     assert!(rig.backend.list_owned().await.unwrap().is_empty());
     assert_eq!(rig.backend.creates(), 1);
 
-    // A command that finished before the stop arrived keeps its result.
     let late = rig.submit("b", 1);
     rig.tick().await;
     rig.backend.finish(&rig.name(late), 0);
@@ -700,7 +691,6 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
     let rig = rig_with(|c| c.limits.max_luggage = "64KiB".into());
     let (_, connect) = serve(&rig, None).await;
     let alice = connect(ALICE);
-    // A real luggage: the coordinator reads every byte before it keeps one.
     let source = rig.dir.path().join("source");
     std::fs::create_dir_all(source.join("src")).unwrap();
     std::fs::write(source.join("src/lib.rs"), "abc").unwrap();
@@ -725,7 +715,6 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
         alice.submit(&wants).await.unwrap_err().code,
         ErrorCode::LuggageInvalid
     );
-    // The right shape with the wrong content is not kept, so no passenger can name it.
     let corrupt = alice.stage(&manifest(3), &archive).await.unwrap_err();
     assert_eq!(corrupt.code, ErrorCode::LuggageInvalid, "{corrupt:?}");
     assert!(!rig
@@ -749,7 +738,6 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
     assert!(alice.stage(&good, &archive).await.unwrap().already_present);
     alice.submit(&wants).await.unwrap();
 
-    // Too big once unpacked, then too big on the wire.
     let unpacked = alice.stage(&manifest(1 << 20), &archive).await.unwrap_err();
     assert_eq!(unpacked.code, ErrorCode::PayloadTooLarge);
     std::fs::write(&archive, vec![7u8; 200_000]).unwrap();
@@ -786,7 +774,6 @@ async fn a_certificate_in_the_config_makes_the_listener_tls() {
     });
     let (address, connect) = serve(&rig, Some(&cert)).await;
     assert_eq!(connect(ALICE).buses().await.unwrap().buses.len(), 1);
-    // Plain HTTP gets nowhere.
     let plain = reqwest::get(format!("http://{address}/v1/health")).await;
     assert!(plain.is_err(), "{plain:?}");
 }
@@ -812,7 +799,6 @@ fn tokens_are_private_and_made_on_first_start() {
         Tokens::load(&file).err().unwrap().code,
         ErrorCode::InvalidConfig
     );
-    // A client never sends its token in the clear to another machine.
     let mut config = DepotConfig::default();
     config.client.url = "http://10.0.0.2:8787".into();
     assert_eq!(
