@@ -572,9 +572,14 @@ pub fn advise(hours: &[BusyHour], buses: &[(String, ResourceRequest)]) -> Advice
         (Some(u32::try_from(total).unwrap_or(u32::MAX)), binds)
     };
     let (nominal_seats, binds) = arithmetic(mean(&|class| class.reserved_memory_bytes));
-    let (seats_by_peak, binds_by_peak) = arithmetic(mean(&|class| {
-        class.p95_peak_bytes.unwrap_or(class.reserved_memory_bytes)
-    }));
+    let (seats_by_peak, binds_by_peak) = if mix.values().any(|class| class.p95_peak_bytes.is_some())
+    {
+        arithmetic(mean(&|class| {
+            class.p95_peak_bytes.unwrap_or(class.reserved_memory_bytes)
+        }))
+    } else {
+        (None, BTreeMap::new())
+    };
     let apart = seats.zip(nominal_seats).is_some_and(|(measured, nominal)| {
         let (low, high) = (
             f64::from(measured.p50.min(nominal)).max(1.0),
@@ -720,8 +725,13 @@ impl Advice {
             _ => lines.push("not enough busy time yet to say how many passengers fit".to_string()),
         }
         let binds = |map: &BTreeMap<String, String>| {
-            map.iter()
-                .map(|(bus, limit)| format!("{limit} binds on {bus}"))
+            let mut by_limit: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for (bus, limit) in map {
+                by_limit.entry(limit).or_default().push(bus);
+            }
+            by_limit
+                .into_iter()
+                .map(|(limit, buses)| format!("{limit} binds on {}", buses.join(" and ")))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
