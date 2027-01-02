@@ -1309,10 +1309,10 @@ fn disk_cell(disk: Option<&DiskInfo>) -> String {
             budget: Some(budget),
             reserved,
             ..
-        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        }) => format!("{}/{}", format_size(*reserved), format_size(*budget)),
         Some(DiskInfo {
             free: Some(free), ..
-        }) => format!("{} free", format_bytes(*free)),
+        }) => format!("{} free", format_size(*free)),
         _ => "-".into(),
     }
 }

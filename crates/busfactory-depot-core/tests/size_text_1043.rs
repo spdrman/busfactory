@@ -73,7 +73,11 @@ fn the_host_volume_message_reads_in_gib_too_1043() {
 
 #[test]
 fn sizes_just_under_a_unit_roll_over_to_the_next_one_1043() {
-    let at = |free: u64| disk(free, 100 * GIB << 10).below_floor(1, 1 << 50).unwrap();
+    let at = |free: u64| {
+        disk(free, 100 * GIB * 1024)
+            .below_floor(1, 1 << 50)
+            .unwrap()
+    };
     assert!(at(MIB - 1).contains(": 1MiB free of"), "{}", at(MIB - 1));
     assert!(at(GIB - 1).contains(": 1GiB free of"), "{}", at(GIB - 1));
     assert!(

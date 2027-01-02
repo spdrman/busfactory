@@ -32,7 +32,9 @@ use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
 use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{
+    format_bytes, format_cpu, format_memory, format_size, parse_bytes,
+};
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
     OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus,
@@ -2774,7 +2776,7 @@ impl Coordinator {
         if let Some(cache) = bus.disk_cache_bytes {
             why.push_str(&format!(
                 ", {} of it held by saved build caches",
-                format_bytes(cache)
+                format_size(cache)
             ));
         }
         Some(why)
@@ -5816,8 +5818,8 @@ impl Coordinator {
                     if let Some((wanted, free)) = disk_short(n) {
                         short.push(format!(
                             "disk (wants {}, budget left {})",
-                            format_bytes(wanted),
-                            format_bytes(free)
+                            format_size(wanted),
+                            format_size(free)
                         ));
                     }
                     if !short.is_empty() {
