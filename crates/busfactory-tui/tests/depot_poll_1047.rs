@@ -7,9 +7,8 @@ use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{BusInfo, PassengerState, TicketId};
 use busfactory_tui::depot::{spawn, Effect, Link, Update};
 
-async fn fleet_of(passengers: usize) -> (Arc<FakeClient>, Vec<TicketId>) {
-    let client = Arc::new(FakeClient::default());
-    let bus: BusInfo = serde_json::from_value(serde_json::json!({
+fn bus(n: u32) -> BusInfo {
+    serde_json::from_value(serde_json::json!({
         "id": "mars-1",
         "hostname": "mars",
         "platform": {"arch": "amd64"},
@@ -17,10 +16,16 @@ async fn fleet_of(passengers: usize) -> (Arc<FakeClient>, Vec<TicketId>) {
         "availability": "ready",
         "total": {"nano_cpus": 8_000_000_000u64, "memory_bytes": 17_179_869_184u64},
         "reserved": null,
-        "observed_at_ms": 1_000_000
+        "observed_at_ms": 1_000_000 + u64::from(n),
+        "load": {"cpu_pct": n % 100, "io_pct": 0, "memory_pct": n % 90, "load1_x100": n * 7},
+        "disk": {"budget": null, "reserved": 0, "free": 1_000_000_000u64 - u64::from(n) * 4096, "total": 2_000_000_000u64}
     }))
-    .unwrap();
-    client.set_buses(vec![bus]);
+    .unwrap()
+}
+
+async fn fleet_of(passengers: usize) -> (Arc<FakeClient>, Vec<TicketId>) {
+    let client = Arc::new(FakeClient::default());
+    client.set_buses(vec![bus(0)]);
     let mut ids = Vec::new();
     for n in 0..passengers {
         let request = DepotConfig::default()
@@ -68,7 +73,35 @@ async fn passes_in(link: &mut Link, span: Duration) -> u32 {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refresh_is_one_list_request_and_the_buses_come_from_the_page_1047() {
+async fn a_look_reads_a_bounded_page_not_five_hundred_rows_1047() {
+    let (client, _) = fleet_of(300).await;
+    let mut link = spawn(client.clone(), Duration::from_secs(2));
+    link.set_open(true);
+    let mut more = false;
+    for _ in 0..5 {
+        let Some(Update::Fleet(Ok(view))) = next_fleet(&mut link, Duration::from_secs(60)).await
+        else {
+            panic!("no look");
+        };
+        assert!(
+            view.passengers.len() <= 100,
+            "{} rows",
+            view.passengers.len()
+        );
+        more = view.more;
+        link.send(Effect::Refresh);
+    }
+    assert!(more, "the screen is told there are older passengers");
+    assert_eq!(client.calls("list"), 5);
+    assert!(
+        client.calls("rows") <= 500,
+        "{} rows in 5 looks",
+        client.calls("rows")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_look_asks_for_the_buses_so_a_banner_lags_by_one_pace_step_at_most_1047() {
     let (client, _) = fleet_of(3).await;
     let mut link = spawn(client.clone(), Duration::from_secs(2));
     link.set_open(true);
@@ -78,11 +111,26 @@ async fn a_refresh_is_one_list_request_and_the_buses_come_from_the_page_1047() {
             .is_some());
         link.send(Effect::Refresh);
     }
-    assert_eq!(client.calls("list"), 5, "one bounded request per pass");
-    assert_eq!(
-        client.calls("buses"),
-        1,
-        "the bus list is asked for once in five passes, the page carries the rest"
+    assert_eq!(client.calls("list"), 5);
+    assert_eq!(client.calls("buses"), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bus_whose_load_and_free_space_move_every_look_does_not_keep_the_pace_up_1047() {
+    let (client, _) = fleet_of(3).await;
+    let churn = client.clone();
+    tokio::spawn(async move {
+        for n in 1.. {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            churn.set_buses(vec![bus(n)]);
+        }
+    });
+    let mut link = spawn(client.clone(), Duration::from_secs(2));
+    link.set_open(true);
+    let looks = passes_in(&mut link, Duration::from_secs(120)).await;
+    assert!(
+        (10..=20).contains(&looks),
+        "{looks} looks in 2 minutes of load churn"
     );
 }
 
