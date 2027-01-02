@@ -162,3 +162,42 @@ fn a_queue_block_head_from_an_older_coordinator_prints_without_a_target_1034() {
     let lines = queue_lines(&reply);
     assert!(!lines.iter().any(|l| l.contains("arm64")), "{lines:?}");
 }
+
+#[test]
+fn a_passenger_that_is_not_waiting_prints_no_target_without_a_bus_1034() {
+    for state in [
+        PassengerState::Starting,
+        PassengerState::Running,
+        PassengerState::CancelRequested,
+    ] {
+        let p = passenger(state, None, Some("any (0 buses)"));
+        let page = ListPage {
+            passengers: vec![p.clone()],
+            next_cursor: None,
+            observed_at_ms: 0,
+            buses: Vec::new(),
+        };
+        let rows = list_lines(&page);
+        assert!(!rows[1].contains("any (0 buses)"), "{state:?} {rows:?}");
+        let lines = describe_lines(&p);
+        assert!(
+            !lines.iter().any(|l| l.contains("any (0 buses)")),
+            "{state:?} {lines:?}"
+        );
+    }
+    for state in [
+        PassengerState::Staging,
+        PassengerState::Queued,
+        PassengerState::Submitted,
+        PassengerState::PendingCapacity,
+    ] {
+        let p = passenger(state, None, Some("any"));
+        let lines = describe_lines(&p);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("bus") && l.contains("any")),
+            "{state:?} {lines:?}"
+        );
+    }
+}

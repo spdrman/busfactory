@@ -38,7 +38,9 @@ fn passenger(n: u32, bus: Option<&str>, target: Option<&str>) -> PassengerStatus
     PassengerStatus {
         id: format!("{ms:012x}7000800000000000{n:04x}").parse().unwrap(),
         state,
-        reason: None,
+        reason: bus.is_none().then(|| {
+            "waiting for room on a bus; colima: memory (wants 4GiB, free 2GiB)".to_owned()
+        }),
         trip: TripStatus {
             id: format!("{ms:012x}7000800000000001{n:04x}").parse().unwrap(),
             number: 1,
@@ -294,4 +296,33 @@ fn next_to_the_repo_column_the_selected_row_still_carries_the_whole_target_1034(
             .any(|l| l.contains("target: label bench, arm64 (1 bus)")),
         "{reasons:?}"
     );
+}
+
+#[test]
+fn a_waiting_passenger_with_a_reason_still_shows_the_whole_target_on_the_selected_row_1034() {
+    for width in [100, 110, 139, 140, 160] {
+        let mut r = open_at((width, 40));
+        let mut lines = Vec::new();
+        for _ in 0..6 {
+            r.ui.depot.key(busfactory_core::KeyEvent {
+                code: KeyCode::Down,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            });
+            r.settle();
+            let text = r.text();
+            lines.extend(
+                text.lines()
+                    .filter(|l| l.contains("reason:"))
+                    .map(str::to_owned),
+            );
+        }
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("target: label bench, arm64 (1 bus)")),
+            "width {width}: {lines:?}"
+        );
+    }
 }
