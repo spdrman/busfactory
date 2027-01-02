@@ -72,6 +72,15 @@ pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result
     Ok(removed)
 }
 
+pub fn free_scratch(
+    paths: &Paths,
+    target: u64,
+    free: impl Fn() -> Option<u64>,
+) -> io::Result<Vec<PathBuf>> {
+    let _ = (paths, target, free);
+    Ok(Vec::new())
+}
+
 /// `cache/models/<provider>.json` files older than 7 days; `account test` writes them again.
 fn expire_model_cache(paths: &Paths, now: SystemTime) -> io::Result<()> {
     let Ok(entries) = fs::read_dir(paths.cache.join("models")) else {
@@ -228,6 +237,74 @@ mod tests {
         prune(&p, now + Duration::from_secs(8 * 86_400), DAY).unwrap();
         assert!(!p.cache.join("models/anthropic.json").exists());
         assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
+    }
+
+    fn remaining(p: &Paths) -> u64 {
+        let models = fs::read_dir(p.cache.join("models")).map_or(0, |d| d.count());
+        let logs = fs::read_dir(p.state.join("logs/hooks")).map_or(0, |d| d.count());
+        (models + logs) as u64
+    }
+
+    fn scratch_rig() -> (tempfile::TempDir, Paths, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let ids = vec![
+            make(&p, 5, false, now),
+            make(&p, 3, false, now),
+            make(&p, 1, false, now),
+        ];
+        fs::create_dir_all(p.cache.join("models")).unwrap();
+        fs::write(p.cache.join("models/anthropic.json"), "{}").unwrap();
+        fs::create_dir_all(p.data.join("driver-memory/lead")).unwrap();
+        fs::write(p.data.join("driver-memory/lead/MEMORY.md"), "keep").unwrap();
+        (tmp, p, ids)
+    }
+
+    #[test]
+    fn scratch_goes_model_cache_first_then_hook_logs_oldest_first_until_the_target_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let free = || Some(1_000 - 100 * remaining(&p));
+        let gone = free_scratch(&p, 800, free).unwrap();
+        assert_eq!(
+            gone,
+            [
+                p.cache.join("models/anthropic.json"),
+                p.state.join("logs/hooks").join(&ids[0])
+            ]
+        );
+        assert!(!p.cache.join("models/anthropic.json").exists());
+        assert!(!p.state.join("logs/hooks").join(&ids[0]).exists());
+        assert!(p.state.join("logs/hooks").join(&ids[1]).is_dir());
+        assert!(p.state.join("logs/hooks").join(&ids[2]).is_dir());
+    }
+
+    #[test]
+    fn scratch_is_left_alone_when_the_disk_is_already_above_the_target_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let gone = free_scratch(&p, 500, || Some(900)).unwrap();
+        assert!(gone.is_empty());
+        assert!(p.cache.join("models/anthropic.json").exists());
+        assert!(p.state.join("logs/hooks").join(&ids[0]).is_dir());
+    }
+
+    #[test]
+    fn scratch_never_reaches_sessions_or_memory_even_when_the_target_cannot_be_met_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let gone = free_scratch(&p, u64::MAX, || Some(1)).unwrap();
+        assert_eq!(gone.len(), 4);
+        for id in &ids {
+            assert!(!p.state.join("logs/hooks").join(id).exists());
+            assert!(p.state.join("sessions").join(id).is_dir());
+        }
+        assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
+    }
+
+    #[test]
+    fn scratch_stays_when_the_free_space_cannot_be_read_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        assert!(free_scratch(&p, u64::MAX, || None).unwrap().is_empty());
+        assert!(p.state.join("logs/hooks").join(&ids[0]).is_dir());
     }
 
     #[test]
