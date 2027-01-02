@@ -692,18 +692,54 @@ impl Advice {
     pub fn render(&self) -> String {
         let mut lines = Vec::new();
         match (self.evidence, self.seats) {
-            (Evidence::Measured, Some(seats)) => lines.push(match self.nominal_seats {
-                Some(nominal) => format!(
-                    "the fleet ran {} passengers at once (p95 {}) while others waited, {nominal} on paper",
-                    seats.p50, seats.p95
-                ),
-                None => format!(
-                    "the fleet ran {} passengers at once (p95 {}) while others waited",
-                    seats.p50, seats.p95
-                ),
-            }),
-            (Evidence::NoQueue, _) => lines.push("nothing waited for room in the last 7 days".to_string()),
+            (Evidence::Measured, Some(seats)) => {
+                let evidence = format!(
+                    "{} busy minutes in {} busy periods",
+                    self.busy_minutes, self.busy_periods
+                );
+                lines.push(match self.nominal_seats {
+                    Some(nominal) => format!(
+                        "the fleet ran {} passengers at once (p95 {}) while others waited ({evidence}), {nominal} on paper{}",
+                        seats.p50,
+                        seats.p95,
+                        if self.apart {
+                            ", more than 1.5 times apart"
+                        } else {
+                            ""
+                        }
+                    ),
+                    None => format!(
+                        "the fleet ran {} passengers at once (p95 {}) while others waited ({evidence})",
+                        seats.p50, seats.p95
+                    ),
+                });
+            }
+            (Evidence::NoQueue, _) => {
+                lines.push("nothing waited for room in the last 7 days".to_string())
+            }
             _ => lines.push("not enough busy time yet to say how many passengers fit".to_string()),
+        }
+        let binds = |map: &BTreeMap<String, String>| {
+            map.iter()
+                .map(|(bus, limit)| format!("{limit} binds on {bus}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if let Some(nominal) = self.nominal_seats.filter(|_| !self.binds.is_empty()) {
+            let mut line = format!("{}: {nominal} seats as reserved", binds(&self.binds));
+            if let Some(peak) = self.seats_by_peak {
+                line.push_str(&format!(
+                    ", about {peak} by what the passengers used ({})",
+                    binds(&self.binds_by_peak)
+                ));
+            }
+            lines.push(line);
+        }
+        if let Some(agents) = self.agents {
+            lines.push(format!(
+                "about {agents} agents at a time ({} groups seen)",
+                self.groups
+            ));
         }
         if !self.busy_bands.is_empty() {
             lines.push("busy hours: running, hours, wait p50, wait p95".to_string());
