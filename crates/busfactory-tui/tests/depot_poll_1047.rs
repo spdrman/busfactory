@@ -235,3 +235,34 @@ async fn a_fleet_inside_one_page_asks_for_one_list_per_look_1047() {
         .is_some());
     assert_eq!(client.calls("list"), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn hundreds_of_waiting_passengers_older_than_the_page_are_all_there_and_counted_1047() {
+    let (client, ids) = fleet_of(500).await;
+    running(&client, ids[0]);
+    client
+        .set_state(ids[0], PassengerState::OutcomeUnknown, None)
+        .unwrap();
+    for id in &ids[350..] {
+        finished(&client, *id);
+    }
+    let mut link = spawn(client.clone(), Duration::from_secs(2));
+    link.set_open(true);
+    let Some(Update::Fleet(Ok(view))) = next_fleet(&mut link, Duration::from_secs(60)).await else {
+        panic!("no look");
+    };
+    let waiting = view
+        .passengers
+        .iter()
+        .filter(|p| p.state == PassengerState::Queued)
+        .count();
+    assert_eq!(waiting, 349, "the header counts every waiting passenger");
+    assert!(
+        view.passengers.iter().any(|p| p.id == ids[1]),
+        "the oldest waiting one is there"
+    );
+    assert!(
+        view.passengers.iter().any(|p| p.id == ids[0]),
+        "an outcome unknown passenger older than the page is there"
+    );
+}
