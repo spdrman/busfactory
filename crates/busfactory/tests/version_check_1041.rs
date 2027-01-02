@@ -225,7 +225,7 @@ fn tool(dir: &Path, name: &str, body: &str) {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn depot_build(rc: Option<&str>) -> (Output, String) {
+fn depot_build(rc: Option<&str>, dirty: bool) -> (Output, String) {
     let root = TempDir::new().unwrap();
     let bin = root.path().join("bin");
     let log = root.path().join("docker.log");
@@ -240,7 +240,7 @@ fn depot_build(rc: Option<&str>) -> (Output, String) {
     tool(
         &bin,
         "git",
-        "case \"$*\" in\n  *ls-remote*) exit 0 ;;\n  *--verify*) exit 1 ;;\n  *--short*) echo abc123def456 ;;\n  *) echo abc123def4560000000000000000000000000000 ;;\nesac\n",
+        &format!("case \"$*\" in\n  *status*) {status}exit 0 ;;\n  *ls-remote*) exit 0 ;;\n  *--verify*) exit 1 ;;\n  *--short*) echo abc123def456 ;;\n  *) echo abc123def4560000000000000000000000000000 ;;\nesac\n", status = if dirty { "echo ' M file'; " } else { "" }),
     );
     fs::write(
         root.path().join("Cargo.toml"),
@@ -264,14 +264,14 @@ fn depot_build(rc: Option<&str>) -> (Output, String) {
 
 #[test]
 fn the_depot_build_refuses_a_version_that_differs_from_the_manifest_1041() {
-    let (out, logged) = depot_build(Some("0.4.4-rc9"));
+    let (out, logged) = depot_build(Some("0.4.4-rc9"), false);
     assert_eq!(out.status.code(), Some(8), "{}", said(&out));
     assert_eq!(logged, "");
 }
 
 #[test]
 fn the_depot_build_stamps_the_checked_version_and_commit_1041() {
-    let (out, logged) = depot_build(Some("0.4.4-rc3"));
+    let (out, logged) = depot_build(Some("0.4.4-rc3"), false);
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert!(logged.contains("BUSFACTORY_TAG=v0.4.4-rc3"), "{logged}");
     assert!(
@@ -312,4 +312,129 @@ fn deploy_md_documents_the_check_and_the_next_version_1041() {
         "DEPLOY.md never names the check"
     );
     assert!(text.contains("--next"), "DEPLOY.md never names --next");
+}
+
+#[test]
+fn the_depot_build_refuses_a_dirty_tree_because_it_packs_the_tree_and_stamps_head_1041() {
+    let (out, logged) = depot_build(Some("0.4.4-rc3"), true);
+    assert_eq!(out.status.code(), Some(10), "{}", said(&out));
+    assert!(said(&out).contains("uncommitted"), "{}", said(&out));
+    assert_eq!(logged, "");
+}
+
+#[test]
+fn next_reads_a_leading_zero_tag_as_decimal_1041() {
+    let repo = Repo::new("0.4.4-rc3");
+    git(repo.dir.path(), &["tag", "v0.4.4-rc08"]);
+    let out = repo.check(&["--next"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0.4.4-rc9");
+}
+
+#[test]
+fn next_refuses_when_the_final_release_of_the_base_is_tagged_1041() {
+    let repo = Repo::new("0.4.4");
+    git(repo.dir.path(), &["tag", "v0.4.4"]);
+    let out = repo.check(&["--next"]);
+    assert_eq!(out.status.code(), Some(9), "{}", said(&out));
+    assert!(said(&out).contains("v0.4.4"), "{}", said(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty());
+}
+
+#[test]
+fn next_refuses_for_a_release_candidate_manifest_whose_final_release_is_tagged_1041() {
+    let repo = Repo::new("0.4.4-rc3");
+    git(repo.dir.path(), &["tag", "v0.4.4"]);
+    let out = repo.check(&["--next"]);
+    assert_eq!(out.status.code(), Some(9), "{}", said(&out));
+}
+
+#[test]
+fn next_refuses_when_only_the_remote_has_the_final_release_tag_1041() {
+    let repo = Repo::new("0.4.4");
+    git(repo.dir.path(), &["tag", "v0.4.4"]);
+    git(repo.dir.path(), &["push", "-q", "origin", "v0.4.4"]);
+    git(repo.dir.path(), &["tag", "-d", "v0.4.4"]);
+    let out = repo.check(&["--next"]);
+    assert_eq!(out.status.code(), Some(9), "{}", said(&out));
+}
+
+#[test]
+fn next_still_counts_from_rc1_when_the_manifest_base_is_not_released_1041() {
+    let repo = Repo::new("0.4.4");
+    git(repo.dir.path(), &["tag", "v0.4.3"]);
+    let out = repo.check(&["--next"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0.4.4-rc1");
+}
+
+fn check_with_a_logging_git(args: &[&str]) -> String {
+    let root = TempDir::new().unwrap();
+    let bin = root.path().join("bin");
+    let log = root.path().join("git.log");
+    tool(
+        &bin,
+        "git",
+        &format!(
+            "echo \"prompt=$GIT_TERMINAL_PROMPT ssh=$GIT_SSH_COMMAND $*\" >> {}\ncase \"$*\" in\n  *--verify*) exit 1 ;;\n  *ls-remote*|*tag*) exit 0 ;;\n  *) echo abc123 ;;\nesac\n",
+            log.display()
+        ),
+    );
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace.package]\nversion = \"0.4.4-rc3\"\n",
+    )
+    .unwrap();
+    let out = Command::new("bash")
+        .arg(format!("{ROOT}/tools/check-version.sh"))
+        .args(args)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("BUSFACTORY_MANIFEST", root.path().join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    fs::read_to_string(&log).unwrap_or_default()
+}
+
+#[test]
+fn every_remote_call_turns_off_the_credential_prompt_1041() {
+    for args in [vec!["0.4.4-rc3"], vec!["--next"]] {
+        let logged = check_with_a_logging_git(&args);
+        let calls: Vec<&str> = logged.lines().filter(|l| l.contains("ls-remote")).collect();
+        assert!(!calls.is_empty(), "{args:?}: {logged}");
+        for call in calls {
+            assert!(call.starts_with("prompt=0 "), "{args:?}: {call}");
+        }
+    }
+}
+
+#[test]
+fn an_ssh_origin_is_capped_by_a_connect_timeout_and_batch_mode_1041() {
+    let logged = check_with_a_logging_git(&["0.4.4-rc3"]);
+    let call = logged.lines().find(|l| l.contains("ls-remote")).unwrap();
+    assert!(call.contains("ConnectTimeout=10"), "{call}");
+    assert!(call.contains("BatchMode=yes"), "{call}");
+}
+
+#[test]
+fn the_build_scripts_carry_no_comments_after_the_shebang_1041() {
+    for name in ["check-version.sh", "depot-build.sh", "macos-client.sh"] {
+        let text = fs::read_to_string(format!("{ROOT}/tools/{name}")).unwrap();
+        let comments: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .filter(|l| l.trim_start().starts_with('#'))
+            .collect();
+        assert!(comments.is_empty(), "{name}: {comments:?}");
+    }
+}
+
+#[test]
+fn deploy_md_says_next_fails_open_and_reserves_nothing_1041() {
+    let text = fs::read_to_string(format!("{ROOT}/docs/depot/DEPLOY.md")).unwrap();
+    assert!(text.contains("--next also carries on when origin is unreachable"));
+    assert!(text.contains("nothing reserves an rc"));
+    assert!(text.contains("refuses when v<base> is already tagged"));
+    assert!(text.contains("refuses a tree with uncommitted changes"));
 }
