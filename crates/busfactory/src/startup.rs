@@ -376,14 +376,10 @@ impl Step for OpenSession {
         };
         let floor = cfg.persist.disk_warn_free;
         if let Some(free) = least_free().filter(|f| *f < floor) {
-            let said = match free_scratch(paths, floor, least_free) {
-                Ok(gone) if gone.is_empty() => "nothing of its own to remove".to_owned(),
-                Ok(gone) => format!(
-                    "removed {} cache and log entries, {} free now",
-                    gone.len(),
-                    least_free().map_or_else(|| "unknown".to_owned(), human_bytes)
-                ),
-                Err(e) => format!("removing its own cache and logs failed: {e}"),
+            let out = free_scratch(paths, floor, |_| least_free());
+            let said = match out.removed.len() {
+                0 => "nothing of its own to remove".to_owned(),
+                n => format!("removed {n} cache and log entries"),
             };
             eprintln!(
                 "busfactory: warning: the disk holding {} has {} free, floor is {}; {said}",
