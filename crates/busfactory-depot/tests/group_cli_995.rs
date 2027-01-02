@@ -16,7 +16,7 @@ use rig::{operator, request, rig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const SENTENCE: &str = "this fleet's coordinator is older than this client and has no groups; drop --group or update the coordinator";
+const SENTENCE: &str = "this fleet's coordinator is older than this client and has no groups; drop --group (and unset DEPOT_GROUP) or update the coordinator";
 
 static ENV: Mutex<()> = Mutex::new(());
 
@@ -257,6 +257,8 @@ async fn the_same_key_with_another_group_is_still_the_same_passenger_995() {
         .unwrap();
     assert_eq!(first.ticket_id, again.ticket_id);
     assert!(again.deduplicated);
+    let status = serde_json::to_value(rig.status(first.ticket_id)).unwrap();
+    assert_eq!(status["group"], "agent-a");
 }
 
 #[tokio::test]
@@ -323,7 +325,7 @@ async fn a_passenger_with_no_group_is_counted_under_its_principal_995() {
     let load = rig.coordinator.queue().await.unwrap().load.unwrap();
     let load = serde_json::to_value(load).unwrap();
     assert_eq!(load["groups_active"], 1);
-    assert_eq!(load["groups"]["local"]["queued"], 1);
+    assert_eq!(load["groups"]["@local"]["queued"], 1);
 }
 
 #[tokio::test]
@@ -335,4 +337,68 @@ async fn a_queue_with_no_passengers_has_no_group_keys_995() {
     let load = serde_json::to_value(load).unwrap();
     assert!(load.get("groups_active").is_none());
     assert!(load.get("groups").is_none());
+}
+
+#[tokio::test]
+async fn a_group_named_like_the_principal_is_not_the_principal_s_own_count_995() {
+    let rig = rig().await;
+    rig.coordinator
+        .submit(&operator(), &grouped("plain", None))
+        .unwrap();
+    rig.coordinator
+        .submit(&operator(), &grouped("named", Some("local")))
+        .unwrap();
+    rig.coordinator.buses().await;
+    rig.coordinator.sample().unwrap();
+    let load = rig.coordinator.queue().await.unwrap().load.unwrap();
+    let load = serde_json::to_value(load).unwrap();
+    assert_eq!(load["groups_active"], 2);
+    assert_eq!(load["groups"]["local"]["queued"], 1);
+    assert_eq!(load["groups"]["@local"]["queued"], 1);
+}
+
+#[tokio::test]
+async fn the_group_counts_are_the_ticks_and_status_and_queue_show_the_same_load_995() {
+    let rig = rig().await;
+    rig.coordinator.buses().await;
+    rig.coordinator.sample().unwrap();
+    for (n, group) in ["agent-a", "agent-b", "agent-b"].into_iter().enumerate() {
+        rig.coordinator
+            .submit(&operator(), &grouped(&format!("late{n}"), Some(group)))
+            .unwrap();
+    }
+    let queue = rig.coordinator.queue().await.unwrap().load.unwrap();
+    let status = rig.coordinator.fleet_status().await.load.unwrap();
+    assert_eq!(status, queue);
+    assert_eq!(queue.queued, 0);
+    assert!(queue.groups.is_empty());
+    rig.clock.advance(60_000);
+    rig.coordinator.sample().unwrap();
+    let queue = rig.coordinator.queue().await.unwrap().load.unwrap();
+    let status = rig.coordinator.fleet_status().await.load.unwrap();
+    assert_eq!(status, queue);
+    assert_eq!(queue.queued, 3);
+    assert_eq!(queue.groups_active, 2);
+    assert_eq!(queue.groups["agent-b"].queued, 2);
+}
+
+#[tokio::test]
+async fn a_started_passenger_counts_as_running_and_the_rest_as_queued_995() {
+    let rig = rig().await;
+    let sent = rig
+        .coordinator
+        .submit(&operator(), &grouped("go", Some("agent-a")))
+        .unwrap();
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(
+        rig.state(sent.ticket_id),
+        busfactory_depot_core::PassengerState::Running
+    );
+    rig.clock.advance(60_000);
+    rig.coordinator.sample().unwrap();
+    let load = rig.coordinator.queue().await.unwrap().load.unwrap();
+    assert_eq!(load.groups["agent-a"].running, 1);
+    assert_eq!(load.groups["agent-a"].queued, 0);
+    assert_eq!(load.running, 1);
 }
