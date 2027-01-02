@@ -370,3 +370,22 @@ async fn ten_gib_reserved_and_four_gib_peak_print_both_seats_and_name_memory_as_
     assert_eq!(advice.mix["rare"].runs, 19);
     assert_eq!(advice.mix["rare"].p95_peak_bytes, None);
 }
+
+#[tokio::test]
+async fn a_mix_with_no_class_of_twenty_runs_prints_no_peak_figure_989() {
+    let few = Kind {
+        profile: "few",
+        memory_gib: 10,
+        peak_gib: Some(4),
+    };
+    let (advice, _) = advice_of(10, |j| {
+        j.period(BASE + 2 * HOUR, 20, 2, few, 0);
+    })
+    .await;
+    assert!(advice.nominal_seats.is_some(), "{advice:?}");
+    assert_eq!(advice.mix["few"].p95_peak_bytes, None, "{advice:?}");
+    assert_eq!(advice.seats_by_peak, None, "{advice:?}");
+    assert!(advice.binds_by_peak.is_empty(), "{advice:?}");
+    let text = advice.render();
+    assert!(!text.contains("by what the passengers used"), "{text}");
+}
