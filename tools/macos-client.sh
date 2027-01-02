@@ -119,9 +119,6 @@ fi
 if [ -z "$version" ]; then
   fail 2 "give the version to stamp as the second argument or BUSFACTORY_RC, for example 0.4.4-rc3, or run from a commit that carries a v<version> tag"
 fi
-if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
-  fail 2 "'$version' is not a version like 0.4.4 or 0.4.4-rc3"
-fi
 
 target=${CARGO_TARGET_DIR:-$out/target}
 cargo_home=${CARGO_HOME:-$out/cargo-home}
@@ -133,19 +130,7 @@ for path in "$out" "$target" "$cargo_home" "$lock"; do
 done
 export CARGO_TARGET_DIR=$target CARGO_HOME=$cargo_home
 
-head=$(git rev-parse HEAD)
-local_commit=$(git rev-parse -q --verify "refs/tags/v$version^{commit}" 2>/dev/null || true)
-if [ -n "$local_commit" ] && [ "$local_commit" != "$head" ]; then
-  fail 7 "v$version is already a tag on another commit; use the next release candidate"
-fi
-if remote=$(git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags origin "refs/tags/v$version" "refs/tags/v$version^{}" 2>/dev/null); then
-  remote_commit=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {peeled = $1; next} {plain = $1} END {if (peeled != "") print peeled; else print plain}')
-  if [ -n "$remote_commit" ] && [ "$remote_commit" != "$head" ]; then
-    fail 7 "v$version is already tagged on origin on another commit; use the next release candidate"
-  fi
-else
-  echo "macos-client: origin was not checked for v$version (git ls-remote failed or stalled)" >&2
-fi
+"$(dirname "$0")/check-version.sh" "$version" || exit $?
 
 trap cleanup EXIT
 trap 'exit 130' INT

@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::index::Index;
@@ -70,6 +70,56 @@ pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result
     expire_model_cache(paths, now)?;
     removed.sort();
     Ok(removed)
+}
+
+pub struct Scratch {
+    pub removed: Vec<PathBuf>,
+    pub failed: Vec<(PathBuf, io::Error)>,
+}
+
+pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u64>) -> Scratch {
+    let models = paths.cache.join("models");
+    let hooks = paths.state.join("logs/hooks");
+    let short = |dir: &Path| free(dir).is_some_and(|f| f < target);
+    let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+    let real_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+    let mut out = Scratch {
+        removed: Vec::new(),
+        failed: Vec::new(),
+    };
+    let listed = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        found.sort();
+        found
+    };
+    let mut note = |path: PathBuf, result: io::Result<()>| match result {
+        Ok(()) => out.removed.push(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => out.failed.push((path, e)),
+    };
+    if real_dir(&models) {
+        for file in listed(&models) {
+            let json = file.extension().is_some_and(|x| x == "json");
+            if json && real_file(&file) && short(&models) {
+                note(file.clone(), fs::remove_file(&file));
+            }
+        }
+    }
+    if real_dir(&hooks) {
+        for dir in listed(&hooks) {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            let ulid = name.is_some_and(|n| ulid::Ulid::from_string(&n).is_ok());
+            if ulid && real_dir(&dir) && short(&hooks) {
+                note(dir.clone(), fs::remove_dir_all(&dir));
+            }
+        }
+    }
+    out
 }
 
 /// `cache/models/<provider>.json` files older than 7 days; `account test` writes them again.
@@ -228,6 +278,208 @@ mod tests {
         prune(&p, now + Duration::from_secs(8 * 86_400), DAY).unwrap();
         assert!(!p.cache.join("models/anthropic.json").exists());
         assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
+    }
+
+    fn remaining(p: &Paths) -> u64 {
+        let models = fs::read_dir(p.cache.join("models")).map_or(0, |d| d.count());
+        let logs = fs::read_dir(p.state.join("logs/hooks")).map_or(0, |d| d.count());
+        (models + logs) as u64
+    }
+
+    fn scratch_rig() -> (tempfile::TempDir, Paths, Vec<String>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let ids = vec![
+            make(&p, 5, false, now),
+            make(&p, 3, false, now),
+            make(&p, 1, false, now),
+        ];
+        fs::create_dir_all(p.cache.join("models")).unwrap();
+        fs::write(p.cache.join("models/anthropic.json"), "{}").unwrap();
+        fs::create_dir_all(p.data.join("driver-memory/lead")).unwrap();
+        fs::write(p.data.join("driver-memory/lead/MEMORY.md"), "keep").unwrap();
+        (tmp, p, ids)
+    }
+
+    #[test]
+    fn scratch_goes_model_cache_first_then_hook_logs_oldest_first_until_the_target_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let free = |_: &Path| Some(1_000 - 100 * remaining(&p));
+        let gone = free_scratch(&p, 800, free).removed;
+        assert_eq!(
+            gone,
+            [
+                p.cache.join("models/anthropic.json"),
+                p.state.join("logs/hooks").join(&ids[0])
+            ]
+        );
+        assert!(!p.cache.join("models/anthropic.json").exists());
+        assert!(!p.state.join("logs/hooks").join(&ids[0]).exists());
+        assert!(p.state.join("logs/hooks").join(&ids[1]).is_dir());
+        assert!(p.state.join("logs/hooks").join(&ids[2]).is_dir());
+    }
+
+    #[test]
+    fn scratch_is_left_alone_when_the_disk_is_already_above_the_target_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let gone = free_scratch(&p, 500, |_| Some(900)).removed;
+        assert!(gone.is_empty());
+        assert!(p.cache.join("models/anthropic.json").exists());
+        assert!(p.state.join("logs/hooks").join(&ids[0]).is_dir());
+    }
+
+    #[test]
+    fn scratch_never_reaches_sessions_or_memory_even_when_the_target_cannot_be_met_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        let gone = free_scratch(&p, u64::MAX, |_| Some(1)).removed;
+        assert_eq!(gone.len(), 4);
+        for id in &ids {
+            assert!(!p.state.join("logs/hooks").join(id).exists());
+            assert!(p.state.join("sessions").join(id).is_dir());
+        }
+        assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
+    }
+
+    #[test]
+    fn scratch_stays_when_the_free_space_cannot_be_read_915() {
+        let (_tmp, p, ids) = scratch_rig();
+        assert!(free_scratch(&p, u64::MAX, |_| None).removed.is_empty());
+        assert!(p.state.join("logs/hooks").join(&ids[0]).is_dir());
+    }
+
+    fn review_rig() -> (tempfile::TempDir, Paths, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(&tmp.path().join("home"));
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        (tmp, p, outside)
+    }
+
+    fn drain(p: &Paths) -> Scratch {
+        free_scratch(p, u64::MAX, |_| Some(1))
+    }
+
+    #[test]
+    fn a_symlinked_models_dir_keeps_the_files_it_points_at_915() {
+        let (_tmp, p, outside) = review_rig();
+        fs::write(outside.join("precious.json"), "keep").unwrap();
+        fs::create_dir_all(&p.cache).unwrap();
+        std::os::unix::fs::symlink(&outside, p.cache.join("models")).unwrap();
+        let out = drain(&p);
+        assert!(outside.join("precious.json").exists(), "{:?}", out.removed);
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn a_symlinked_hook_logs_dir_keeps_the_ulid_dirs_it_points_at_915() {
+        let (_tmp, p, outside) = review_rig();
+        let id = ulid::Ulid::new().to_string();
+        fs::create_dir_all(outside.join(&id)).unwrap();
+        fs::write(outside.join(&id).join("precious.txt"), "keep").unwrap();
+        fs::create_dir_all(p.state.join("logs")).unwrap();
+        std::os::unix::fs::symlink(&outside, p.state.join("logs/hooks")).unwrap();
+        let out = drain(&p);
+        assert!(outside.join(&id).join("precious.txt").exists());
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn a_ulid_symlink_in_hook_logs_is_left_and_so_is_its_target_915() {
+        let (_tmp, p, outside) = review_rig();
+        let target = outside.join("victim");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("precious.txt"), "keep").unwrap();
+        let hooks = p.state.join("logs/hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        let id = ulid::Ulid::new().to_string();
+        std::os::unix::fs::symlink(&target, hooks.join(&id)).unwrap();
+        let out = drain(&p);
+        assert!(target.join("precious.txt").exists());
+        assert!(fs::symlink_metadata(hooks.join(&id)).is_ok());
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn a_symlinked_json_in_models_is_left_and_so_is_its_target_915() {
+        let (_tmp, p, outside) = review_rig();
+        fs::write(outside.join("precious.json"), "keep").unwrap();
+        fs::create_dir_all(p.cache.join("models")).unwrap();
+        let link = p.cache.join("models/anthropic.json");
+        std::os::unix::fs::symlink(outside.join("precious.json"), &link).unwrap();
+        let out = drain(&p);
+        assert!(outside.join("precious.json").exists());
+        assert!(fs::symlink_metadata(&link).is_ok());
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn only_json_files_go_from_models_915() {
+        let (_tmp, p, _outside) = review_rig();
+        fs::create_dir_all(p.cache.join("models/stray")).unwrap();
+        fs::write(p.cache.join("models/notes.txt"), "keep").unwrap();
+        fs::write(p.cache.join("models/openai.json"), "{}").unwrap();
+        let out = drain(&p);
+        assert_eq!(out.removed, [p.cache.join("models/openai.json")]);
+        assert!(p.cache.join("models/stray").is_dir());
+        assert!(p.cache.join("models/notes.txt").is_file());
+    }
+
+    #[test]
+    fn a_stray_dir_in_models_does_not_stop_the_hook_logs_915() {
+        let (_tmp, p, _outside) = review_rig();
+        fs::create_dir_all(p.cache.join("models/stray")).unwrap();
+        let id = ulid::Ulid::new().to_string();
+        fs::create_dir_all(p.state.join("logs/hooks").join(&id)).unwrap();
+        let out = drain(&p);
+        assert!(out.failed.is_empty(), "{:?}", out.failed);
+        assert_eq!(out.removed, [p.state.join("logs/hooks").join(&id)]);
+    }
+
+    #[test]
+    fn a_ulid_named_file_in_hook_logs_is_left_and_the_next_dir_still_goes_915() {
+        let (_tmp, p, _outside) = review_rig();
+        let hooks = p.state.join("logs/hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        let file = ulid::Ulid::from_parts(1, 1).to_string();
+        let dir = ulid::Ulid::from_parts(2, 1).to_string();
+        fs::write(hooks.join(&file), "file").unwrap();
+        fs::create_dir_all(hooks.join(&dir)).unwrap();
+        let out = drain(&p);
+        assert!(out.failed.is_empty(), "{:?}", out.failed);
+        assert!(hooks.join(&file).is_file());
+        assert!(!hooks.join(&dir).exists());
+        assert_eq!(out.removed, [hooks.join(&dir)]);
+    }
+
+    #[test]
+    fn non_ulid_entries_in_hook_logs_stay_915() {
+        let (_tmp, p, _outside) = review_rig();
+        let hooks = p.state.join("logs/hooks");
+        fs::create_dir_all(hooks.join("keep-dir")).unwrap();
+        fs::write(hooks.join("notes.txt"), "keep").unwrap();
+        let out = drain(&p);
+        assert!(out.removed.is_empty());
+        assert!(hooks.join("keep-dir").is_dir());
+        assert!(hooks.join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn only_the_scratch_on_a_short_volume_goes_915() {
+        let (_tmp, p, _outside) = review_rig();
+        fs::create_dir_all(p.cache.join("models")).unwrap();
+        fs::write(p.cache.join("models/anthropic.json"), "{}").unwrap();
+        let id = ulid::Ulid::new().to_string();
+        fs::create_dir_all(p.state.join("logs/hooks").join(&id)).unwrap();
+        let models = p.cache.join("models");
+        let out = free_scratch(&p, 100, |dir| Some(if dir == models { 1 } else { 1_000 }));
+        assert_eq!(out.removed, [p.cache.join("models/anthropic.json")]);
+        assert!(p.state.join("logs/hooks").join(&id).is_dir());
+        let hooks = p.state.join("logs/hooks");
+        fs::write(p.cache.join("models/anthropic.json"), "{}").unwrap();
+        let out = free_scratch(&p, 100, |dir| Some(if dir == hooks { 1 } else { 1_000 }));
+        assert_eq!(out.removed, [p.state.join("logs/hooks").join(&id)]);
+        assert!(p.cache.join("models/anthropic.json").is_file());
     }
 
     #[test]

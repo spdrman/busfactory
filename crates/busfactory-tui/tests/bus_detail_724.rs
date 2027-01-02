@@ -79,6 +79,7 @@ fn passenger(
         submitter: None,
         group: None,
         queue: None,
+        target: None,
     }
 }
 

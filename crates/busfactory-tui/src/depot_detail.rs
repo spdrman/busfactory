@@ -8,7 +8,7 @@ use busfactory_core::text::strip_ansi;
 use busfactory_core::{KeyCode, KeyEvent};
 use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::report::{LogChunk, LogStream};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory};
+use busfactory_depot_core::resources::{format_cpu, format_memory, format_size};
 use busfactory_depot_core::{DepotError, PassengerState, PassengerStatus, TicketId, TripId};
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
@@ -474,7 +474,7 @@ pub(crate) fn render(
                     &format!(
                         "  {}  {}  sha256 {}",
                         clean(&a.name, 120),
-                        format_bytes(a.size),
+                        format_size(a.size),
                         clean(&digest, 12)
                     ),
                     fg,

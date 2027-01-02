@@ -150,6 +150,31 @@ pub fn format_memory(bytes: u64) -> String {
     format!("{}GiB", bytes / gib + u64::from(bytes % gib >= gib / 2))
 }
 
+pub fn format_size(bytes: u64) -> String {
+    let units = [
+        ("TiB", 1u64 << 40),
+        ("GiB", 1 << 30),
+        ("MiB", 1 << 20),
+        ("KiB", 1 << 10),
+    ];
+    for (at, (unit, size)) in units.into_iter().enumerate() {
+        if bytes >= size {
+            let size = u128::from(size);
+            let whole = (u128::from(bytes) + size / 2) / size;
+            if whole >= 1024 && at > 0 {
+                return format!("1{}", units[at - 1].0);
+            }
+            let tenths = (u128::from(bytes) * 10 + size / 2) / size;
+            return if tenths < 100 && tenths % 10 != 0 {
+                format!("{}.{}{unit}", tenths / 10, tenths % 10)
+            } else {
+                format!("{whole}{unit}")
+            };
+        }
+    }
+    format!("{bytes}B")
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     for (unit, size) in [
         ("TiB", 1u64 << 40),

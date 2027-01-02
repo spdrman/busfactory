@@ -450,3 +450,20 @@ fn the_passenger_view_at_80x24_and_narrow() {
         busfactory_testkit::tui::check_snapshot(dir, name, ".txt", &frame);
     }
 }
+
+#[test]
+fn a_parcel_size_in_the_detail_panel_reads_in_kib_1043() {
+    let mut s = Screen::new((100, 30));
+    let passenger = s.submit(&["cargo", "build"]);
+    s.running(passenger);
+    s.client
+        .add_parcel(passenger, "target/app", &vec![0u8; 1536])
+        .unwrap();
+    s.open_passenger();
+    s.press(K::Char('a'));
+    let text = s.text();
+    assert!(
+        text.contains("target/app") && text.contains("1.5KiB"),
+        "{text}"
+    );
+}

@@ -67,6 +67,7 @@ fn passenger(
         submitter: None,
         group: None,
         queue: queue.map(str::to_owned),
+        target: None,
     }
 }
 

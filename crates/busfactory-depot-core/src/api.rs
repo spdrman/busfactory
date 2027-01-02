@@ -273,6 +273,8 @@ pub struct QueueHead {
     pub waited_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -473,6 +475,7 @@ impl QueueBlock {
                             .unwrap_or_else(|| "custom".to_string()),
                         waited_ms: now.saturating_sub(p.trip.created_at_ms),
                         reason: p.reason.clone(),
+                        target: Some(crate::target::target_of(&p.request, &queues, name, buses)),
                     }),
                 }
             })
@@ -732,15 +735,15 @@ impl StateVolume {
     pub fn describe(&self) -> String {
         let mut text = format!(
             "the state volume has {} free of {}, floor {}, ceiling in force {}",
-            crate::resources::format_bytes(self.free_bytes),
-            crate::resources::format_bytes(self.total_bytes),
-            crate::resources::format_bytes(self.floor_bytes),
-            crate::resources::format_bytes(self.ceiling_bytes)
+            crate::resources::format_size(self.free_bytes),
+            crate::resources::format_size(self.total_bytes),
+            crate::resources::format_size(self.floor_bytes),
+            crate::resources::format_size(self.ceiling_bytes)
         );
         if self.ceiling_bytes < self.configured_ceiling_bytes {
             text.push_str(&format!(
                 " (cleanup.state_dir_ceiling is {}; the floor holds it lower)",
-                crate::resources::format_bytes(self.configured_ceiling_bytes)
+                crate::resources::format_size(self.configured_ceiling_bytes)
             ));
         }
         text

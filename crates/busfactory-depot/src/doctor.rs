@@ -2158,6 +2158,7 @@ mod tests {
             submitter: None,
             queue: None,
             group: None,
+            target: None,
         }
     }
 

@@ -19,7 +19,9 @@ use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, placement_labels, MAX_EXTRA_LUGGAGE};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{
+    format_bytes, format_cpu, format_memory, format_size, parse_bytes,
+};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
     Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
@@ -1118,13 +1120,16 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
             }
             if let Some(head) = &block.head {
                 lines.push(format!(
-                    "  head {}  {}  waited {}s{}",
+                    "  head {}  {}  waited {}s{}{}",
                     head.ticket_id,
                     plain(&head.profile),
                     head.waited_ms / 1000,
                     head.reason
                         .as_deref()
-                        .map_or_else(String::new, |why| format!("  {}", plain(why)))
+                        .map_or_else(String::new, |why| format!("  {}", plain(why))),
+                    head.target
+                        .as_deref()
+                        .map_or_else(String::new, |t| format!("  target {}", plain(t)))
                 ));
             }
         }
@@ -1285,8 +1290,8 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .map_or_else(String::new, |(free, total)| {
                 format!(
                     "  host volume {} free of {}",
-                    format_bytes(free),
-                    format_bytes(total)
+                    format_size(free),
+                    format_size(total)
                 )
             });
         let space = match (
@@ -1296,11 +1301,11 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         ) {
             (Some((free, total)), _, cache) => format!(
                 "  disk {} free of {}{}",
-                format_bytes(free),
-                format_bytes(total),
+                format_size(free),
+                format_size(total),
                 cache.map_or_else(String::new, |c| format!(
                     ", {} in saved caches",
-                    format_bytes(c)
+                    format_size(c)
                 ))
             ),
             (None, Some(note), _) => format!("  {note}"),
@@ -1352,10 +1357,10 @@ fn disk_cell(disk: Option<&DiskInfo>) -> String {
             budget: Some(budget),
             reserved,
             ..
-        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        }) => format!("{}/{}", format_size(*reserved), format_size(*budget)),
         Some(DiskInfo {
             free: Some(free), ..
-        }) => format!("{} free", format_bytes(*free)),
+        }) => format!("{} free", format_size(*free)),
         _ => "-".into(),
     }
 }
@@ -1743,6 +1748,22 @@ fn blocker(b: &Blocker) -> String {
     }
 }
 
+fn bus_or_target(passenger: &PassengerStatus) -> String {
+    let waiting = matches!(
+        passenger.state,
+        PassengerState::Staging
+            | PassengerState::Queued
+            | PassengerState::Submitted
+            | PassengerState::PendingCapacity
+    );
+    passenger
+        .trip
+        .bus_id
+        .clone()
+        .or_else(|| passenger.target.clone().filter(|_| waiting))
+        .unwrap_or_default()
+}
+
 pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
     let named = page.passengers.iter().any(|p| p.queue.is_some());
     let queue_header = if named {
@@ -1751,8 +1772,8 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
         String::new()
     };
     let mut lines = vec![format!(
-        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_header}{:<24}  COMMAND",
-        "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE", "REPO"
+        "{:<36}  {:<21}  {:<12}  {:<28}  {:<28}  {:>9}  {:<8}  {queue_header}{:<24}  COMMAND",
+        "PASSENGER", "STATE", "BY", "BUS", "OUTCOME", "PEAK", "CACHE", "REPO"
     )];
     for passenger in &page.passengers {
         let queue_cell = if named {
@@ -1761,10 +1782,11 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
             String::new()
         };
         lines.push(format!(
-            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_cell}{:<24}  {}",
+            "{:<36}  {:<21}  {:<12}  {:<28}  {:<28}  {:>9}  {:<8}  {queue_cell}{:<24}  {}",
             passenger.id.to_string(),
             passenger.state.as_str(),
             plain(&passenger.principal),
+            plain(&bus_or_target(passenger)),
             plain(
                 &passenger
                     .trip
@@ -1883,8 +1905,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
             say(&line);
         }
     }
-    if let Some(bus) = &passenger.trip.bus_id {
-        say(&format!("bus   {}", plain(bus)));
+    let bus = bus_or_target(passenger);
+    if !bus.is_empty() {
+        say(&format!("bus   {}", plain(&bus)));
     }
     if let Some(outcome) = &passenger.trip.outcome {
         if let Some(code) = outcome.command_exit_code {

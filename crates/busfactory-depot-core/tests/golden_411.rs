@@ -128,6 +128,7 @@ fn status() -> PassengerStatus {
         submitter: None,
         group: None,
         queue: None,
+        target: None,
     }
 }
 

@@ -32,7 +32,10 @@ use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
 use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{
+    format_bytes, format_cpu, format_memory, format_size, parse_bytes,
+};
+use busfactory_depot_core::target::target_of;
 use busfactory_depot_core::{
     Availability, Blocker, BusFit, BusInfo, BusScore, DepotError, ErrorCode, GpuProbe, Gpus,
     OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus,
@@ -2088,6 +2091,12 @@ impl Coordinator {
         if !status.state.is_terminal() {
             let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
             status.hint = hint_from(&runs.peaks, &runs.starved, &status.request);
+            status.target = Some(target_of(
+                &status.request,
+                &queues,
+                status.queue_name(),
+                &lock(&self.seen_buses),
+            ));
         } else {
             let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
             status.estimate =
@@ -2178,6 +2187,16 @@ impl Coordinator {
                     *reason = with_position(reason, position);
                 }
             }
+        }
+        let queues = self.config().queues();
+        let buses = lock(&self.seen_buses).clone();
+        for passenger in passengers.iter_mut().filter(|p| !p.state.is_terminal()) {
+            passenger.target = Some(target_of(
+                &passenger.request,
+                &queues,
+                passenger.queue_name(),
+                &buses,
+            ));
         }
         Ok(ListPage {
             next_cursor: passengers.last().filter(|_| more).map(|j| j.id),
@@ -2777,7 +2796,7 @@ impl Coordinator {
         if let Some(cache) = bus.disk_cache_bytes {
             why.push_str(&format!(
                 ", {} of it held by saved build caches",
-                format_bytes(cache)
+                format_size(cache)
             ));
         }
         Some(why)
@@ -5819,8 +5838,8 @@ impl Coordinator {
                     if let Some((wanted, free)) = disk_short(n) {
                         short.push(format!(
                             "disk (wants {}, budget left {})",
-                            format_bytes(wanted),
-                            format_bytes(free)
+                            format_size(wanted),
+                            format_size(free)
                         ));
                     }
                     if !short.is_empty() {
