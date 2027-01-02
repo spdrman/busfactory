@@ -389,7 +389,66 @@ fn startable_within<'a>(
     u32::try_from(slots.saturating_mul(waves)).unwrap_or(u32::MAX)
 }
 
+impl Standing {
+    pub fn label(self, lent_by: Option<&str>) -> String {
+        let by = lent_by.unwrap_or_default();
+        match self {
+            Standing::Member => "member".to_string(),
+            Standing::Lent => format!("lent by {by}").trim_end().to_string(),
+            Standing::Kept => format!("kept for {by}").trim_end().to_string(),
+            Standing::Unknown => "standing unknown".to_string(),
+        }
+    }
+}
+
 impl QueueBlock {
+    pub fn bus_text(&self, blocks: &[QueueBlock], row: &QueueBus) -> String {
+        use crate::resources::{format_bytes, format_cpu};
+        let lent_to = blocks
+            .iter()
+            .filter(|other| other.name != self.name)
+            .find(|other| {
+                row.standing != Standing::Lent
+                    && other
+                        .buses
+                        .iter()
+                        .any(|r| r.bus == row.bus && r.standing == Standing::Lent)
+            })
+            .map(|other| other.name.as_str());
+        let room = match (row.standing, lent_to, &row.free) {
+            (Standing::Kept, _, _) => String::new(),
+            (_, Some(queue), _) => format!("  free shown under {queue}"),
+            (_, None, Some(free)) => format!(
+                "  free {} of {} cpu, {} of {}",
+                format_cpu(free.nano_cpus),
+                format_cpu(row.total.nano_cpus),
+                format_bytes(free.memory_bytes),
+                format_bytes(row.total.memory_bytes)
+            ),
+            (_, None, None) => format!(
+                "  free unknown of {} cpu, {}",
+                format_cpu(row.total.nano_cpus),
+                format_bytes(row.total.memory_bytes)
+            ),
+        };
+        let state = if row.availability == Availability::Ready {
+            String::new()
+        } else {
+            format!("  {:?}", row.availability).to_lowercase()
+        };
+        let held = row
+            .held_back
+            .as_deref()
+            .map_or_else(String::new, |why| format!("  held back: {why}"));
+        format!(
+            "{}  {}  {}{room}{state}{held}  running {}",
+            row.hostname,
+            row.arch,
+            row.standing.label(row.lent_by.as_deref()),
+            row.running
+        )
+    }
+
     pub fn busy<'a>(
         queued: impl IntoIterator<Item = &'a PassengerStatus>,
         outstanding: impl IntoIterator<Item = &'a PassengerStatus>,
