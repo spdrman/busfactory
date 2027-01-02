@@ -302,6 +302,9 @@ async fn two_groups_with_three_and_two_unfinished_passengers_give_groups_active_
     rig.coordinator.buses().await;
     rig.coordinator.sample().unwrap();
     let load = rig.coordinator.queue().await.unwrap().load.unwrap();
+    assert!(load
+        .render()
+        .contains("groups active 2: agent-a 3 queued 0 running, agent-b 2 queued 0 running"));
     let load = serde_json::to_value(load).unwrap();
     assert_eq!(load["groups_active"], 2);
     assert_eq!(load["groups"]["agent-a"]["queued"], 3);

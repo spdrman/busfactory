@@ -755,6 +755,18 @@ impl Load {
             "queued {} ({} for room, {} by rule), running {}",
             self.queued, self.waiting_for_room, self.waiting_by_rule, self.running
         ));
+        if self.groups_active > 0 {
+            let counts: Vec<String> = self
+                .groups
+                .iter()
+                .map(|(name, g)| format!("{name} {} queued {} running", g.queued, g.running))
+                .collect();
+            lines.push(format!(
+                "groups active {}: {}",
+                self.groups_active,
+                counts.join(", ")
+            ));
+        }
         lines.push(format!(
             "{}, {}",
             rate("accepted", &self.accepted_per_hour),

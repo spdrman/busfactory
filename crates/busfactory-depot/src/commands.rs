@@ -1044,17 +1044,6 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
         lines.extend(reply.profiles.iter().map(summary));
     }
     lines.extend(reply.key_waits.iter().map(|wait| plain(wait)));
-    if let Some(load) = reply.load.as_ref().filter(|load| load.groups_active > 0) {
-        lines.push(format!("{} groups active", load.groups_active));
-        lines.extend(load.groups.iter().map(|(name, count)| {
-            format!(
-                "{:<16}  {:>4} queued  {:>4} running",
-                plain(name),
-                count.queued,
-                count.running
-            )
-        }));
-    }
     if blocks.len() < 2 {
         if let Some(head) = &reply.head {
             lines.push("head of the queue:".to_string());
