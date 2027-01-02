@@ -368,23 +368,33 @@ impl Step for OpenSession {
         if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
             eprintln!("busfactory: warning: pruning old sessions: {e}");
         }
-        let least_free = || {
-            [&paths.data, &paths.state, &paths.cache]
-                .into_iter()
-                .filter_map(|p| free_bytes(p))
-                .min()
-        };
         let floor = cfg.persist.disk_warn_free;
-        if let Some(free) = least_free().filter(|f| *f < floor) {
-            let out = free_scratch(paths, floor, |_| least_free());
-            let said = match out.removed.len() {
+        let short: Vec<&std::path::PathBuf> = [&paths.data, &paths.state, &paths.cache]
+            .into_iter()
+            .filter(|p| free_bytes(p).is_some_and(|f| f < floor))
+            .collect();
+        if !short.is_empty() {
+            let out = free_scratch(paths, floor, free_bytes);
+            let mut said = match out.removed.len() {
                 0 => "nothing of its own to remove".to_owned(),
                 n => format!("removed {n} cache and log entries"),
             };
+            for (path, e) in &out.failed {
+                said.push_str(&format!(", could not remove {}: {e}", path.display()));
+            }
+            let folders: Vec<String> = short
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{} has {} free",
+                        p.display(),
+                        free_bytes(p).map_or_else(|| "unknown".to_owned(), human_bytes)
+                    )
+                })
+                .collect();
             eprintln!(
-                "busfactory: warning: the disk holding {} has {} free, floor is {}; {said}",
-                paths.data.display(),
-                human_bytes(free),
+                "busfactory: warning: the disk holding {}, floor is {}; {said}",
+                folders.join(" and the disk holding "),
                 human_bytes(floor)
             );
         }

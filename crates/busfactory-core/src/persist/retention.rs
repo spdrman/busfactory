@@ -81,46 +81,41 @@ pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u
     let models = paths.cache.join("models");
     let hooks = paths.state.join("logs/hooks");
     let short = |dir: &Path| free(dir).is_some_and(|f| f < target);
+    let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+    let real_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
     let mut out = Scratch {
         removed: Vec::new(),
         failed: Vec::new(),
     };
-    let mut files: Vec<PathBuf> = fs::read_dir(&models)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    files.sort();
-    for file in files {
-        if !short(&models) {
-            break;
-        }
-        match fs::remove_file(&file) {
-            Ok(()) => out.removed.push(file),
-            Err(e) => {
-                out.failed.push((file, e));
-                return out;
+    let listed = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        found.sort();
+        found
+    };
+    let mut note = |path: PathBuf, result: io::Result<()>| match result {
+        Ok(()) => out.removed.push(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => out.failed.push((path, e)),
+    };
+    if real_dir(&models) {
+        for file in listed(&models) {
+            let json = file.extension().is_some_and(|x| x == "json");
+            if json && real_file(&file) && short(&models) {
+                note(file.clone(), fs::remove_file(&file));
             }
         }
     }
-    let mut logs: Vec<PathBuf> = fs::read_dir(&hooks)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| ulid::Ulid::from_string(&e.file_name().to_string_lossy()).is_ok())
-        .map(|e| e.path())
-        .collect();
-    logs.sort();
-    for dir in logs {
-        if !short(&hooks) {
-            break;
-        }
-        match fs::remove_dir_all(&dir) {
-            Ok(()) => out.removed.push(dir),
-            Err(e) => {
-                out.failed.push((dir, e));
-                return out;
+    if real_dir(&hooks) {
+        for dir in listed(&hooks) {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            let ulid = name.is_some_and(|n| ulid::Ulid::from_string(&n).is_ok());
+            if ulid && real_dir(&dir) && short(&hooks) {
+                note(dir.clone(), fs::remove_dir_all(&dir));
             }
         }
     }
