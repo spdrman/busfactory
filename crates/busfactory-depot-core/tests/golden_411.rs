@@ -83,6 +83,7 @@ fn request() -> PassengerRequest {
         reserve_memory_bytes: None,
         class: None,
         submitter: None,
+        group: None,
         queue: None,
     }
 }
@@ -125,6 +126,7 @@ fn status() -> PassengerStatus {
         placement: None,
         estimate: None,
         submitter: None,
+        group: None,
         queue: None,
         target: None,
     }

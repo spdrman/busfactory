@@ -588,6 +588,12 @@ impl DepotClient for HttpClient {
                         busfactory_depot_core::fallback::OLDER_COORDINATOR,
                     );
                 }
+                if e.message.contains("unknown field `group`") {
+                    return DepotError::new(
+                        ErrorCode::InvalidArgument,
+                        "this fleet's coordinator is older than this client and has no groups; drop --group (and unset DEPOT_GROUP) or update the coordinator",
+                    );
+                }
                 if e.message.contains("unknown field `queue`") {
                     return DepotError::new(
                         ErrorCode::InvalidArgument,

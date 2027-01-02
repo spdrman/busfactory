@@ -1858,6 +1858,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut say = |line: &str| lines.push(line.to_string());
     say(&format!("passenger      {}", passenger.id));
     say(&format!("state    {}", passenger.state.as_str()));
+    if let Some(group) = &passenger.group {
+        say(&format!("group    {}", plain(group)));
+    }
     if let Some(queue) = &passenger.queue {
         say(&format!("queue    {}", plain(queue)));
     }
@@ -2192,6 +2195,9 @@ async fn send(
         class: passenger.class,
         submitter: passenger.submitter,
         queue: passenger.queue,
+        group: passenger
+            .group
+            .or_else(|| std::env::var("DEPOT_GROUP").ok().filter(|g| !g.is_empty())),
         branch,
         project: passenger.project,
         driver: passenger.driver,

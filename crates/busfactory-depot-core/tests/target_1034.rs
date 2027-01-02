@@ -250,6 +250,7 @@ fn queued(wants: PassengerRequest) -> PassengerStatus {
         git_repo: None,
         queue: None,
         target: None,
+        group: None,
     }
 }
 

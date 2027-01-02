@@ -366,6 +366,7 @@ impl DepotClient for FakeClient {
                     placement: None,
                     estimate: None,
                     submitter: None,
+                    group: None,
                     queue: request.queue.clone(),
                     target: None,
                     git_repo: git_repo.map(str::to_owned),

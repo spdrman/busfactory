@@ -138,6 +138,8 @@ pub struct PassengerRequest {
     pub submitter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
 }
@@ -502,6 +504,13 @@ impl PassengerRequest {
             if !is_name(submitter) {
                 return invalid(format!(
                     "submitter {submitter:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
+        if let Some(group) = &self.group {
+            if !is_name(group) {
+                return invalid(format!(
+                    "group {group:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
                 ));
             }
         }

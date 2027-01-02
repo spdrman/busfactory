@@ -77,6 +77,7 @@ fn passenger(
         placement: None,
         estimate: None,
         submitter: None,
+        group: None,
         queue: None,
         target: None,
     }

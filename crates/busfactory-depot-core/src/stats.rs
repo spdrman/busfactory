@@ -667,6 +667,16 @@ pub struct Load {
     pub advice: Advice,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queues: BTreeMap<String, Load>,
+    #[serde(default, skip_serializing_if = "crate::request::is_zero")]
+    pub groups_active: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, GroupLoad>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupLoad {
+    pub queued: u32,
+    pub running: u32,
 }
 
 fn duration(ms: u64) -> String {
@@ -745,6 +755,18 @@ impl Load {
             "queued {} ({} for room, {} by rule), running {}",
             self.queued, self.waiting_for_room, self.waiting_by_rule, self.running
         ));
+        if self.groups_active > 0 {
+            let counts: Vec<String> = self
+                .groups
+                .iter()
+                .map(|(name, g)| format!("{name} {} queued {} running", g.queued, g.running))
+                .collect();
+            lines.push(format!(
+                "groups active {}: {}",
+                self.groups_active,
+                counts.join(", ")
+            ));
+        }
         lines.push(format!(
             "{}, {}",
             rate("accepted", &self.accepted_per_hour),

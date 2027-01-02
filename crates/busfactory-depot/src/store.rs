@@ -164,7 +164,8 @@ const MIGRATIONS: &[&str] = &[
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
-    j.queue, j.git_repo, (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id)
+    j.queue, j.git_repo, (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id),
+    j.submit_group
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -417,6 +418,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             placement: None,
             estimate: None,
             submitter: r.get(20)?,
+            group: r.get(21)?,
             queue: Some(r.get(18)?),
             target: None,
         },

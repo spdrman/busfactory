@@ -43,6 +43,7 @@ fn passenger(state: PassengerState, bus: Option<&str>, target: Option<&str>) -> 
         git_repo: None,
         queue: None,
         target: target.map(str::to_owned),
+        group: None,
     }
 }
 

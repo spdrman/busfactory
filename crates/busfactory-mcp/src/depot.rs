@@ -83,6 +83,7 @@ fn input_schema(tool: &str) -> Value {
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "queue": { "type": "string", "description": "Name of the fleet queue to submit to (lower case letters, digits, . _ -). Left out, the coordinator picks one." },
+                "group": { "type": "string", "description": "A label for the agent this job belongs to (lower case letters, digits, . _ -), so the depot can count agents. Not a credential and not a quota." },
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
                 "cpu_model": { "type": "string", "description": "Only a bus whose reported CPU model contains this text, ignoring case, spacing and (R)/(TM) marks, e.g. intel core. A Mac bus (a Linux VM) reports only Apple. A request no bus can satisfy is refused." },
@@ -401,6 +402,7 @@ async fn answer(
                     "timeout",
                     "queue_timeout",
                     "queue",
+                    "group",
                     "priority",
                     "requires",
                     "cpu_model",
@@ -463,6 +465,7 @@ async fn answer(
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
                 queue: owned("queue")?,
+                group: owned("group")?,
                 priority: string(name, m, "priority")?
                     .map(str::parse)
                     .transpose()?
