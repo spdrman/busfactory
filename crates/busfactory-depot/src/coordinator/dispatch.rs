@@ -1317,8 +1317,8 @@ impl Coordinator {
                     if let Some((wanted, free)) = disk_short(n) {
                         short.push(format!(
                             "disk (wants {}, budget left {})",
-                            format_bytes(wanted),
-                            format_bytes(free)
+                            format_size(wanted),
+                            format_size(free)
                         ));
                     }
                     if !short.is_empty() {

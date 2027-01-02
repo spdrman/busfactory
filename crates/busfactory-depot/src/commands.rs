@@ -19,7 +19,9 @@ use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, placement_labels, MAX_EXTRA_LUGGAGE};
-use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{
+    format_bytes, format_cpu, format_memory, format_size, parse_bytes,
+};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
     Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
@@ -681,7 +683,22 @@ async fn act(
                 }
             }
         }
-        Action::Status { passenger: None } => {
+        Action::Status {
+            series: Some(window),
+            ..
+        } => {
+            let reply = client.series(&window, None).await?;
+            if json {
+                say_json(&reply);
+            } else {
+                for line in series_lines(&reply) {
+                    say(&line);
+                }
+            }
+        }
+        Action::Status {
+            passenger: None, ..
+        } => {
             let fleet = client.fleet_status().await?;
             if json {
                 say_json(&fleet);
@@ -691,6 +708,7 @@ async fn act(
         }
         Action::Status {
             passenger: Some(passenger),
+            ..
         } => {
             let status = client.status(passenger).await?;
             if json {
@@ -928,6 +946,16 @@ async fn act(
                 }
             }
         }
+        Action::Estimates { days } => {
+            let report = client.estimates(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&plain(&line));
+                }
+            }
+        }
         Action::Queue => {
             let reply = client.queue().await?;
             if json {
@@ -939,6 +967,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::Registry(_)
         | Action::State(_)
         | Action::Config(_)
         | Action::Tune {
@@ -973,11 +1002,37 @@ fn standing_label(standing: Standing, lent_by: Option<&str>) -> String {
     }
 }
 
+pub fn series_lines(reply: &busfactory_depot_core::api::SeriesResponse) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{:>7} {:>8} {:>7} {:>8} {:>6} {:>7} {:>5} {:>5}",
+        "ago", "accepted", "started", "finished", "queued", "running", "room", "rule"
+    )];
+    lines.extend(reply.points.iter().map(|point| {
+        let ago = reply.observed_at_ms.saturating_sub(point.at_ms) / 60_000;
+        format!(
+            "{:>6}m {:>8} {:>7} {:>8} {:>6} {:>7} {:>5} {:>5}{}",
+            ago,
+            point.accepted,
+            point.started,
+            point.finished,
+            point.queued.last,
+            point.running.last,
+            point.waiting_for_room.last,
+            point.waiting_by_rule.last,
+            if point.partial { " partial" } else { "" }
+        )
+    }));
+    lines
+}
+
 pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
         reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
     )];
+    if let Some(load) = &reply.load {
+        lines.extend(load.render().lines().map(str::to_string));
+    }
     let blocks = &reply.queues;
     let summary = |p: &ProfileQueue| {
         format!(
@@ -1010,6 +1065,9 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
                     .oldest_wait_ms
                     .map_or_else(|| "-".to_string(), |ms| format!("{}s", ms / 1000))
             ));
+            if let Some(load) = reply.load.as_ref().and_then(|l| l.queues.get(&block.name)) {
+                lines.extend(load.render().lines().map(|line| format!("  {line}")));
+            }
         }
         for row in &block.buses {
             let lent_to = blocks
@@ -1062,13 +1120,16 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
             }
             if let Some(head) = &block.head {
                 lines.push(format!(
-                    "  head {}  {}  waited {}s{}",
+                    "  head {}  {}  waited {}s{}{}",
                     head.ticket_id,
                     plain(&head.profile),
                     head.waited_ms / 1000,
                     head.reason
                         .as_deref()
-                        .map_or_else(String::new, |why| format!("  {}", plain(why)))
+                        .map_or_else(String::new, |why| format!("  {}", plain(why))),
+                    head.target
+                        .as_deref()
+                        .map_or_else(String::new, |t| format!("  target {}", plain(t)))
                 ));
             }
         }
@@ -1229,8 +1290,8 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .map_or_else(String::new, |(free, total)| {
                 format!(
                     "  host volume {} free of {}",
-                    format_bytes(free),
-                    format_bytes(total)
+                    format_size(free),
+                    format_size(total)
                 )
             });
         let space = match (
@@ -1240,11 +1301,11 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
         ) {
             (Some((free, total)), _, cache) => format!(
                 "  disk {} free of {}{}",
-                format_bytes(free),
-                format_bytes(total),
+                format_size(free),
+                format_size(total),
                 cache.map_or_else(String::new, |c| format!(
                     ", {} in saved caches",
-                    format_bytes(c)
+                    format_size(c)
                 ))
             ),
             (None, Some(note), _) => format!("  {note}"),
@@ -1296,10 +1357,10 @@ fn disk_cell(disk: Option<&DiskInfo>) -> String {
             budget: Some(budget),
             reserved,
             ..
-        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        }) => format!("{}/{}", format_size(*reserved), format_size(*budget)),
         Some(DiskInfo {
             free: Some(free), ..
-        }) => format!("{} free", format_bytes(*free)),
+        }) => format!("{} free", format_size(*free)),
         _ => "-".into(),
     }
 }
@@ -1317,10 +1378,8 @@ pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
 #[cfg(unix)]
 pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
     let stat = rustix::fs::statvfs(path).ok()?;
-    Some((
-        stat.f_bavail.saturating_mul(stat.f_frsize),
-        stat.f_blocks.saturating_mul(stat.f_frsize),
-    ))
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    (total > 0).then(|| (stat.f_bavail.saturating_mul(stat.f_frsize), total))
 }
 
 #[cfg(not(unix))]
@@ -1689,6 +1748,22 @@ fn blocker(b: &Blocker) -> String {
     }
 }
 
+fn bus_or_target(passenger: &PassengerStatus) -> String {
+    let waiting = matches!(
+        passenger.state,
+        PassengerState::Staging
+            | PassengerState::Queued
+            | PassengerState::Submitted
+            | PassengerState::PendingCapacity
+    );
+    passenger
+        .trip
+        .bus_id
+        .clone()
+        .or_else(|| passenger.target.clone().filter(|_| waiting))
+        .unwrap_or_default()
+}
+
 pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
     let named = page.passengers.iter().any(|p| p.queue.is_some());
     let queue_header = if named {
@@ -1697,8 +1772,8 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
         String::new()
     };
     let mut lines = vec![format!(
-        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_header}COMMAND",
-        "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
+        "{:<36}  {:<21}  {:<12}  {:<28}  {:<28}  {:>9}  {:<8}  {queue_header}{:<24}  COMMAND",
+        "PASSENGER", "STATE", "BY", "BUS", "OUTCOME", "PEAK", "CACHE", "REPO"
     )];
     for passenger in &page.passengers {
         let queue_cell = if named {
@@ -1707,10 +1782,11 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
             String::new()
         };
         lines.push(format!(
-            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {queue_cell}{}",
+            "{:<36}  {:<21}  {:<12}  {:<28}  {:<28}  {:>9}  {:<8}  {queue_cell}{:<24}  {}",
             passenger.id.to_string(),
             passenger.state.as_str(),
             plain(&passenger.principal),
+            plain(&bus_or_target(passenger)),
             plain(
                 &passenger
                     .trip
@@ -1723,6 +1799,7 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
                 .peak_memory_bytes
                 .map_or_else(|| "-".into(), format_bytes),
             passenger.trip.cache_start.map_or("-", |s| s.as_str()),
+            plain(passenger.git_repo.as_deref().unwrap_or("")),
             plain(&passenger.request.argv.join(" "))
         ));
     }
@@ -1762,11 +1839,28 @@ fn describe(passenger: &PassengerStatus) {
     }
 }
 
+pub fn estimate_note(passenger: &PassengerStatus) -> Option<String> {
+    passenger
+        .estimate
+        .as_ref()
+        .map(|estimate| format!("depot: estimate: {}", plain(&estimate.line())))
+}
+
+pub fn submit_note(reply: &SubmitResponse) -> Option<String> {
+    reply
+        .hint
+        .as_ref()
+        .map(|hint| format!("depot: {}", plain(hint)))
+}
+
 pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut lines = Vec::new();
     let mut say = |line: &str| lines.push(line.to_string());
     say(&format!("passenger      {}", passenger.id));
     say(&format!("state    {}", passenger.state.as_str()));
+    if let Some(group) = &passenger.group {
+        say(&format!("group    {}", plain(group)));
+    }
     if let Some(queue) = &passenger.queue {
         say(&format!("queue    {}", plain(queue)));
     }
@@ -1777,6 +1871,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
         "command  {}",
         plain(&passenger.request.argv.join(" "))
     ));
+    if let Some(repo) = &passenger.git_repo {
+        say(&format!("repo     {}", plain(repo)));
+    }
     say(&format!("wants    {}", size(&passenger.request.resources)));
     say(&format!("trip  {}", passenger.trip.number));
     if let Some(peak) = passenger.trip.peak_memory_bytes {
@@ -1787,6 +1884,12 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     }
     if let Some(usec) = passenger.trip.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
+    }
+    if let Some(submitter) = &passenger.submitter {
+        say(&format!("submitter {}", plain(submitter)));
+    }
+    if let Some(estimate) = &passenger.estimate {
+        say(&format!("estimate {}", estimate.line()));
     }
     if let Some(start) = passenger.trip.cache_start {
         say(&format!("cache    {}", start.as_str()));
@@ -1802,8 +1905,9 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
             say(&line);
         }
     }
-    if let Some(bus) = &passenger.trip.bus_id {
-        say(&format!("bus   {}", plain(bus)));
+    let bus = bus_or_target(passenger);
+    if !bus.is_empty() {
+        say(&format!("bus   {}", plain(&bus)));
     }
     if let Some(outcome) = &passenger.trip.outcome {
         if let Some(code) = outcome.command_exit_code {
@@ -1982,6 +2086,7 @@ async fn send(
             )
         })?;
     let root = workspace(config, &here, passenger.workspace.as_deref())?;
+    let git_repo = busfactory_depot_core::request::git_repo_of(root.as_deref().unwrap_or(&here));
     if passenger.extra_workspaces.len() > MAX_EXTRA_LUGGAGE {
         return Err(DepotError::new(
             ErrorCode::InvalidArgument,
@@ -2088,7 +2193,11 @@ async fn send(
         repo: passenger.repo,
         cache_reset: passenger.cache_reset,
         class: passenger.class,
+        submitter: passenger.submitter,
         queue: passenger.queue,
+        group: passenger
+            .group
+            .or_else(|| std::env::var("DEPOT_GROUP").ok().filter(|g| !g.is_empty())),
         branch,
         project: passenger.project,
         driver: passenger.driver,
@@ -2138,7 +2247,9 @@ async fn send(
         let digest = stage_workspace(client, config, tree).await?;
         request.extra_luggage.insert(name, digest);
     }
-    let (reply, fell_back) = submit_portable(client, &request, !asked_any).await.inspect_err(|e| {
+    let (reply, fell_back) = submit_portable(client, &request, !asked_any, git_repo.as_deref())
+        .await
+        .inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "depot: the passenger may have been accepted; to try again without making a second one, add --idempotency-key {}",
@@ -2148,6 +2259,9 @@ async fn send(
     })?;
     if let Some(said) = fell_back {
         eprintln!("depot: {said}");
+    }
+    if let Some(note) = submit_note(&reply) {
+        eprintln!("{note}");
     }
     Ok((reply, shown))
 }
@@ -2308,6 +2422,9 @@ async fn run_passenger(
     let finished = |waited: &WaitResponse| {
         if json {
             say_json(&register::with_registered(waited, registered));
+        }
+        if let Some(note) = estimate_note(&waited.passenger) {
+            eprintln!("{note}");
         }
         let outcome = waited.passenger.trip.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());

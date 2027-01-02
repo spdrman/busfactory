@@ -135,7 +135,11 @@ pub struct PassengerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
 }
@@ -496,6 +500,20 @@ impl PassengerRequest {
                 ));
             }
         }
+        if let Some(submitter) = &self.submitter {
+            if !is_name(submitter) {
+                return invalid(format!(
+                    "submitter {submitter:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
+        if let Some(group) = &self.group {
+            if !is_name(group) {
+                return invalid(format!(
+                    "group {group:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
         if let Some(queue) = &self.queue {
             if !is_name(queue) {
                 return invalid(format!(
@@ -529,4 +547,48 @@ impl PassengerRequest {
             ),
         }
     }
+}
+
+pub const GIT_REPO_HEADER: &str = "x-busfactory-repo";
+
+pub fn is_git_repo(name: &str) -> bool {
+    name.len() <= 100
+        && name.split('/').count() <= 2
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+}
+
+pub fn repo_from_remote(url: &str) -> Option<String> {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url.split_once(':')?.1,
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut parts = path.rsplit('/');
+    let name = parts.next()?;
+    let owner = parts.next()?;
+    let repo = format!("{owner}/{name}");
+    is_git_repo(&repo).then_some(repo)
+}
+
+pub fn git_repo_of(root: &std::path::Path) -> Option<String> {
+    let remote = std::process::Command::new("git")
+        .args(["config", "--get", "remote.origin.url"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    remote.as_deref().and_then(repo_from_remote).or_else(|| {
+        root.file_name()?
+            .to_str()
+            .filter(|name| is_git_repo(name))
+            .map(str::to_owned)
+    })
 }

@@ -16,6 +16,7 @@
 //! | `GET /v1/passengers/{id}/parcels/{parcel}` | | the bytes |
 //! | `GET /v1/buses` | | [`BusesResponse`] |
 //! | `GET /v1/seat_reservations?days=` | | [`crate::seat_reservations::SeatReservationReport`] |
+//! | `GET /v1/estimates?days=` | | [`crate::estimates::EstimatesReport`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +53,12 @@ pub struct HealthResponse {
 pub struct StageResponse {
     pub digest: String,
     pub already_present: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LuggageNeeds {
+    pub missing: Vec<String>,
+    pub staged: Option<StageResponse>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -266,6 +273,8 @@ pub struct QueueHead {
     pub waited_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -466,6 +475,7 @@ impl QueueBlock {
                             .unwrap_or_else(|| "custom".to_string()),
                         waited_ms: now.saturating_sub(p.trip.created_at_ms),
                         reason: p.reason.clone(),
+                        target: Some(crate::target::target_of(&p.request, &queues, name, buses)),
                     }),
                 }
             })
@@ -566,7 +576,7 @@ impl QueueResponse {
                 chains.join("; ")
             )
         });
-        let capacity = (self.queued > self.startable_within_timeout).then(|| {
+        let capacity = (self.load.is_none() && self.queued > self.startable_within_timeout).then(|| {
             format!(
                 "{} passengers are queued and the fleet can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
                 self.queued,
@@ -711,6 +721,35 @@ pub struct BusUse {
     pub driver: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StateVolume {
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    pub floor_bytes: u64,
+    pub ceiling_bytes: u64,
+    pub configured_ceiling_bytes: u64,
+    pub below_floor: bool,
+}
+
+impl StateVolume {
+    pub fn describe(&self) -> String {
+        let mut text = format!(
+            "the state volume has {} free of {}, floor {}, ceiling in force {}",
+            crate::resources::format_size(self.free_bytes),
+            crate::resources::format_size(self.total_bytes),
+            crate::resources::format_size(self.floor_bytes),
+            crate::resources::format_size(self.ceiling_bytes)
+        );
+        if self.ceiling_bytes < self.configured_ceiling_bytes {
+            text.push_str(&format!(
+                " (cleanup.state_dir_ceiling is {}; the floor holds it lower)",
+                crate::resources::format_size(self.configured_ceiling_bytes)
+            ));
+        }
+        text
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FleetStatus {
     pub observed_at_ms: u64,
@@ -753,6 +792,8 @@ pub struct FleetStatus {
     pub placement_wait: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_over_ceiling: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_volume: Option<StateVolume>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins_off_while_waiting: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
@@ -877,6 +918,9 @@ impl FleetStatus {
         if let Some(wait) = &self.placement_wait {
             lines.push(format!("nothing is placed: {wait}"));
         }
+        if let Some(volume) = &self.state_volume {
+            lines.push(volume.describe());
+        }
         for w in &self.buses {
             lines.push(format!(
                 "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}  driver {}",
@@ -894,6 +938,9 @@ impl FleetStatus {
                 w.binds_first.as_deref().unwrap_or("nothing"),
                 w.driver.as_deref().unwrap_or("swarm")
             ));
+        }
+        if let Some(load) = &self.load {
+            lines.splice(0..0, load.render().lines().map(str::to_string));
         }
         lines.join("\n")
     }

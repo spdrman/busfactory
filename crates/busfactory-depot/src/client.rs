@@ -5,13 +5,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use busfactory_depot_core::api::{
     BusesResponse, CancelResponse, DiscoveryResponse, FleetStatus, ImagesResponse, ListPage,
-    ListQuery, LogPage, ParcelInfo, ParcelList, QueueResponse, RetryRequest, RetryResponse,
-    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, MAX_WAIT_MS,
+    ListQuery, LogPage, LuggageNeeds, ParcelInfo, ParcelList, QueueResponse, RetryRequest,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, MAX_WAIT_MS,
 };
 use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::luggage::{EntryKind, LuggageManifest};
 use busfactory_depot_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_depot_core::request::is_safe_relative;
 use busfactory_depot_core::{
@@ -431,6 +431,100 @@ impl DepotClient for HttpClient {
         if let Some(staged) = probe().await? {
             return Ok(staged);
         }
+        let manifest_json = head[8..].to_vec();
+        let spool = std::path::PathBuf::from(format!("{}.objects", archive.display()));
+        let by_files = async {
+            for _ in 0..UPLOAD_TRIES {
+                let answered = Self::send(
+                    self.call(Method::POST, &["luggage", &digest])
+                        .body(manifest_json.clone()),
+                )
+                .await?
+                .bytes()
+                .await
+                .map_err(unreachable)?;
+                let Ok(needs) = serde_json::from_slice::<LuggageNeeds>(&answered) else {
+                    return Err(DepotError::new(
+                        ErrorCode::NotFound,
+                        "this coordinator stores whole luggage only",
+                    ));
+                };
+                if let Some(staged) = needs.staged {
+                    return Ok(staged);
+                }
+                let (from, to, wanted) = (archive.to_path_buf(), spool.clone(), needs.missing);
+                let sha_of: std::collections::HashMap<String, String> = manifest
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match &entry.kind {
+                        EntryKind::File { sha256, .. } => {
+                            Some((entry.path.clone(), sha256.clone()))
+                        }
+                        EntryKind::Symlink { .. } => None,
+                    })
+                    .collect();
+                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                    use std::io::{Seek, SeekFrom};
+                    let mut wanted: std::collections::HashSet<String> =
+                        wanted.into_iter().collect();
+                    let mut out = std::fs::File::create(&to)?;
+                    let mut tar =
+                        tar::Archive::new(zstd::Decoder::new(std::fs::File::open(from)?)?);
+                    for entry in tar.entries()? {
+                        let mut entry = entry?;
+                        let path = entry.path()?.to_string_lossy().into_owned();
+                        let Some(sha256) = sha_of.get(&path).filter(|sha| wanted.remove(*sha))
+                        else {
+                            continue;
+                        };
+                        out.write_all(sha256.as_bytes())?;
+                        let at = out.stream_position()?;
+                        out.write_all(&[0u8; 8])?;
+                        zstd::stream::copy_encode(&mut entry, &mut out, 3)?;
+                        let end = out.stream_position()?;
+                        out.seek(SeekFrom::Start(at))?;
+                        out.write_all(&(end - at - 8).to_be_bytes())?;
+                        out.seek(SeekFrom::Start(end))?;
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|e| DepotError::new(ErrorCode::Internal, format!("spooling files: {e}")))?
+                .map_err(io)?;
+                let file = tokio::fs::File::open(&spool).await.map_err(io)?;
+                let size = file.metadata().await.map_err(io)?.len();
+                let sent = self
+                    .call(Method::PUT, &["luggage", "objects"])
+                    .header(header::CONTENT_LENGTH, size)
+                    .body(reqwest::Body::wrap_stream(ReaderStream::new(file)))
+                    .send()
+                    .await;
+                match sent {
+                    Ok(response) => {
+                        Self::answer(response).await?;
+                    }
+                    Err(e) if e.is_connect() => return Err(unreachable(e)),
+                    Err(e) => match probe().await {
+                        Ok(Some(staged)) => return Ok(staged),
+                        Err(refused) if refused.code == ErrorCode::QuotaExceeded => {
+                            return Err(refused)
+                        }
+                        Err(_) => return Err(unreachable(e)),
+                        Ok(None) => {}
+                    },
+                }
+            }
+            Err(DepotError::new(
+                ErrorCode::Internal,
+                "the coordinator still lacks files of this luggage",
+            ))
+        };
+        let by_files = by_files.await;
+        let _ = tokio::fs::remove_file(&spool).await;
+        match by_files {
+            Err(e) if e.code == ErrorCode::NotFound => {}
+            other => return other,
+        }
         let mut broken = None;
         for _ in 0..UPLOAD_TRIES {
             let file = tokio::fs::File::open(archive).await.map_err(io)?;
@@ -471,15 +565,33 @@ impl DepotClient for HttpClient {
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
+        self.submit_for_repo(request, None).await
+    }
+
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["passengers"]).body(body))
+        let mut call = self.call(Method::POST, &["passengers"]).body(body);
+        if let Some(repo) = git_repo {
+            call = call.header(busfactory_depot_core::request::GIT_REPO_HEADER, repo);
+        }
+        Self::json(call)
             .await
             .map_err(|e| {
                 if e.message.contains("unknown field `alternatives`") {
                     return DepotError::new(
                         ErrorCode::InvalidArgument,
                         busfactory_depot_core::fallback::OLDER_COORDINATOR,
+                    );
+                }
+                if e.message.contains("unknown field `group`") {
+                    return DepotError::new(
+                        ErrorCode::InvalidArgument,
+                        "this fleet's coordinator is older than this client and has no groups; drop --group (and unset DEPOT_GROUP) or update the coordinator",
                     );
                 }
                 if e.message.contains("unknown field `queue`") {
@@ -657,6 +769,17 @@ impl DepotClient for HttpClient {
     ) -> Result<busfactory_depot_core::seat_reservations::SeatReservationReport, DepotError> {
         Self::json(
             self.call(Method::GET, &["seat_reservations"])
+                .query(&[("days", days)]),
+        )
+        .await
+    }
+
+    async fn estimates(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_depot_core::estimates::EstimatesReport, DepotError> {
+        Self::json(
+            self.call(Method::GET, &["estimates"])
                 .query(&[("days", days)]),
         )
         .await

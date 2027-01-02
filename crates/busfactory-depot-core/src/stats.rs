@@ -667,16 +667,64 @@ pub struct Load {
     pub advice: Advice,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queues: BTreeMap<String, Load>,
+    #[serde(default, skip_serializing_if = "crate::request::is_zero")]
+    pub groups_active: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, GroupLoad>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupLoad {
+    pub queued: u32,
+    pub running: u32,
+}
+
+fn duration(ms: u64) -> String {
+    match ms {
+        0..=59_999 => format!("{}s", ms / 1000),
+        60_000..=3_599_999 => format!("{}m", ms / 60_000),
+        _ if ms % 3_600_000 < 60_000 => format!("{}h", ms / 3_600_000),
+        _ => format!("{}h {}m", ms / 3_600_000, ms % 3_600_000 / 60_000),
+    }
+}
+
+impl Advice {
+    pub fn render(&self) -> String {
+        let mut lines = Vec::new();
+        match (self.evidence, self.seats) {
+            (Evidence::Measured, Some(seats)) => lines.push(match self.nominal_seats {
+                Some(nominal) => format!(
+                    "the fleet ran {} passengers at once (p95 {}) while others waited, {nominal} on paper",
+                    seats.p50, seats.p95
+                ),
+                None => format!(
+                    "the fleet ran {} passengers at once (p95 {}) while others waited",
+                    seats.p50, seats.p95
+                ),
+            }),
+            (Evidence::NoQueue, _) => lines.push("nothing waited for room in the last 7 days".to_string()),
+            _ => lines.push("not enough busy time yet to say how many passengers fit".to_string()),
+        }
+        if !self.busy_bands.is_empty() {
+            lines.push("busy hours: running, hours, wait p50, wait p95".to_string());
+            let value = |v: Option<u64>| v.map_or_else(|| "n/a".to_string(), duration);
+            lines.extend(self.busy_bands.iter().map(|band| {
+                format!(
+                    "{:>3}  {:>4}  {:>6}  {:>6}  ({} samples)",
+                    band.running,
+                    band.hours,
+                    value(band.wait_ms.p50),
+                    value(band.wait_ms.p95),
+                    band.wait_ms.count
+                )
+            }));
+        }
+        lines.join("\n")
+    }
 }
 
 impl Load {
     pub fn render(&self) -> String {
-        let duration = |ms: u64| match ms {
-            0..=59_999 => format!("{}s", ms / 1000),
-            60_000..=3_599_999 => format!("{}m", ms / 60_000),
-            _ if ms % 3_600_000 < 60_000 => format!("{}h", ms / 3_600_000),
-            _ => format!("{}h {}m", ms / 3_600_000, ms % 3_600_000 / 60_000),
-        };
         let rate = |label: &str, rate: &Rate| match rate.per_hour {
             Some(per_hour) => format!(
                 "{label} {per_hour:.0}/h over {} min",
@@ -707,6 +755,18 @@ impl Load {
             "queued {} ({} for room, {} by rule), running {}",
             self.queued, self.waiting_for_room, self.waiting_by_rule, self.running
         ));
+        if self.groups_active > 0 {
+            let counts: Vec<String> = self
+                .groups
+                .iter()
+                .map(|(name, g)| format!("{name} {} queued {} running", g.queued, g.running))
+                .collect();
+            lines.push(format!(
+                "groups active {}: {}",
+                self.groups_active,
+                counts.join(", ")
+            ));
+        }
         lines.push(format!(
             "{}, {}",
             rate("accepted", &self.accepted_per_hour),

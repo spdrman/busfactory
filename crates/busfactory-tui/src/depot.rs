@@ -98,18 +98,22 @@ pub enum Column {
     #[default]
     Passenger,
     State,
+    Queue,
     Duration,
     Bus,
+    Repo,
     Resources,
     Command,
 }
 
 impl Column {
-    pub const ALL: [Column; 6] = [
+    pub const ALL: [Column; 8] = [
         Self::Passenger,
         Self::State,
+        Self::Queue,
         Self::Duration,
         Self::Bus,
+        Self::Repo,
         Self::Resources,
         Self::Command,
     ];
@@ -118,8 +122,10 @@ impl Column {
         match self {
             Self::Passenger => "passenger",
             Self::State => "state",
+            Self::Queue => "queue",
             Self::Duration => "dur",
             Self::Bus => "bus",
+            Self::Repo => "repo",
             Self::Resources => "cpu/memory",
             Self::Command => "command",
         }
@@ -384,7 +390,16 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
-                Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
+                Column::Queue => match (a.queue_number(), b.queue_number()) {
+                    (Some(x), Some(y)) => directed(x.cmp(&y)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                },
+                Column::Bus => shows_target(a)
+                    .cmp(&shows_target(b))
+                    .then_with(|| directed(self.bus_name(a).cmp(&self.bus_name(b)))),
+                Column::Repo => directed(a.git_repo.cmp(&b.git_repo)),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
                         (
@@ -419,10 +434,13 @@ impl Depot {
         self.fleet.as_ref().map_or(&[], |p| &p.buses.buses)
     }
 
-    /// The host a passenger is on, the bus's id when the fleet does not list it, `-` for none.
     pub(crate) fn bus_name(&self, j: &PassengerStatus) -> String {
         match &j.trip.bus_id {
-            None => "-".into(),
+            None => j
+                .target
+                .as_deref()
+                .filter(|_| shows_target(j))
+                .map_or_else(|| "-".into(), |t| clean(t, 40)),
             Some(id) => clean(
                 self.buses()
                     .iter()
@@ -643,12 +661,13 @@ pub(crate) fn state_colour(s: PassengerState, th: &Theme) -> Color {
         | PassengerState::TimedOut
         | PassengerState::InfrastructureFailed
         | PassengerState::Unschedulable => th.error,
-        PassengerState::PendingCapacity
-        | PassengerState::CancelRequested
-        | PassengerState::OutcomeUnknown => th.warn,
-        PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.swarm,
+        PassengerState::CancelRequested | PassengerState::OutcomeUnknown => th.warn,
+        PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.going,
         PassengerState::Cancelled => th.dim_text,
-        PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted => th.fg,
+        PassengerState::Staging
+        | PassengerState::Queued
+        | PassengerState::Submitted
+        | PassengerState::PendingCapacity => th.waiting,
     }
 }
 
@@ -1064,6 +1083,10 @@ fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     }
 }
 
+fn shows_target(j: &PassengerStatus) -> bool {
+    waiting(j.state) && j.trip.bus_id.is_none() && j.target.is_some()
+}
+
 fn why_not(w: &BusInfo) -> String {
     if w.eligible || w.ineligible_reasons.is_empty() {
         String::new()
@@ -1102,21 +1125,55 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
-    let (dur_w, bus_w, res_w, state_w) = match width {
-        100.. => (6, 12, 12, 17),
-        70.. => (6, 12, 0, 17),
-        _ => (0, 7, 0, 15),
+    let has_repo = list.iter().any(|j| j.git_repo.is_some());
+    let (dur_w, bus_w, res_w, state_w, repo_w) = match width {
+        140.. => (6, 12, 12, 17, 20),
+        100.. if has_repo => (6, 12, 0, 17, 12),
+        100.. => (6, 12, 12, 17, 0),
+        70.. => (6, 12, 0, 17, 0),
+        _ => (0, 7, 0, 15, 0),
+    };
+    let longest_number = list
+        .iter()
+        .filter_map(|j| j.queue_number())
+        .map(|n| n.to_string().len())
+        .max();
+    let queue_w: u16 = match (width, longest_number) {
+        (100.., _) => 10,
+        (70.., Some(longest)) => longest.clamp(5, 7) as u16,
+        _ => 0,
+    };
+    let wish = list
+        .iter()
+        .filter(|j| shows_target(j))
+        .filter_map(|j| j.target.as_deref())
+        .map(|t| t.chars().count().min(28) as u16)
+        .max()
+        .unwrap_or(0);
+    let fixed: u16 = [10, state_w, queue_w, dur_w, bus_w, repo_w, res_w]
+        .iter()
+        .filter(|w| **w > 0)
+        .map(|w| w + 1)
+        .sum::<u16>()
+        + 2;
+    let room = width.saturating_sub(fixed + 20);
+    let bus_w = if width >= 70 {
+        bus_w.max(wish.min(bus_w + room))
+    } else {
+        bus_w
     };
     let widths = [
         (Column::Passenger, 10),
         (Column::State, state_w),
+        (Column::Queue, queue_w),
         (Column::Duration, dur_w),
         (Column::Bus, bus_w),
+        (Column::Repo, repo_w),
         (Column::Resources, res_w),
         (Column::Command, 0),
     ];
     let columns =
-        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 9], styles: [Style; 9]| {
             let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
             for (column, w) in widths {
                 let at = Column::ALL.iter().position(|c| *c == column).unwrap_or(0) + 1;
@@ -1135,7 +1192,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             _ => c.heading().to_owned(),
         })
         .collect();
-    let mut styles = [dim; 7];
+    let mut styles = [dim; 9];
     for (i, c) in Column::ALL.iter().enumerate() {
         if d.sort.is_some_and(|(s, _)| s == *c) {
             styles[i + 1] = fg.add_modifier(Modifier::BOLD);
@@ -1149,7 +1206,8 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         buf,
         row,
         [
-            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5],
+            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5], &named[6],
+            &named[7],
         ],
         styles,
     );
@@ -1252,25 +1310,41 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         );
         let argv = j.request.argv.join(" ");
         let full_command = clean(&argv, 4000);
+        let repo = clean(j.git_repo.as_deref().unwrap_or(""), 32);
         let mut command = clean(&argv, 200);
-        if res_w > 0 {
-            if let Some(reason) = &j.reason {
-                command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
-            }
+        let wait = j.wait_reason();
+        if let (true, Some(reason)) = (width >= 100, &wait) {
+            command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
         }
-        let mut styles = [fg; 7];
+        let queue = j
+            .queue_number()
+            .map_or_else(|| "-".to_owned(), |n| n.to_string());
+        let mut styles = [fg; 9];
         styles[2] = Style::new().fg(state_colour(j.state, th));
+        if shows_target(j) {
+            styles[5] = Style::new().fg(th.waiting);
+        }
         let before = body.cuts.len();
         columns(
             body,
             buf,
             row,
-            [mark, &id, j.state.as_str(), &ran, &bus, &res, &command],
+            [
+                mark,
+                &id,
+                j.state.as_str(),
+                &queue,
+                &ran,
+                &bus,
+                &repo,
+                &res,
+                &command,
+            ],
             styles,
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
             last.text = full_command;
-            if let (true, Some(reason)) = (res_w > 0, &j.reason) {
+            if let (true, Some(reason)) = (width >= 100, &wait) {
                 last.text = format!("{}\nreason: {}", last.text, clean(reason, 300));
             }
         }
@@ -1300,10 +1374,14 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             |t| format!("{} ago", ago(now.saturating_sub(t))),
         )
     };
+    let repo = j
+        .git_repo
+        .as_deref()
+        .map_or_else(String::new, |r| format!(", repo {}", clean(r, 32)));
     body.line(
         buf,
         &format!(
-            "{} created {}, started {}, finished {}",
+            "{} created {}, started {}, finished {}{repo}",
             short_id(j.id),
             since(Some(j.created_at_ms)),
             since(j.trip.started_at_ms),
@@ -1315,7 +1393,12 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .reason
         .as_deref()
         .map_or_else(|| "-".into(), |r| clean(r, 300));
-    body.line(buf, &format!("reason: {why}"), fg);
+    let target = j
+        .target
+        .as_deref()
+        .filter(|_| shows_target(j))
+        .map_or_else(String::new, |t| format!("target: {}  ", clean(t, 120)));
+    body.line(buf, &format!("{target}reason: {why}"), fg);
 }
 
 /// The I/O side of the screen. Dropping it stops the task; no passenger is touched.

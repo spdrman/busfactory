@@ -52,6 +52,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("client", "every depot command fails to find the coordinator or its token", "busfactory depot config set client.url <coordinator url>, and client.token_file <path>"),
     ("coordinator", "the coordinator does not answer", "busfactory depot serve on the coordinator's host, or busfactory depot config set client.url <url> if it moved"),
     ("discovery", "the coordinator moved and clients still use the old address", "busfactory doctor --depot --fix discovery, or busfactory depot config set client.url <published url>"),
+    ("over-ask", "more than a set share of recent passengers asked for over twice the memory they used", "busfactory depot estimates names who; ask for less, or give the profile a smaller reserve_memory"),
     ("queue", "passengers wait so long they time out in the queue", "busfactory depot queue, then add a bus or raise limits.queue_timeout_seconds"),
     ("stuck", "a passenger sits in submitted, starting or collecting", "busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger>"),
     ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
@@ -81,7 +82,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
-    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload; otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
+    ("state-volume", "the volume holding the coordinator's state has less free than the floor, or the floor holds the ceiling in force below cleanup.state_dir_ceiling, or the free space is under 1.5 times the floor", "free space on that volume (old backups, images or anything else on the same disk), lower cleanup.state_dir_ceiling, or move server.state_dir and server.blob_dir to a bigger volume; limits.disk_floor_percent and limits.disk_floor_bytes set the floor, the same one the buses use, then busfactory depot reload"),
+    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload (a restart gives you 30 minutes in which no result is deleted for the ceiling); otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
     ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first"),
@@ -92,6 +94,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a bus does not answer", "busfactory depot cache list shows the key as destroying and its buses; bring the bus back, or busfactory depot cache drop --forget-bus <bus> when it is gone for good"),
     ("cache-shared-volume", "a bus's work_volume points at a device, so every cache key on it would share one directory and keyed passengers run there without a saved cache", "remove work_volume from [buses.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload"),
     ("cache-no-engine", "keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache", "set [fleet.bus_engines] <bus> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"bus engine for <bus>\", since a reload keeps fleet.bus_engines as it was"),
+    ("registry-unused", "the registry holds much that no approved image, running service or newest-per-repo rule needs", "busfactory depot registry prune --dry-run on the manager says what would go; without --dry-run it deletes those manifests and garbage collects with the registry stopped for a moment, so run it when no passenger is starting (a registry started before REGISTRY_STORAGE_DELETE_ENABLED=true was added must be recreated with it first, see docs/depot/DEPLOY.md step 4)"),
     ("reapable", "exited task containers of finished trips sit on a bus and cleanup.reap is report", "run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
@@ -436,6 +439,23 @@ fn io_attribution_checks(
         .collect()
 }
 
+fn state_volume_check(volume: &busfactory_depot_core::api::StateVolume) -> Check {
+    let mut detail = volume.describe();
+    let near_floor = !volume.below_floor
+        && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3;
+    if near_floor {
+        detail.push_str("; the free space is under 1.5 times the floor");
+    }
+    let verdict = if volume.below_floor {
+        Verdict::Fail
+    } else if volume.ceiling_bytes < volume.configured_ceiling_bytes || near_floor {
+        Verdict::Warn
+    } else {
+        Verdict::Ok
+    };
+    check("state volume", verdict, detail)
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     let check = name.into();
     let id = slug(&check);
@@ -571,6 +591,14 @@ fn cache_bus_checks(config: &DepotConfig) -> Vec<Check> {
         .collect()
 }
 
+fn over_ask_checks(report: &busfactory_depot_core::estimates::EstimatesReport) -> Vec<Check> {
+    report
+        .warning()
+        .map(|said| check("over ask", Verdict::Warn, said))
+        .into_iter()
+        .collect()
+}
+
 fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check> {
     let mut found = Vec::new();
     if let Some(slow) = &queue.slow_passes {
@@ -578,9 +606,31 @@ fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check>
     }
     let mut rest = queue.clone();
     rest.slow_passes = None;
+    if let Some(load) = &queue.load {
+        let named: Vec<(&str, &busfactory_depot_core::stats::Load)> = if load.queues.is_empty() {
+            vec![("the fleet", load)]
+        } else {
+            load.queues
+                .iter()
+                .map(|(name, load)| (name.as_str(), load))
+                .collect()
+        };
+        for (name, load) in named {
+            let said = format!("queue {name}: {}", load.render().replace('\n', "; "));
+            match load.state {
+                busfactory_depot_core::stats::State::Overloaded => {
+                    found.push(check("queue", Verdict::Warn, said));
+                }
+                busfactory_depot_core::stats::State::Held => {
+                    found.push(check("queue held", Verdict::Ok, said));
+                }
+                _ => {}
+            }
+        }
+    }
     if queue.queues.len() > 1 {
         rest.startable_within_timeout = u32::MAX;
-        for block in &queue.queues {
+        for block in queue.queues.iter().filter(|_| queue.load.is_none()) {
             let queued: u32 = block.profiles.iter().map(|p| p.queued).sum();
             if queued > block.startable_within_timeout {
                 found.push(check(
@@ -857,6 +907,33 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
     }
 }
 
+fn registry_check(plan: Result<&crate::registry_prune::Plan, &str>) -> Check {
+    match plan {
+        Err(why) => check(
+            "registry unused",
+            Verdict::Warn,
+            format!("cannot read the registry's images: {why}"),
+        ),
+        Ok(plan) => {
+            let unused = plan.freed_bytes();
+            let verdict = if unused * 4 > plan.total_bytes {
+                Verdict::Warn
+            } else {
+                Verdict::Ok
+            };
+            check(
+                "registry unused",
+                verdict,
+                format!(
+                    "the registry holds {} of images, {} of it not needed by the config, a running service or the newest kept per repo",
+                    crate::registry_prune::gib(plan.total_bytes),
+                    crate::registry_prune::gib(unused)
+                ),
+            )
+        }
+    }
+}
+
 fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Check> {
     let mut buses: Vec<&str> = reapable.iter().map(|r| r.bus.as_str()).collect();
     buses.sort_unstable();
@@ -1099,8 +1176,17 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
                     }
+                    if let Ok(Ok(report)) = tokio::time::timeout(
+                        PROBE,
+                        client.estimates(busfactory_depot_core::seat_reservations::DEFAULT_DAYS),
+                    )
+                    .await
+                    {
+                        checks.extend(over_ask_checks(&report));
+                    }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
+                        checks.extend(fleet.state_volume.as_ref().map(state_volume_check));
                         checks.extend(
                             fleet
                                 .state_over_ceiling
@@ -1395,6 +1481,44 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 Verdict::Ok,
                 format!("{} is in its registry", image.reference),
             ),
+        });
+    }
+
+    if local.is_ok() && !approved.is_empty() {
+        let dir = &config.server.state_dir;
+        let summary = match crate::registry_prune::remembered(dir, 3600) {
+            Some(plan) => Ok(plan),
+            None => {
+                let fresh = async {
+                    let api = crate::registry_prune::open(config, approved, None, None)?;
+                    let mut keep = crate::registry_prune::keep_for(config, approved, None)?;
+                    keep.registry = api.host().to_owned();
+                    let report = tokio::time::timeout(
+                        std::time::Duration::from_secs(60),
+                        crate::registry_prune::prune(
+                            &api,
+                            &crate::registry_prune::LocalShell,
+                            &crate::registry_prune::local_host(),
+                            &keep,
+                            "depot-registry",
+                            true,
+                            false,
+                        ),
+                    )
+                    .await
+                    .map_err(|_| "the registry took over a minute to answer".to_owned())??;
+                    Ok::<_, String>(report.plan)
+                }
+                .await;
+                if let Ok(plan) = &fresh {
+                    crate::registry_prune::remember(dir, plan);
+                }
+                fresh
+            }
+        };
+        checks.push(match &summary {
+            Ok(plan) => registry_check(Ok(plan)),
+            Err(why) => registry_check(Err(why)),
         });
     }
 
@@ -2008,6 +2132,7 @@ mod tests {
         }))
         .unwrap();
         PassengerStatus {
+            git_repo: None,
             id: TicketId::new(),
             state,
             reason: None,
@@ -2035,7 +2160,11 @@ mod tests {
             updated_at_ms,
             hint: None,
             placement: None,
+            estimate: None,
+            submitter: None,
             queue: None,
+            group: None,
+            target: None,
         }
     }
 
@@ -2149,6 +2278,56 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         assert!(same_volume(&a, &b));
         assert!(!same_volume(&a, &dir.path().join("missing")));
+    }
+
+    fn volume(
+        free: u64,
+        floor: u64,
+        ceiling: u64,
+        configured: u64,
+    ) -> busfactory_depot_core::api::StateVolume {
+        const GIB: u64 = 1 << 30;
+        busfactory_depot_core::api::StateVolume {
+            free_bytes: free * GIB,
+            total_bytes: 1000 * GIB,
+            floor_bytes: floor * GIB,
+            ceiling_bytes: ceiling * GIB,
+            configured_ceiling_bytes: configured * GIB,
+            below_floor: free < floor,
+        }
+    }
+
+    #[test]
+    fn a_ceiling_the_floor_does_not_hold_down_stays_ok_whatever_the_free_space_1024() {
+        let row = state_volume_check(&volume(40, 20, 50, 50));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+    }
+
+    #[test]
+    fn free_space_under_one_and_a_half_floors_warns_1024() {
+        let row = state_volume_check(&volume(25, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Warn);
+        assert!(row.detail.contains("1.5 times the floor"), "{}", row.detail);
+    }
+
+    #[test]
+    fn exactly_one_and_a_half_floors_is_quiet_1024() {
+        let row = state_volume_check(&volume(30, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn under_the_floor_fails_without_the_one_and_a_half_note_1024() {
+        let row = state_volume_check(&volume(10, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Fail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn a_floor_that_holds_the_ceiling_down_warns_1024() {
+        let row = state_volume_check(&volume(90, 20, 60, 100));
+        assert_eq!(row.verdict, Verdict::Warn);
     }
 
     #[test]
@@ -2278,6 +2457,84 @@ mod tests {
             "{detail}"
         );
         assert!(!detail.contains("queue default"), "{detail}");
+    }
+
+    fn load_in(state: busfactory_depot_core::stats::State) -> busfactory_depot_core::stats::Load {
+        busfactory_depot_core::stats::Load {
+            state,
+            clear_ms: Some(1_800_000),
+            queued: 6,
+            ..Default::default()
+        }
+    }
+
+    fn with_queue_loads(
+        bench: busfactory_depot_core::stats::State,
+    ) -> busfactory_depot_core::api::QueueResponse {
+        use busfactory_depot_core::stats::State;
+        let mut queue = queue_with(None, None);
+        queue.queued = 8;
+        queue.startable_within_timeout = 1;
+        queue.queue_timeout_seconds = 1800;
+        queue.queues = vec![block_with("default", 2, 50), block_with("bench", 6, 50)];
+        let mut fleet = load_in(bench);
+        fleet.queues.insert("default".into(), load_in(State::Ok));
+        fleet.queues.insert("bench".into(), load_in(bench));
+        queue.load = Some(fleet);
+        queue
+    }
+
+    #[test]
+    fn doctor_warns_for_an_overloaded_queue_by_name_and_not_for_a_held_one_994() {
+        use busfactory_depot_core::stats::State;
+        let found = queue_checks(&with_queue_loads(State::Overloaded));
+        let warns: Vec<&Check> = found
+            .iter()
+            .filter(|c| c.id == "queue" && c.verdict == Verdict::Warn)
+            .collect();
+        assert_eq!(warns.len(), 1, "{found:?}");
+        assert!(
+            warns[0].detail.contains("queue bench"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            warns[0].detail.contains("overloaded"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            !warns[0].detail.contains("queue default"),
+            "{}",
+            warns[0].detail
+        );
+
+        let found = queue_checks(&with_queue_loads(State::Held));
+        assert!(
+            found.iter().all(|c| c.verdict != Verdict::Warn),
+            "{found:?}"
+        );
+        let held = found
+            .iter()
+            .find(|c| c.detail.contains("queue bench") && c.detail.contains("held"))
+            .expect("a line of its own for the held queue");
+        assert!(held.verdict == Verdict::Ok);
+    }
+
+    #[test]
+    fn the_can_start_about_sentence_stays_only_for_a_coordinator_with_no_load_994() {
+        use busfactory_depot_core::stats::State;
+        let mut queue = with_queue_loads(State::Ok);
+        queue.queues.truncate(1);
+        queue.startable_within_timeout = 1;
+        let sentence = |queue: &busfactory_depot_core::api::QueueResponse| {
+            queue_checks(queue)
+                .iter()
+                .any(|c| c.detail.contains("can start about"))
+        };
+        assert!(!sentence(&queue));
+        queue.load = None;
+        assert!(sentence(&queue));
     }
 
     #[test]
@@ -2434,6 +2691,32 @@ mod tests {
             checks[1].detail
         );
         assert!(reapable_checks(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_registry_row_shows_its_size_and_what_the_config_does_not_need_1026() {
+        let gib = 1u64 << 30;
+        let plan = |total: u64, kept: u64| crate::registry_prune::Plan {
+            total_bytes: total * gib,
+            kept_bytes: kept * gib,
+            ..Default::default()
+        };
+        let big = registry_check(Ok(&plan(16, 10)));
+        assert_eq!(big.id, "registry-unused");
+        assert_eq!(big.verdict, Verdict::Warn);
+        assert!(big.detail.contains("16.0 GiB"), "{}", big.detail);
+        assert!(big.detail.contains("6.0 GiB"), "{}", big.detail);
+        assert!(
+            big.fix.contains("busfactory depot registry prune"),
+            "{}",
+            big.fix
+        );
+        let small = registry_check(Ok(&plan(16, 15)));
+        assert_eq!(small.verdict, Verdict::Ok);
+        assert!(small.detail.contains("1.0 GiB"), "{}", small.detail);
+        let unread = registry_check(Err("connection refused"));
+        assert_eq!(unread.verdict, Verdict::Warn);
+        assert!(unread.detail.contains("connection refused"));
     }
 
     fn changes(changed: &[&str], restart_needed: &[&str]) -> crate::restart::ConfigChanges {

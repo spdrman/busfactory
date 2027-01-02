@@ -45,6 +45,7 @@ struct State {
     down: bool,
     refused: BTreeMap<&'static str, ErrorCode>,
     older: bool,
+    load: Option<crate::stats::Load>,
 }
 
 struct Passenger {
@@ -80,6 +81,19 @@ impl FakeClient {
             config,
             state: Mutex::new(State::default()),
         }
+    }
+
+    fn with_target(&self, buses: &[BusInfo], status: &PassengerStatus) -> PassengerStatus {
+        let mut shown = status.clone();
+        if !status.state.is_terminal() {
+            shown.target = Some(crate::target::target_of(
+                &status.request,
+                &self.config.queues(),
+                status.queue_name(),
+                buses,
+            ));
+        }
+        shown
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -129,6 +143,10 @@ impl FakeClient {
         self.lock().refused.insert(call, code);
     }
 
+    pub fn set_load(&self, load: crate::stats::Load) {
+        self.lock().load = Some(load);
+    }
+
     pub fn set_cache(&self, status: crate::api::CacheStatus) {
         self.lock().cache = Some(status);
     }
@@ -144,6 +162,14 @@ impl FakeClient {
 
     pub fn set_buses(&self, buses: Vec<BusInfo>) {
         self.lock().buses = buses;
+    }
+
+    pub fn set_estimate(
+        &self,
+        passenger: TicketId,
+        estimate: crate::estimates::Estimate,
+    ) -> Result<(), DepotError> {
+        self.change(passenger, |j, _| j.status.estimate = Some(estimate))
     }
 
     /// Moves a passenger along the transition table; a move the table forbids is an error.
@@ -267,6 +293,14 @@ impl DepotClient for FakeClient {
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
+        self.submit_for_repo(request, None).await
+    }
+
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         self.config.admit(request)?;
         let now = self.clock.now_ms();
         let mut state = self.up()?;
@@ -330,7 +364,12 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    estimate: None,
+                    submitter: None,
+                    group: None,
                     queue: request.queue.clone(),
+                    target: None,
+                    git_repo: git_repo.map(str::to_owned),
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),
@@ -347,10 +386,11 @@ impl DepotClient for FakeClient {
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
-        self.up()?
+        let state = self.up()?;
+        state
             .passengers
             .get(&passenger)
-            .map(|j| j.status.clone())
+            .map(|j| self.with_target(&state.buses, &j.status))
             .ok_or_else(|| not_found(passenger))
     }
 
@@ -369,7 +409,11 @@ impl DepotClient for FakeClient {
             .filter(|s| query.state.is_none_or(|v| s.state == v))
             .filter(|s| query.project.is_none() || s.request.project == query.project)
             .filter(|s| query.driver.is_none() || s.request.driver == query.driver);
-        let passengers: Vec<PassengerStatus> = matches.by_ref().take(limit).cloned().collect();
+        let passengers: Vec<PassengerStatus> = matches
+            .by_ref()
+            .take(limit)
+            .map(|s| self.with_target(&state.buses, s))
+            .collect();
         let next_cursor = matches.next().and(passengers.last().map(|j| j.id));
         Ok(ListPage {
             passengers,
@@ -530,8 +574,11 @@ impl DepotClient for FakeClient {
     }
 
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
-        drop(self.answer("status")?);
+        let state = self.answer("status")?;
+        let load = state.load.clone().filter(|_| !state.older);
+        drop(state);
         Ok(FleetStatus {
+            load,
             observed_at_ms: self.clock.now_ms(),
             report_fields: crate::api::REPORT_FIELDS
                 .iter()
@@ -547,10 +594,32 @@ impl DepotClient for FakeClient {
         queue: Option<&str>,
     ) -> Result<crate::api::SeriesResponse, DepotError> {
         drop(self.answer("series")?);
+        let (count, step_ms) = match window {
+            "1h" => (60u64, 60_000u64),
+            "6h" => (72, 300_000),
+            "24h" => (96, 900_000),
+            other => {
+                return Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("window {other} is not 1h, 6h or 24h"),
+                ))
+            }
+        };
+        let now = self.clock.now_ms();
+        let points = (0..count)
+            .map(|n| crate::stats::Bucket {
+                at_ms: now.saturating_sub((count - n) * step_ms),
+                accepted: (n % 5) as u32,
+                finished: (n % 3) as u32,
+                ..crate::stats::Bucket::default()
+            })
+            .collect();
         Ok(crate::api::SeriesResponse {
             window: window.to_string(),
-            observed_at_ms: self.clock.now_ms(),
+            step_ms,
+            observed_at_ms: now,
             queue: queue.map(str::to_string),
+            points,
             ..crate::api::SeriesResponse::default()
         })
     }
@@ -623,9 +692,18 @@ impl DepotClient for FakeClient {
             .filter(|s| s.state.is_outstanding())
             .collect();
         let now = self.clock.now_ms();
+        let load = state.load.clone().filter(|_| !state.older);
         let mut response =
             QueueResponse::build(&self.config, &state.buses, &queued, None, outstanding, now);
-        response.queues = QueueBlock::all(&self.config, &state.buses, &queued, &running, None, now);
+        response.queues = QueueBlock::all(
+            &self.config,
+            &state.buses,
+            &queued,
+            &running,
+            load.as_ref(),
+            now,
+        );
+        response.load = load;
         Ok(response)
     }
 

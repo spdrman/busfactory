@@ -80,7 +80,9 @@ async fn a_coordinator_that_cannot_place_both_images_gets_the_old_single_arch_re
     client.older_coordinator();
     let request = config.request(spec()).unwrap();
     assert_eq!(request.alternatives.len(), 2);
-    let (reply, note) = submit_portable(&client, &request, true).await.unwrap();
+    let (reply, note) = submit_portable(&client, &request, true, None)
+        .await
+        .unwrap();
     let status = client.status(reply.ticket_id).await.unwrap();
     assert!(status.request.alternatives.is_empty());
     assert_eq!(status.request.image, "rust");
@@ -95,7 +97,9 @@ async fn an_explicit_any_against_an_older_coordinator_still_stops_with_the_error
     let client = FakeClient::new(config.clone());
     client.older_coordinator();
     let request = config.request(spec()).unwrap();
-    let error = submit_portable(&client, &request, false).await.unwrap_err();
+    let error = submit_portable(&client, &request, false, None)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
     assert!(error.message.contains("older than this client"));
 }
@@ -106,7 +110,9 @@ async fn an_older_coordinator_does_not_change_a_pinned_submit_805() {
     let client = FakeClient::new(config.clone());
     client.older_coordinator();
     let request = config.request(PassengerSpec { gpus: 1, ..spec() }).unwrap();
-    let (_, note) = submit_portable(&client, &request, true).await.unwrap();
+    let (_, note) = submit_portable(&client, &request, true, None)
+        .await
+        .unwrap();
     assert_eq!(note, None);
 }
 

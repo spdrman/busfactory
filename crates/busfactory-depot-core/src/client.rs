@@ -27,6 +27,13 @@ pub trait DepotClient: Send + Sync {
     ) -> Result<StageResponse, DepotError>;
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError>;
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        _git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
+        self.submit(request).await
+    }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError>;
 
@@ -120,6 +127,13 @@ pub trait DepotClient: Send + Sync {
         Err(DepotError::new(
             crate::ErrorCode::NotImplemented,
             "this client cannot report seat_reservations",
+        ))
+    }
+
+    async fn estimates(&self, _days: u32) -> Result<crate::estimates::EstimatesReport, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot report estimates",
         ))
     }
 

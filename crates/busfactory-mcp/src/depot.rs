@@ -63,7 +63,7 @@ const TOOLS: [(&str, bool, bool, &str); 12] = [
     ("depot_cancel", false, true, "Ask for a passenger to stop. It is cancel_requested until the stop is confirmed."),
     ("depot_retry", false, false, "A new trip of a settled passenger. When the previous outcome is unknown the command may already have had effects, so acknowledge_unknown has to be true."),
     ("depot_buses", true, false, "The fleet's buses: capacity, declared seat reservations (not measured use), availability and when they were seen."),
-    ("depot_queue", true, false, "The queue: how many passengers wait and run, the oldest wait per profile, why the head of the queue waits, the fleet's limits, and a warning when more passengers wait than the fleet can start before the queue timeout."),
+    ("depot_queue", true, false, "The queue: how many passengers wait and run, the oldest wait per profile, why the head of the queue waits, the fleet's limits, and a warning when more passengers wait than the fleet can start before the queue timeout. The reply carries load when the coordinator sends it: read load.state (ok, busy, overloaded or held) before launching more, and launch more only when it is ok."),
     ("depot_cache_list", true, false, "The saved build caches: per cache key its pull request, state, generation, buses and sizes, plus leftovers and buses over budget (operators only)."),
     ("depot_parcels", true, false, "The files a passenger saved: ids, names, sizes and sha256."),
     ("depot_fetch_parcel", false, false, "Save one parcel into a new file inside the workspace roots and check its sha256."),
@@ -83,6 +83,7 @@ fn input_schema(tool: &str) -> Value {
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "queue": { "type": "string", "description": "Name of the fleet queue to submit to (lower case letters, digits, . _ -). Left out, the coordinator picks one." },
+                "group": { "type": "string", "description": "A label for the agent this job belongs to (lower case letters, digits, . _ -), so the depot can count agents. Not a credential and not a quota." },
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
                 "cpu_model": { "type": "string", "description": "Only a bus whose reported CPU model contains this text, ignoring case, spacing and (R)/(TM) marks, e.g. intel core. A Mac bus (a Linux VM) reports only Apple. A request no bus can satisfy is refused." },
@@ -401,6 +402,7 @@ async fn answer(
                     "timeout",
                     "queue_timeout",
                     "queue",
+                    "group",
                     "priority",
                     "requires",
                     "cpu_model",
@@ -463,6 +465,7 @@ async fn answer(
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
                 queue: owned("queue")?,
+                group: owned("group")?,
                 priority: string(name, m, "priority")?
                     .map(str::parse)
                     .transpose()?
@@ -514,8 +517,10 @@ async fn answer(
                 ..PassengerSpec::default()
             })?;
             let root = inside_roots(depot, project, Path::new(workspace))?;
+            let git_repo = busfactory_depot_core::request::git_repo_of(&root);
             request.luggage = Some((depot.stage)(root).await?);
-            let (reply, fell_back) = submit_portable(&*depot.client, &request, !asked_any).await?;
+            let (reply, fell_back) =
+                submit_portable(&*depot.client, &request, !asked_any, git_repo.as_deref()).await?;
             let mut made = json!(reply);
             made["idempotency_key"] = json!(request.idempotency_key);
             if let Some(note) = note.or(fell_back) {
@@ -541,7 +546,19 @@ async fn answer(
                 cursor: string(name, m, "cursor")?.map(str::parse).transpose()?,
                 limit: Some(number(name, m, "limit", 1, LIST_MAX)?.unwrap_or(20) as u32),
             };
-            json!(depot.client.list(&query).await?)
+            let page = depot.client.list(&query).await?;
+            let mut reply = json!(page);
+            for (entry, passenger) in reply["passengers"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&page.passengers)
+            {
+                if let Some(number) = passenger.queue_number() {
+                    entry["queue_number"] = json!(number);
+                }
+            }
+            reply
         }
         "depot_wait" => {
             let m = arguments(name, args, &["ticket_id"], &["timeout_ms"])?;

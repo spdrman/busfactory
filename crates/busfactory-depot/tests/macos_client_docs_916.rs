@@ -81,11 +81,12 @@ fn the_release_workflow_still_builds_and_uploads_what_the_section_names() {
 }
 
 #[test]
-fn the_section_says_the_exception_is_not_in_the_owners_rule_yet() {
+fn the_section_says_the_exception_is_approved_by_the_owner() {
     let text = doc("docs/depot/DEPLOY.md");
     let body = section(&text, "### The macOS client of busfactory");
-    assert!(body.contains("does not name this exception yet"));
-    assert!(body.contains("owner has to add"));
+    assert!(body.contains("exception to the depot rule"));
+    assert!(body.contains("owner-approved 2027-01-01"));
+    assert!(!body.contains("does not name this exception yet"));
     assert!(!body.contains("The exception to the depot rule is"));
 }
 

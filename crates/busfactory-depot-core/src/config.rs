@@ -261,6 +261,7 @@ pub struct Fleet {
     pub pin_bus_gone_seconds: u64,
     pub pin_drain_after_seconds: u64,
     pub pin_move_gain_seconds: u64,
+    pub over_ask_warn_percent: u32,
 }
 
 impl Fleet {
@@ -321,6 +322,7 @@ impl Default for Fleet {
             pin_bus_gone_seconds: 120,
             pin_drain_after_seconds: 1800,
             pin_move_gain_seconds: 300,
+            over_ask_warn_percent: crate::estimates::DEFAULT_WARN_PERCENT,
         }
     }
 }
@@ -441,6 +443,7 @@ impl Default for Client {
 #[serde(default, deny_unknown_fields)]
 pub struct Cleanup {
     pub keep_last_images: u32,
+    pub registry_keep_last: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
     pub reap: ReapMode,
@@ -451,6 +454,7 @@ impl Default for Cleanup {
     fn default() -> Self {
         Self {
             keep_last_images: 3,
+            registry_keep_last: 3,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
             reap: ReapMode::Report,
@@ -712,7 +716,9 @@ pub struct PassengerSpec {
     pub cache_reset: bool,
     pub branch: Option<String>,
     pub class: Option<String>,
+    pub submitter: Option<String>,
     pub queue: Option<String>,
+    pub group: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1752,7 +1758,9 @@ impl DepotConfig {
             cache_reset: spec.cache_reset,
             alternatives: Vec::new(),
             class: spec.class,
+            submitter: spec.submitter,
             queue: spec.queue,
+            group: spec.group,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

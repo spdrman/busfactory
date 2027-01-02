@@ -10,6 +10,7 @@ pub mod defaults;
 pub mod drive_life;
 pub mod driver;
 pub mod error;
+pub mod estimates;
 pub mod fake;
 pub mod fake_client;
 pub mod fallback;
@@ -33,6 +34,7 @@ pub mod seats;
 pub mod slow_pass;
 pub mod state;
 pub mod stats;
+pub mod target;
 pub mod toolchain;
 pub mod tuning;
 

@@ -82,12 +82,15 @@ fn request() -> PassengerRequest {
         alternatives: Vec::new(),
         reserve_memory_bytes: None,
         class: None,
+        submitter: None,
+        group: None,
         queue: None,
     }
 }
 
 fn status() -> PassengerStatus {
     PassengerStatus {
+        git_repo: None,
         id: ticket_id(),
         state: PassengerState::Failed,
         reason: None,
@@ -121,7 +124,11 @@ fn status() -> PassengerStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        estimate: None,
+        submitter: None,
+        group: None,
         queue: None,
+        target: None,
     }
 }
 
