@@ -39,6 +39,8 @@ fn passenger(state: PassengerState, bus: Option<&str>, target: Option<&str>) -> 
         hint: None,
         placement: None,
         estimate: None,
+        estimate_seconds: None,
+        estimate_source: None,
         submitter: None,
         git_repo: None,
         queue: None,

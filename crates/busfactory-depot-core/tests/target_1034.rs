@@ -246,6 +246,8 @@ fn queued(wants: PassengerRequest) -> PassengerStatus {
         hint: None,
         placement: None,
         estimate: None,
+        estimate_seconds: None,
+        estimate_source: None,
         submitter: None,
         git_repo: None,
         queue: None,

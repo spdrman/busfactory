@@ -46,6 +46,14 @@ Four things still pin a passenger to one arch: `--platform amd64` or `--platform
 
 The client reads the profile and builds the request, so the setting is read from the config of the machine that submits. For a portable passenger it looks the pair up in the coordinator's image list, so a client config needs no `[images]`. The coordinator only sees the finished request with its two images. Older builds can't read any of this, so roll it out in the order in DEPLOY.md, "Before the first portable passenger".
 
+## Estimates from recorded run times
+
+A profile can say `estimate = "history"`. At submit, a passenger on that profile with no `estimate_seconds` of its own gets the p90 of its class's run times over the last 7 days, but only when the class has at least 20 samples, and the value is kept at least 5 s and at most the execution timeout. The class is the one the coordinator already uses to recognise similar passengers. Samples are succeeded trips and trips that hit their execution timeout (counted at the length they ran), so failed, cancelled and stopped trips never shorten an estimate.
+
+The frozen value and where it came from (`declared` or `history`) are stored in the passengers' `estimate_seconds` and `estimate_source` columns, which the coordinator adds to an older journal when it opens it (the journal version stays 102), and they show as optional top level fields on a passenger's status. The stored request never carries them. A declared `estimate_seconds` must be at least 5 and no more than the passenger's execution timeout. `depot tune` keeps declared and history estimates apart. The key is off unless a profile names it. An older coordinator refuses a config with the key, so deploy the new build first and add the key after.
+
+The expected starts and wait estimates built from these numbers reach the API in #983, the CLI in #984 and the depot screen in #985.
+
 ## Bus roles, reload and restart
 
 A bus can say `[buses.<name>] role = "control"` or `"bus"`. The bus the coordinator runs on is a control bus unless its role says `bus`; a control bus is never eligible, `fleet.expected_buses` may not name one (a config error), and the coordinator never puts the bus label back on it and takes the label off if it finds one. `doctor --depot` fails when the coordinator's bus is eligible. It is a failure when `doctor` runs on the manager and only a warning from a client, because a client cannot see the coordinator's own role settings. Setup writes `role = "control"` for the manager.

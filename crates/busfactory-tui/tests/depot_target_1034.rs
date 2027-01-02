@@ -66,6 +66,8 @@ fn passenger(n: u32, bus: Option<&str>, target: Option<&str>) -> PassengerStatus
         hint: None,
         placement: None,
         estimate: None,
+        estimate_seconds: None,
+        estimate_source: None,
         submitter: None,
         git_repo: Some("spdrman/busfactory".into()),
         queue: None,
