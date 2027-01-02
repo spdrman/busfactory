@@ -7,11 +7,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::config::Persist;
+
 use super::index::Index;
 use super::paths::Paths;
 use super::session::SessionMeta;
 
 const DAY: Duration = Duration::from_secs(86_400);
+pub const LIVE_WINDOW: Duration = Duration::from_secs(3_600);
+pub const MAX_CLEAR_SESSIONS: usize = 10;
+pub const MAX_CLEAR_BYTES: u64 = 8 << 30;
 pub const MODEL_CACHE_TTL: Duration = Duration::from_secs(7 * 86_400);
 
 /// `30d`, `12h` or `2w`.
@@ -32,12 +37,7 @@ pub fn parse_age(text: &str) -> Result<Duration, String> {
 /// their ids. Directories that are not session ids are left alone.
 pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result<Vec<String>> {
     let sessions = paths.state.join("sessions");
-    let index_path = paths.data.join("index.sqlite");
-    let mut index = if index_path.is_file() {
-        Some(Index::open(&index_path)?)
-    } else {
-        None
-    };
+    let mut index = open_index(paths)?;
     let mut removed = Vec::new();
     let entries = match fs::read_dir(&sessions) {
         Ok(e) => Some(e),
@@ -57,14 +57,7 @@ pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result
         if !old || pinned {
             continue;
         }
-        fs::remove_dir_all(entry.path())?;
-        match fs::remove_dir_all(paths.state.join("logs/hooks").join(&name)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        if let Some(i) = &mut index {
-            i.forget(&name)?;
-        }
+        remove_session(paths, &name, &mut index)?;
         removed.push(name);
     }
     expire_model_cache(paths, now)?;
@@ -72,9 +65,59 @@ pub fn prune(paths: &Paths, now: SystemTime, older_than: Duration) -> io::Result
     Ok(removed)
 }
 
+fn open_index(paths: &Paths) -> io::Result<Option<Index>> {
+    let index_path = paths.data.join("index.sqlite");
+    if index_path.is_file() {
+        Index::open(&index_path).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn remove_session(paths: &Paths, name: &str, index: &mut Option<Index>) -> io::Result<()> {
+    fs::remove_dir_all(paths.state.join("sessions").join(name))?;
+    match fs::remove_dir_all(paths.state.join("logs/hooks").join(name)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    if let Some(i) = index {
+        i.forget(name)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
 pub struct Scratch {
     pub removed: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, io::Error)>,
+    pub bytes: u64,
+}
+
+fn newest_write(dir: &Path) -> Option<SystemTime> {
+    let mut newest = fs::metadata(dir).and_then(|m| m.modified()).ok();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        let at = if meta.is_dir() {
+            newest_write(&entry.path())
+        } else {
+            meta.modified().ok()
+        };
+        newest = newest.max(at);
+    }
+    newest
+}
+
+fn tree_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        total = total.saturating_add(if meta.is_dir() {
+            tree_bytes(&entry.path())
+        } else {
+            meta.len()
+        });
+    }
+    total
 }
 
 pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u64>) -> Scratch {
@@ -83,10 +126,7 @@ pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u
     let short = |dir: &Path| free(dir).is_some_and(|f| f < target);
     let real_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
     let real_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
-    let mut out = Scratch {
-        removed: Vec::new(),
-        failed: Vec::new(),
-    };
+    let mut out = Scratch::default();
     let listed = |dir: &Path| -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = fs::read_dir(dir)
             .into_iter()
@@ -120,6 +160,84 @@ pub fn free_scratch(paths: &Paths, target: u64, free: impl Fn(&Path) -> Option<u
         }
     }
     out
+}
+
+pub fn free_sessions(
+    paths: &Paths,
+    now: SystemTime,
+    target: u64,
+    keep: Option<&str>,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Scratch {
+    let sessions = paths.state.join("sessions");
+    let mut out = Scratch::default();
+    let mut index = open_index(paths).unwrap_or_else(|e| {
+        out.failed.push((paths.data.join("index.sqlite"), e));
+        None
+    });
+    let mut candidates: Vec<String> = fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| Some(name.as_str()) != keep)
+        .filter(|name| {
+            ulid::Ulid::from_string(name)
+                .is_ok_and(|u| now.duration_since(u.datetime()).is_ok_and(|age| age > DAY))
+        })
+        .filter(|name| !SessionMeta::read(&sessions.join(name)).is_ok_and(|m| m.pinned))
+        .filter(|name| {
+            !newest_write(&sessions.join(name)).is_some_and(|at| {
+                now.duration_since(at)
+                    .map_or(true, |quiet| quiet < LIVE_WINDOW)
+            })
+        })
+        .collect();
+    candidates.sort();
+    for name in candidates {
+        let before = free(&sessions);
+        if before.is_none_or(|f| f >= target)
+            || out.removed.len() >= MAX_CLEAR_SESSIONS
+            || out.bytes >= MAX_CLEAR_BYTES
+        {
+            break;
+        }
+        let path = sessions.join(&name);
+        let size = tree_bytes(&path);
+        match remove_session(paths, &name, &mut index) {
+            Ok(()) => {
+                out.removed.push(path);
+                out.bytes = out.bytes.saturating_add(size);
+            }
+            Err(e) => out.failed.push((path, e)),
+        }
+        if free(&sessions) <= before {
+            break;
+        }
+    }
+    out
+}
+
+pub struct Freed {
+    pub scratch: Scratch,
+    pub sessions: Scratch,
+}
+
+pub fn free_space(
+    paths: &Paths,
+    persist: &Persist,
+    now: SystemTime,
+    keep: Option<&str>,
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Freed {
+    let scratch = free_scratch(paths, persist.disk_warn_free, &free);
+    let state_short = free(&paths.state).is_some_and(|f| f < persist.disk_clear_free);
+    let sessions = if persist.disk_clear && state_short {
+        free_sessions(paths, now, persist.disk_clear_target, keep, &free)
+    } else {
+        Scratch::default()
+    };
+    Freed { scratch, sessions }
 }
 
 /// `cache/models/<provider>.json` files older than 7 days; `account test` writes them again.
@@ -213,7 +331,23 @@ mod tests {
             "x",
         )
         .unwrap();
+        age_files(&dir, at);
+        fs::File::open(&dir).unwrap().set_modified(at).unwrap();
         id
+    }
+
+    fn age_files(dir: &Path, at: SystemTime) {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                age_files(&path, at);
+            }
+            fs::File::open(&path).unwrap().set_modified(at).unwrap();
+        }
+    }
+
+    fn write_now(p: &Paths, id: &str) {
+        fs::write(p.state.join("sessions").join(id).join("frames.jsonl"), "{}").unwrap();
     }
 
     #[test]
@@ -278,6 +412,224 @@ mod tests {
         prune(&p, now + Duration::from_secs(8 * 86_400), DAY).unwrap();
         assert!(!p.cache.join("models/anthropic.json").exists());
         assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
+    }
+
+    fn session_count(p: &Paths) -> u64 {
+        fs::read_dir(p.state.join("sessions")).map_or(0, |d| d.count()) as u64
+    }
+
+    fn per_session_room(p: &Paths) -> impl Fn(&Path) -> Option<u64> + '_ {
+        move |_| Some(100 * (6 - session_count(p)))
+    }
+
+    #[test]
+    fn sessions_go_oldest_first_until_the_target_is_met_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let newest = make(&p, 2, false, now);
+        let oldest = make(&p, 9, false, now);
+        let middle = make(&p, 5, false, now);
+        let out = free_sessions(&p, now, 500, None, per_session_room(&p));
+        assert_eq!(
+            out.removed,
+            vec![
+                p.state.join("sessions").join(&oldest),
+                p.state.join("sessions").join(&middle)
+            ]
+        );
+        assert!(p.state.join("sessions").join(&newest).is_dir());
+        assert!(out.failed.is_empty());
+    }
+
+    #[test]
+    fn pinned_young_and_resumed_sessions_stay_even_when_the_target_cannot_be_met_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let pinned = make(&p, 90, true, now);
+        let young = make(&p, 0, false, now);
+        let resumed = make(&p, 40, false, now);
+        let old = make(&p, 41, false, now);
+        let out = free_sessions(&p, now, u64::MAX, Some(resumed.as_str()), |_| Some(1));
+        assert_eq!(out.removed, vec![p.state.join("sessions").join(&old)]);
+        for kept in [&pinned, &young, &resumed] {
+            assert!(p.state.join("sessions").join(kept).is_dir(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_removed_session_takes_its_hook_logs_and_index_row_with_it_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let old = make(&p, 9, false, now);
+        let kept = make(&p, 0, false, now);
+        let mut idx = Index::open(&p.data.join("index.sqlite")).unwrap();
+        idx.rebuild(&p.state.join("sessions")).unwrap();
+        free_sessions(&p, now, u64::MAX, None, |_| Some(1));
+        assert!(!p.state.join("logs/hooks").join(&old).exists());
+        assert!(p.state.join("logs/hooks").join(&kept).is_dir());
+        let ids: Vec<_> = idx
+            .list()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, vec![kept]);
+    }
+
+    #[test]
+    fn sessions_stay_when_there_is_room_or_the_room_cannot_be_read_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        make(&p, 9, false, now);
+        assert!(free_sessions(&p, now, 100, None, |_| Some(900))
+            .removed
+            .is_empty());
+        assert!(free_sessions(&p, now, u64::MAX, None, |_| None)
+            .removed
+            .is_empty());
+        assert_eq!(session_count(&p), 1);
+    }
+
+    #[test]
+    fn only_the_hard_floor_brings_sessions_into_it_and_the_switch_turns_it_off_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        make(&p, 9, false, now);
+        let mut persist = crate::config::Persist {
+            disk_warn_free: 500,
+            disk_clear_free: 200,
+            disk_clear_target: 300,
+            ..crate::config::Persist::default()
+        };
+        let above_hard_floor = free_space(&p, &persist, now, None, |_| Some(250));
+        assert!(above_hard_floor.sessions.removed.is_empty());
+        assert_eq!(session_count(&p), 1);
+
+        persist.disk_clear = false;
+        let switched_off = free_space(&p, &persist, now, None, |_| Some(10));
+        assert!(switched_off.sessions.removed.is_empty());
+        assert_eq!(session_count(&p), 1);
+
+        persist.disk_clear = true;
+        let below = free_space(&p, &persist, now, None, |_| Some(10));
+        assert_eq!(below.sessions.removed.len(), 1);
+        assert_eq!(session_count(&p), 0);
+    }
+
+    #[test]
+    fn a_session_over_a_day_old_that_is_still_being_written_stays_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let live = make(&p, 9, false, now);
+        let idle = make(&p, 8, false, now);
+        write_now(&p, &live);
+        let out = free_sessions(&p, now, u64::MAX, None, per_session_room(&p));
+        assert_eq!(out.removed, vec![p.state.join("sessions").join(&idle)]);
+        assert!(p.state.join("sessions").join(&live).is_dir());
+    }
+
+    #[test]
+    fn a_session_written_to_inside_a_subfolder_is_live_too_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let live = make(&p, 9, false, now);
+        fs::write(
+            p.state.join("sessions").join(&live).join("runs/r1.jsonl"),
+            "{}",
+        )
+        .unwrap();
+        let out = free_sessions(&p, now, u64::MAX, None, |_| Some(1));
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn a_session_that_went_quiet_long_ago_is_no_longer_live_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let quiet = make(&p, 9, false, now);
+        write_now(&p, &quiet);
+        let later = now + LIVE_WINDOW + Duration::from_secs(60);
+        let out = free_sessions(&p, later, u64::MAX, None, |_| Some(1));
+        assert_eq!(out.removed, vec![p.state.join("sessions").join(&quiet)]);
+    }
+
+    #[test]
+    fn one_run_removes_at_most_the_session_cap_when_free_space_never_rises_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        for age in 2..(2 + 3 * MAX_CLEAR_SESSIONS as u64) {
+            make(&p, age, false, now);
+        }
+        let growing = std::cell::Cell::new(0u64);
+        let out = free_sessions(&p, now, u64::MAX, None, |_| {
+            growing.set(growing.get() + 1);
+            Some(growing.get())
+        });
+        assert_eq!(out.removed.len(), MAX_CLEAR_SESSIONS);
+        assert_eq!(session_count(&p), 2 * MAX_CLEAR_SESSIONS as u64);
+    }
+
+    #[test]
+    fn removal_stops_when_a_deletion_does_not_raise_the_free_space_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        for age in 2..12 {
+            make(&p, age, false, now);
+        }
+        let out = free_sessions(&p, now, u64::MAX, None, |_| Some(1_000));
+        assert_eq!(out.removed.len(), 1);
+        assert_eq!(session_count(&p), 9);
+    }
+
+    #[test]
+    fn removal_stops_once_the_byte_cap_is_reached_and_the_bytes_are_counted_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let big = MAX_CLEAR_BYTES / 2 + 1;
+        let mut ids = Vec::new();
+        for age in [9, 8, 7] {
+            let id = make(&p, age, false, now);
+            let file =
+                fs::File::create(p.state.join("sessions").join(&id).join("big.bin")).unwrap();
+            file.set_len(big).unwrap();
+            let at = now - Duration::from_secs(age * 86_400);
+            file.set_modified(at).unwrap();
+            let dir = p.state.join("sessions").join(&id);
+            age_files(&dir, at);
+            fs::File::open(&dir).unwrap().set_modified(at).unwrap();
+            ids.push(id);
+        }
+        let out = free_sessions(&p, now, u64::MAX, None, per_session_room(&p));
+        assert_eq!(out.removed.len(), 2);
+        assert!(out.bytes >= 2 * big && out.bytes < 3 * big, "{}", out.bytes);
+        assert!(p.state.join("sessions").join(&ids[2]).is_dir());
+    }
+
+    #[test]
+    fn every_removed_session_is_named_with_its_size_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let id = make(&p, 9, false, now);
+        let dir = p.state.join("sessions").join(&id);
+        fs::write(dir.join("blob"), vec![0u8; 5_000]).unwrap();
+        let at = now - Duration::from_secs(9 * 86_400);
+        age_files(&dir, at);
+        fs::File::open(&dir).unwrap().set_modified(at).unwrap();
+        let out = free_sessions(&p, now, u64::MAX, None, |_| Some(1));
+        assert_eq!(out.removed, vec![p.state.join("sessions").join(&id)]);
+        assert!(out.bytes >= 5_000, "{}", out.bytes);
     }
 
     fn remaining(p: &Paths) -> u64 {

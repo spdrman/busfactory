@@ -20,7 +20,7 @@ use busfactory_core::permission::bypass_allowed;
 use busfactory_core::persist::fs::{create_private_dir, free_bytes, human_bytes};
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
-use busfactory_core::persist::retention::{free_scratch, prune_if_due};
+use busfactory_core::persist::retention::{free_space, prune_if_due};
 use busfactory_core::persist::session::{check_current, read_runs, SessionMeta, SessionWriter};
 use busfactory_core::route::host::{Grants, RouteSchedule};
 use busfactory_core::{
@@ -368,18 +368,52 @@ impl Step for OpenSession {
         if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
             eprintln!("busfactory: warning: pruning old sessions: {e}");
         }
-        let floor = cfg.persist.disk_warn_free;
+        let floor = if cfg.persist.disk_clear {
+            cfg.persist.disk_warn_free.max(cfg.persist.disk_clear_free)
+        } else {
+            cfg.persist.disk_warn_free
+        };
         let short: Vec<&std::path::PathBuf> = [&paths.data, &paths.state, &paths.cache]
             .into_iter()
             .filter(|p| free_bytes(p).is_some_and(|f| f < floor))
             .collect();
         if !short.is_empty() {
-            let out = free_scratch(paths, floor, free_bytes);
-            let mut said = match out.removed.len() {
+            let keep = ctx
+                .run
+                .session_dir
+                .as_ref()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned());
+            let out = free_space(
+                paths,
+                &cfg.persist,
+                SystemTime::now(),
+                keep.as_deref(),
+                free_bytes,
+            );
+            let mut said = match out.scratch.removed.len() + out.sessions.removed.len() {
                 0 => "nothing of its own to remove".to_owned(),
-                n => format!("removed {n} cache and log entries"),
+                _ => format!(
+                    "removed {} cache and log entries",
+                    out.scratch.removed.len()
+                ),
             };
-            for (path, e) in &out.failed {
+            if !out.sessions.removed.is_empty() {
+                said.push_str(&format!(
+                    ", removed {} old sessions, oldest first, {} freed (pinned ones, the last day and any session written to in the last hour are never removed; at most {} per start): {}",
+                    out.sessions.removed.len(),
+                    human_bytes(out.sessions.bytes),
+                    busfactory_core::persist::retention::MAX_CLEAR_SESSIONS,
+                    out.sessions
+                        .removed
+                        .iter()
+                        .filter_map(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            for (path, e) in out.scratch.failed.iter().chain(&out.sessions.failed) {
                 said.push_str(&format!(", could not remove {}: {e}", path.display()));
             }
             let folders: Vec<String> = short

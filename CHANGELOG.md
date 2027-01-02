@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed
+
+* A nearly full disk no longer stops a session from starting (#915). Under `persist.disk_clear_free` (2 GiB) busfactory removes its own old sessions, oldest first, until `persist.disk_clear_target` (4 GiB) is free, after the cache and hook logs it already cleared; pinned sessions, the session being resumed, anything started in the last day and any session written to in the last hour (so one running in another busfactory) are never removed, one start removes at most 10 sessions and 8 GiB and stops as soon as a removal does not raise the free space, each removed session is named with the bytes freed, and `persist.disk_clear = false` turns it off. A write that fails in a frame file (commit log, messages) now names the file or the folder and the free space instead of a bare OS error.
+
 ### Changed (depot)
 
 * `depot status` prints one line with the coordinator's version next to this client's and says when they differ, the queue reply (and the MCP `depot_queue` tool) carries `coordinator_version`, and `doctor --depot` gets a `client-version` check that warns when the two builds differ or the coordinator is too old to report one (#1041). The field is optional on the wire, so older clients and coordinators keep working.

@@ -481,6 +481,9 @@ pub struct Persist {
     pub session_retention_days: u32,
     pub log_files_kept: u32,
     pub disk_warn_free: u64,
+    pub disk_clear: bool,
+    pub disk_clear_free: u64,
+    pub disk_clear_target: u64,
     /// Thinking blocks go to transcripts only when this is on (09 section 4).
     pub store_thinking: bool,
 }
@@ -494,6 +497,9 @@ impl Default for Persist {
             session_retention_days: 30,
             log_files_kept: 7,
             disk_warn_free: 5 << 30,
+            disk_clear: true,
+            disk_clear_free: 2 << 30,
+            disk_clear_target: 4 << 30,
             store_thinking: false,
         }
     }
@@ -866,6 +872,16 @@ mod tests {
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c, Config::default());
         assert!(c.problems().is_empty());
+    }
+
+    #[test]
+    fn the_disk_keys_default_to_a_2_gib_floor_with_a_4_gib_target_and_clearing_on_915() {
+        let persist = Config::default().persist;
+        assert!(persist.disk_clear);
+        assert_eq!(persist.disk_clear_free, 2 << 30);
+        assert_eq!(persist.disk_clear_target, 4 << 30);
+        let off: Config = toml::from_str("[persist]\ndisk_clear = false\n").unwrap();
+        assert!(!off.persist.disk_clear);
     }
 
     #[test]

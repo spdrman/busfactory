@@ -213,6 +213,9 @@ commit_history_cap = 4096
 session_retention_days = 30
 log_files_kept = 7
 disk_warn_free = 5368709120
+disk_clear = true
+disk_clear_free = 2147483648
+disk_clear_target = 4294967296
 
 [ui]
 theme = "recording"
