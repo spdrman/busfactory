@@ -2371,6 +2371,84 @@ mod tests {
         assert!(!detail.contains("queue default"), "{detail}");
     }
 
+    fn load_in(state: busfactory_depot_core::stats::State) -> busfactory_depot_core::stats::Load {
+        busfactory_depot_core::stats::Load {
+            state,
+            clear_ms: Some(1_800_000),
+            queued: 6,
+            ..Default::default()
+        }
+    }
+
+    fn with_queue_loads(
+        bench: busfactory_depot_core::stats::State,
+    ) -> busfactory_depot_core::api::QueueResponse {
+        use busfactory_depot_core::stats::State;
+        let mut queue = queue_with(None, None);
+        queue.queued = 8;
+        queue.startable_within_timeout = 1;
+        queue.queue_timeout_seconds = 1800;
+        queue.queues = vec![block_with("default", 2, 50), block_with("bench", 6, 50)];
+        let mut fleet = load_in(bench);
+        fleet.queues.insert("default".into(), load_in(State::Ok));
+        fleet.queues.insert("bench".into(), load_in(bench));
+        queue.load = Some(fleet);
+        queue
+    }
+
+    #[test]
+    fn doctor_warns_for_an_overloaded_queue_by_name_and_not_for_a_held_one_994() {
+        use busfactory_depot_core::stats::State;
+        let found = queue_checks(&with_queue_loads(State::Overloaded));
+        let warns: Vec<&Check> = found
+            .iter()
+            .filter(|c| c.id == "queue" && c.verdict == Verdict::Warn)
+            .collect();
+        assert_eq!(warns.len(), 1, "{found:?}");
+        assert!(
+            warns[0].detail.contains("queue bench"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            warns[0].detail.contains("overloaded"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            !warns[0].detail.contains("queue default"),
+            "{}",
+            warns[0].detail
+        );
+
+        let found = queue_checks(&with_queue_loads(State::Held));
+        assert!(
+            found.iter().all(|c| c.verdict != Verdict::Warn),
+            "{found:?}"
+        );
+        let held = found
+            .iter()
+            .find(|c| c.detail.contains("queue bench") && c.detail.contains("held"))
+            .expect("a line of its own for the held queue");
+        assert!(held.verdict == Verdict::Ok);
+    }
+
+    #[test]
+    fn the_can_start_about_sentence_stays_only_for_a_coordinator_with_no_load_994() {
+        use busfactory_depot_core::stats::State;
+        let mut queue = with_queue_loads(State::Ok);
+        queue.queues.truncate(1);
+        queue.startable_within_timeout = 1;
+        let sentence = |queue: &busfactory_depot_core::api::QueueResponse| {
+            queue_checks(queue)
+                .iter()
+                .any(|c| c.detail.contains("can start about"))
+        };
+        assert!(!sentence(&queue));
+        queue.load = None;
+        assert!(sentence(&queue));
+    }
+
     #[test]
     fn one_queue_keeps_the_fleet_check_and_its_sentence_974() {
         let mut queue = queue_with(None, None);

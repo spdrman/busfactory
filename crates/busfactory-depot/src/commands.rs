@@ -984,6 +984,10 @@ fn standing_label(standing: Standing, lent_by: Option<&str>) -> String {
     }
 }
 
+pub fn series_lines(_reply: &busfactory_depot_core::api::SeriesResponse) -> Vec<String> {
+    Vec::new()
+}
+
 pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
