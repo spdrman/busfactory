@@ -2357,6 +2357,41 @@ pub fn mouse_switch(from: MouseMode, to: MouseMode) -> String {
     s
 }
 
+pub struct MouseState {
+    enabled: bool,
+    supported: bool,
+    mode: MouseMode,
+}
+
+impl MouseState {
+    pub fn new(enabled: bool, term: Option<&str>) -> Self {
+        Self {
+            enabled,
+            supported: mouse_supported(term),
+            mode: MouseMode::Off,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled && self.supported
+    }
+
+    pub fn toggle(&mut self) {
+        self.enabled = !self.enabled;
+    }
+
+    pub fn sync(&mut self, hoverable: bool) -> String {
+        let want = mouse_mode(self.enabled, self.supported, hoverable);
+        let out = mouse_switch(self.mode, want);
+        self.mode = want;
+        out
+    }
+
+    pub fn forget(&mut self) {
+        self.mode = MouseMode::Off;
+    }
+}
+
 /// A linux console and a dumb terminal have no mouse reporting to ask for.
 pub fn mouse_supported(term: Option<&str>) -> bool {
     !matches!(term, Some("dumb" | "linux" | ""))

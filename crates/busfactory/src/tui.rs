@@ -94,6 +94,7 @@ pub fn options(
             p
         },
         mouse: cfg.ui.mouse && !global.no_mouse,
+        version: crate::doctor::build_label(),
         term: env.term.clone(),
         layout_file: Some(paths.state.join("ui.toml")),
         log_rows: cfg.ui.log_rows,
@@ -685,6 +686,22 @@ mod tests {
 
     fn build(args: &[&str], cfg: &Config, env: &Env) -> (Options, Vec<String>) {
         options(&global(args), cfg, &paths(), None, "", env)
+    }
+
+    #[test]
+    fn the_options_carry_the_build_label_for_the_header() {
+        let env = Env::default();
+        let cfg = Config::default();
+        let tag = env!("BUSFACTORY_BUILD_TAG");
+        let want = match tag {
+            "" => format!(
+                "{} {}",
+                env!("CARGO_PKG_VERSION"),
+                &env!("BUSFACTORY_BUILD_COMMIT")[..8.min(env!("BUSFACTORY_BUILD_COMMIT").len())]
+            ),
+            _ => tag.trim_start_matches('v').to_owned(),
+        };
+        assert_eq!(build(&[], &cfg, &env).0.version, want);
     }
 
     #[test]

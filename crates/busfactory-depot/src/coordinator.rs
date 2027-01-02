@@ -3365,6 +3365,7 @@ impl Coordinator {
             drive_life: self.drive_life(&buses),
             seats,
             buses,
+            coordinator_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
             backend_error,

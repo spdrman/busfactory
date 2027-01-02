@@ -48,6 +48,7 @@ pub struct Options {
     pub prompt: Prompt,
     /// `[ui] mouse` and `--no-mouse`.
     pub mouse: bool,
+    pub version: String,
     /// `$TERM`, to turn the mouse off where the terminal cannot report it.
     pub term: Option<String>,
     /// `state/ui.toml`, where dragged sizes are kept.
@@ -677,8 +678,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut input = Input::default();
     input.oauth_providers = std::mem::take(&mut opts.oauth_providers);
     let mut ctrl_c = CtrlC::default();
-    let supported = input::mouse_supported(opts.term.as_deref());
-    let mut mode = MouseMode::Off;
+    let mut mouse = input::MouseState::new(opts.mouse, opts.term.as_deref());
+    ui.depot.set_mouse(mouse.enabled());
+    ui.version = std::mem::take(&mut opts.version);
     let mut runs = opts.msgs.take();
     let baseline_file = crate::telemetry_screen::baseline_file();
     if let Some(text) = baseline_file
@@ -889,7 +891,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 }
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 done = terminal_events(
-                    batch, &mut app, &mut ui, &mut input, &mut ctrl_c, opts.mouse, Instant::now(), &mut step,
+                    batch, &mut app, &mut ui, &mut input, &mut ctrl_c, mouse.enabled(), Instant::now(), &mut step,
                 )?;
             }
             () = tip_timer => {}
@@ -927,7 +929,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 if let Err(e) = edit_file(&mut session, &path) {
                     input.note = format!("could not run the editor: {e}");
                 }
-                mode = MouseMode::Off;
+                mouse.forget();
             }
         }
         // A finished run's transcript that is open streams back from disk, a chunk at a time.
@@ -959,6 +961,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             telemetry.send(effect);
         }
         ui.depot.tick(crate::depot::now_ms());
+        if done.depot.contains(&crate::depot::Effect::ToggleMouse) {
+            mouse.toggle();
+            ui.depot.set_mouse(mouse.enabled());
+            done.depot
+                .retain(|e| *e != crate::depot::Effect::ToggleMouse);
+        }
         if let Some(link) = &depot {
             link.set_open(Context::read(&app.graph).keys() == Ctx::Depot);
             for effect in done.depot.drain(..) {
@@ -985,12 +993,11 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         ticker.set_animating(animating || blinking);
         ui.draw(&mut session.term, &app.graph)?;
         // Move events are only asked for while something on this frame reacts to hover.
-        let want = input::mouse_mode(opts.mouse, supported, ui.drawn.hits.hoverable());
-        if want != mode {
+        let switch = mouse.sync(ui.drawn.hits.hoverable());
+        if !switch.is_empty() {
             let mut out = io::stdout();
-            out.write_all(input::mouse_switch(mode, want).as_bytes())?;
+            out.write_all(switch.as_bytes())?;
             out.flush()?;
-            mode = want;
         }
         if done.layout_done {
             if let Some(file) = &opts.layout_file {

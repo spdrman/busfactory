@@ -19,6 +19,6 @@
   │ 00000005 created 1h ago, started -, finis… │
   │ reason: no bus has 2 cpu free              │
   │ bars are declared seat reservations, not … │
-  │ Enter  Tab  s  f  /  r  ? keys  Esc        │
+  │ Enter  Tab  s  f  /  r  m  ? keys  Esc     │
   └────────────────────────────────────────────┘
 

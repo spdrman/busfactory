@@ -43,6 +43,21 @@ pub fn build_id() -> String {
     }
 }
 
+pub fn build_label() -> String {
+    let (tag, commit) = (
+        env!("BUSFACTORY_BUILD_TAG"),
+        env!("BUSFACTORY_BUILD_COMMIT"),
+    );
+    match tag {
+        "" => format!(
+            "{} {}",
+            env!("CARGO_PKG_VERSION"),
+            &commit[..8.min(commit.len())]
+        ),
+        _ => tag.trim_start_matches('v').to_owned(),
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn signature_check(exe: &Path, verdict: Result<(), String>) -> Check {
     let path = exe.display();
