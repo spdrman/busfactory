@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::{BusesResponse, ListQuery, MAX_LIST_LIMIT};
+use busfactory_depot_core::api::{BusesResponse, ListQuery};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::resources::{format_cpu, format_memory};
 use busfactory_depot_core::{
@@ -1459,28 +1459,14 @@ impl Link {
     }
 }
 
-/// One look at the fleet.
 pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
-    fetch_with(client, None).await
-}
-
-async fn fetch_with(
-    client: &dyn DepotClient,
-    cached: Option<&BusesResponse>,
-) -> Result<DepotView, DepotError> {
+    const ROWS: u32 = 100;
     let query = ListQuery {
-        limit: Some(MAX_LIST_LIMIT),
+        limit: Some(ROWS),
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
-    let buses = match cached {
-        Some(last) if !page.buses.is_empty() => BusesResponse {
-            buses: page.buses.clone(),
-            observed_at_ms: page.observed_at_ms,
-            ..last.clone()
-        },
-        _ => client.buses().await?,
-    };
+    let buses = client.buses().await?;
     Ok(DepotView {
         passengers: page.passengers,
         more: page.next_cursor.is_some(),
@@ -1489,7 +1475,6 @@ async fn fetch_with(
     })
 }
 
-/// Where the watched passenger's output has been read to.
 struct Watched {
     passenger: TicketId,
     generation: u32,
@@ -1498,10 +1483,7 @@ struct Watched {
     parcels_of: Option<(TripId, PassengerState)>,
 }
 
-/// One look at the watched passenger: its status, what its output added, its parcels. The place in
-/// the output only moves when the look is handed back, so a failed call loses nothing.
 async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView, DepotError> {
-    /// Pages read in one look; a faster passenger is caught up on over the next ones.
     const PAGES: usize = 16;
     let status = client.status(w.passenger).await?;
     let restarted = w.trip.is_some_and(|a| a != status.trip.id);
@@ -1544,7 +1526,6 @@ async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView
     })
 }
 
-/// Does what a key asked; a cancel or a retry answers with what came of it.
 async fn act(
     client: &dyn DepotClient,
     effect: Effect,
@@ -1575,7 +1556,6 @@ async fn act(
     }
 }
 
-/// Starts the I/O task, closed. Call it inside a tokio runtime.
 pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
     let (updates_tx, updates) = mpsc::channel(64);
     let registrations = updates_tx.clone();
@@ -1584,32 +1564,33 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
     let (open, mut open_rx) = watch::channel(false);
     tokio::spawn(async move {
         let mut watched = None;
-        let mut buses: Option<BusesResponse> = None;
         let mut last_fleet = None;
         let mut last_look = None;
-        let (mut passes, mut quiet) = (0u32, 0u32);
+        let mut quiet = 0u32;
         loop {
-            // What was asked for happens even if the screen closed right after.
             let mut said = Vec::new();
             while let Ok(effect) = requests_rx.try_recv() {
                 said.extend(act(&*client, effect, &mut watched).await);
             }
             let is_open = *open_rx.borrow_and_update();
             if is_open {
-                let cached = buses.as_ref().filter(|_| passes % 5 != 0);
-                let fleet = fetch_with(&*client, cached).await;
-                passes = passes.wrapping_add(1);
+                let fleet = fetch(&*client).await;
                 let mut changed = true;
                 if let Ok(view) = &fleet {
-                    buses = Some(view.buses.clone());
                     let seen = (
                         view.passengers.clone(),
+                        view.buses.backend_healthy,
                         view.buses
                             .buses
                             .iter()
-                            .map(|bus| BusInfo {
-                                observed_at_ms: 0,
-                                ..bus.clone()
+                            .map(|bus| {
+                                (
+                                    bus.id.clone(),
+                                    bus.availability,
+                                    bus.eligible,
+                                    bus.reserved,
+                                    bus.lent_to.clone(),
+                                )
                             })
                             .collect::<Vec<_>>(),
                     );
