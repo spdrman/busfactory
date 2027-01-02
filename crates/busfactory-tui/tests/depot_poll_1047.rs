@@ -176,3 +176,55 @@ async fn the_parcels_of_a_watched_passenger_are_read_once_per_state_not_every_pa
     passes_in(&mut link, Duration::from_secs(30)).await;
     assert_eq!(client.calls("parcels"), 2, "a new state reads them again");
 }
+
+fn finished(client: &FakeClient, id: TicketId) {
+    running(client, id);
+    client
+        .set_state(id, PassengerState::Collecting, None)
+        .unwrap();
+    client
+        .set_state(id, PassengerState::Succeeded, None)
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_running_passenger_older_than_the_page_still_shows_1047() {
+    let (client, ids) = fleet_of(151).await;
+    running(&client, ids[0]);
+    for id in &ids[1..] {
+        finished(&client, *id);
+    }
+    let mut link = spawn(client.clone(), Duration::from_secs(2));
+    link.set_open(true);
+    let Some(Update::Fleet(Ok(view))) = next_fleet(&mut link, Duration::from_secs(60)).await else {
+        panic!("no look");
+    };
+    let unfinished: Vec<_> = view
+        .passengers
+        .iter()
+        .filter(|p| !p.state.is_settled())
+        .collect();
+    assert_eq!(
+        unfinished.len(),
+        1,
+        "the running passenger is on the screen"
+    );
+    assert_eq!(unfinished[0].id, ids[0]);
+    assert!(view.more);
+    assert!(
+        client.calls("rows") <= 100 + 1,
+        "{} rows in one look",
+        client.calls("rows")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fleet_inside_one_page_asks_for_one_list_per_look_1047() {
+    let (client, _) = fleet_of(30).await;
+    let mut link = spawn(client.clone(), Duration::from_secs(2));
+    link.set_open(true);
+    assert!(next_fleet(&mut link, Duration::from_secs(60))
+        .await
+        .is_some());
+    assert_eq!(client.calls("list"), 1);
+}
