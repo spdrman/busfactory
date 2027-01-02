@@ -63,7 +63,7 @@ const TOOLS: [(&str, bool, bool, &str); 12] = [
     ("depot_cancel", false, true, "Ask for a passenger to stop. It is cancel_requested until the stop is confirmed."),
     ("depot_retry", false, false, "A new trip of a settled passenger. When the previous outcome is unknown the command may already have had effects, so acknowledge_unknown has to be true."),
     ("depot_buses", true, false, "The fleet's buses: capacity, declared seat reservations (not measured use), availability and when they were seen."),
-    ("depot_queue", true, false, "The queue: how many passengers wait and run, the oldest wait per profile, why the head of the queue waits, the fleet's limits, and a warning when more passengers wait than the fleet can start before the queue timeout."),
+    ("depot_queue", true, false, "The queue: how many passengers wait and run, the oldest wait per profile, why the head of the queue waits, the fleet's limits, and a warning when more passengers wait than the fleet can start before the queue timeout. The reply carries load when the coordinator sends it: read load.state (ok, busy, overloaded or held) before launching more, and launch more only when it is ok."),
     ("depot_cache_list", true, false, "The saved build caches: per cache key its pull request, state, generation, buses and sizes, plus leftovers and buses over budget (operators only)."),
     ("depot_parcels", true, false, "The files a passenger saved: ids, names, sizes and sha256."),
     ("depot_fetch_parcel", false, false, "Save one parcel into a new file inside the workspace roots and check its sha256."),

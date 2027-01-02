@@ -588,9 +588,31 @@ fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check>
     }
     let mut rest = queue.clone();
     rest.slow_passes = None;
+    if let Some(load) = &queue.load {
+        let named: Vec<(&str, &busfactory_depot_core::stats::Load)> = if load.queues.is_empty() {
+            vec![("the fleet", load)]
+        } else {
+            load.queues
+                .iter()
+                .map(|(name, load)| (name.as_str(), load))
+                .collect()
+        };
+        for (name, load) in named {
+            let said = format!("queue {name}: {}", load.render().replace('\n', "; "));
+            match load.state {
+                busfactory_depot_core::stats::State::Overloaded => {
+                    found.push(check("queue", Verdict::Warn, said));
+                }
+                busfactory_depot_core::stats::State::Held => {
+                    found.push(check("queue held", Verdict::Ok, said));
+                }
+                _ => {}
+            }
+        }
+    }
     if queue.queues.len() > 1 {
         rest.startable_within_timeout = u32::MAX;
-        for block in &queue.queues {
+        for block in queue.queues.iter().filter(|_| queue.load.is_none()) {
             let queued: u32 = block.profiles.iter().map(|p| p.queued).sum();
             if queued > block.startable_within_timeout {
                 found.push(check(
