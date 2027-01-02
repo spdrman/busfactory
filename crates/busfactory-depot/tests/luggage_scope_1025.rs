@@ -213,3 +213,57 @@ async fn a_principal_does_not_get_the_luggage_by_sending_only_some_of_the_files_
         answer.missing
     );
 }
+
+#[tokio::test]
+async fn a_second_principal_staging_the_same_tree_is_not_told_it_was_already_there_1025() {
+    let rig = two_principals().await;
+    let (manifest, archive) = packed(&rig, "one");
+    client_for(&rig, TOKEN_A)
+        .stage(&manifest, &archive)
+        .await
+        .unwrap();
+
+    let staged = client_for(&rig, TOKEN_B)
+        .stage(&manifest, &archive)
+        .await
+        .unwrap();
+
+    assert!(
+        !staged.already_present,
+        "B was told A had already staged this exact tree"
+    );
+    let again = client_for(&rig, TOKEN_B)
+        .stage(&manifest, &archive)
+        .await
+        .unwrap();
+    assert!(again.already_present);
+}
+
+#[tokio::test]
+async fn a_whole_upload_of_the_same_tree_by_a_second_principal_is_not_told_it_was_already_there_1025(
+) {
+    let rig = two_principals().await;
+    let (manifest, archive) = packed(&rig, "one");
+    client_for(&rig, TOKEN_A)
+        .stage(&manifest, &archive)
+        .await
+        .unwrap();
+    let json = serde_json::to_vec(&manifest).unwrap();
+    let mut body = (json.len() as u64).to_be_bytes().to_vec();
+    body.extend(json);
+    body.extend(std::fs::read(&archive).unwrap());
+
+    let answer = rig
+        .http
+        .put(format!("{}/v1/luggage/{}", rig.url, manifest.digest()))
+        .bearer_auth(TOKEN_B)
+        .header("depot-protocol", "3")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(answer.status(), 200);
+    let said: serde_json::Value = serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap();
+    assert_eq!(said["already_present"], false, "{said}");
+}
