@@ -86,6 +86,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_frame_file_that_cannot_be_opened_names_its_path_915() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing/x.jsonl.zst");
+        let said = FrameWriter::open(&path, Instant::now())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(said.contains(path.to_str().unwrap()), "{said}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_while_flushing_says_so_and_names_the_folder_915() {
+        let t0 = Instant::now();
+        let mut w = FrameWriter::open(Path::new("/dev/full"), t0).unwrap();
+        w.append("{\"i\":0}", t0).unwrap();
+        let said = w.flush(t0).unwrap_err().to_string();
+        assert!(
+            said.contains("no space left on the disk holding /dev"),
+            "{said}"
+        );
+        assert!(!said.contains("os error"), "{said}");
+    }
+
+    #[test]
     fn lines_flush_every_100_or_after_2_seconds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.jsonl.zst");

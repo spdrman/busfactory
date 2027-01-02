@@ -869,6 +869,16 @@ mod tests {
     }
 
     #[test]
+    fn the_disk_keys_default_to_a_2_gib_floor_with_a_4_gib_target_and_clearing_on_915() {
+        let persist = Config::default().persist;
+        assert!(persist.disk_clear);
+        assert_eq!(persist.disk_clear_free, 2 << 30);
+        assert_eq!(persist.disk_clear_target, 4 << 30);
+        let off: Config = toml::from_str("[persist]\ndisk_clear = false\n").unwrap();
+        assert!(!off.persist.disk_clear);
+    }
+
+    #[test]
     fn the_defaults_are_the_ones_in_the_spec() {
         let c = Config::default();
         assert_eq!(c.limits.max_turns, 50);

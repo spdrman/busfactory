@@ -280,6 +280,113 @@ mod tests {
         assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
     }
 
+    fn session_count(p: &Paths) -> u64 {
+        fs::read_dir(p.state.join("sessions")).map_or(0, |d| d.count()) as u64
+    }
+
+    fn per_session_room(p: &Paths) -> impl Fn(&Path) -> Option<u64> + '_ {
+        move |_| Some(100 * (6 - session_count(p)))
+    }
+
+    #[test]
+    fn sessions_go_oldest_first_until_the_target_is_met_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let newest = make(&p, 2, false, now);
+        let oldest = make(&p, 9, false, now);
+        let middle = make(&p, 5, false, now);
+        let out = free_sessions(&p, now, 500, None, per_session_room(&p));
+        assert_eq!(
+            out.removed,
+            vec![
+                p.state.join("sessions").join(&oldest),
+                p.state.join("sessions").join(&middle)
+            ]
+        );
+        assert!(p.state.join("sessions").join(&newest).is_dir());
+        assert!(out.failed.is_empty());
+    }
+
+    #[test]
+    fn pinned_young_and_resumed_sessions_stay_even_when_the_target_cannot_be_met_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let pinned = make(&p, 90, true, now);
+        let young = make(&p, 0, false, now);
+        let resumed = make(&p, 40, false, now);
+        let old = make(&p, 41, false, now);
+        let out = free_sessions(&p, now, u64::MAX, Some(&resumed), |_| Some(1));
+        assert_eq!(out.removed, vec![p.state.join("sessions").join(&old)]);
+        for kept in [&pinned, &young, &resumed] {
+            assert!(p.state.join("sessions").join(kept).is_dir(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_removed_session_takes_its_hook_logs_and_index_row_with_it_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        let old = make(&p, 9, false, now);
+        let kept = make(&p, 2, false, now);
+        let mut idx = Index::open(&p.data.join("index.sqlite")).unwrap();
+        idx.rebuild(&p.state.join("sessions")).unwrap();
+        free_sessions(&p, now, u64::MAX, None, |_| Some(1));
+        assert!(!p.state.join("logs/hooks").join(&old).exists());
+        assert!(p.state.join("logs/hooks").join(&kept).is_dir());
+        let ids: Vec<_> = idx
+            .list()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, vec![kept]);
+    }
+
+    #[test]
+    fn sessions_stay_when_there_is_room_or_the_room_cannot_be_read_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        make(&p, 9, false, now);
+        assert!(free_sessions(&p, now, 100, None, |_| Some(900))
+            .removed
+            .is_empty());
+        assert!(free_sessions(&p, now, u64::MAX, None, |_| None)
+            .removed
+            .is_empty());
+        assert_eq!(session_count(&p), 1);
+    }
+
+    #[test]
+    fn only_the_hard_floor_brings_sessions_into_it_and_the_switch_turns_it_off_915() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let now = SystemTime::now();
+        make(&p, 9, false, now);
+        let mut persist = crate::config::Persist {
+            disk_warn_free: 500,
+            disk_clear_free: 200,
+            disk_clear_target: 300,
+            ..crate::config::Persist::default()
+        };
+        let above_hard_floor = free_space(&p, &persist, now, None, |_| Some(250));
+        assert!(above_hard_floor.sessions.removed.is_empty());
+        assert_eq!(session_count(&p), 1);
+
+        persist.disk_clear = false;
+        let switched_off = free_space(&p, &persist, now, None, |_| Some(10));
+        assert!(switched_off.sessions.removed.is_empty());
+        assert_eq!(session_count(&p), 1);
+
+        persist.disk_clear = true;
+        let below = free_space(&p, &persist, now, None, |_| Some(10));
+        assert_eq!(below.sessions.removed.len(), 1);
+        assert_eq!(session_count(&p), 0);
+    }
+
     fn remaining(p: &Paths) -> u64 {
         let models = fs::read_dir(p.cache.join("models")).map_or(0, |d| d.count());
         let logs = fs::read_dir(p.state.join("logs/hooks")).map_or(0, |d| d.count());
