@@ -81,7 +81,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
-    ("state-volume", "the volume holding the coordinator's state has less free than the floor, or the floor holds the ceiling in force below cleanup.state_dir_ceiling", "free space on that volume (old backups, images or anything else on the same disk), lower cleanup.state_dir_ceiling, or move server.state_dir and server.blob_dir to a bigger volume; limits.disk_floor_percent and limits.disk_floor_bytes set the floor, the same one the buses use, then busfactory depot reload"),
+    ("state-volume", "the volume holding the coordinator's state has less free than the floor, or the floor holds the ceiling in force below cleanup.state_dir_ceiling, or the free space is under 1.5 times the floor", "free space on that volume (old backups, images or anything else on the same disk), lower cleanup.state_dir_ceiling, or move server.state_dir and server.blob_dir to a bigger volume; limits.disk_floor_percent and limits.disk_floor_bytes set the floor, the same one the buses use, then busfactory depot reload"),
     ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload (a restart gives you 30 minutes in which no result is deleted for the ceiling); otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
@@ -438,6 +438,23 @@ fn io_attribution_checks(
         .collect()
 }
 
+fn state_volume_check(volume: &busfactory_depot_core::api::StateVolume) -> Check {
+    let mut detail = volume.describe();
+    let near_floor = !volume.below_floor
+        && u128::from(volume.free_bytes) * 2 < u128::from(volume.floor_bytes) * 3;
+    if near_floor {
+        detail.push_str("; the free space is under 1.5 times the floor");
+    }
+    let verdict = if volume.below_floor {
+        Verdict::Fail
+    } else if volume.ceiling_bytes < volume.configured_ceiling_bytes || near_floor {
+        Verdict::Warn
+    } else {
+        Verdict::Ok
+    };
+    check("state volume", verdict, detail)
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     let check = name.into();
     let id = slug(&check);
@@ -588,9 +605,31 @@ fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check>
     }
     let mut rest = queue.clone();
     rest.slow_passes = None;
+    if let Some(load) = &queue.load {
+        let named: Vec<(&str, &busfactory_depot_core::stats::Load)> = if load.queues.is_empty() {
+            vec![("the fleet", load)]
+        } else {
+            load.queues
+                .iter()
+                .map(|(name, load)| (name.as_str(), load))
+                .collect()
+        };
+        for (name, load) in named {
+            let said = format!("queue {name}: {}", load.render().replace('\n', "; "));
+            match load.state {
+                busfactory_depot_core::stats::State::Overloaded => {
+                    found.push(check("queue", Verdict::Warn, said));
+                }
+                busfactory_depot_core::stats::State::Held => {
+                    found.push(check("queue held", Verdict::Ok, said));
+                }
+                _ => {}
+            }
+        }
+    }
     if queue.queues.len() > 1 {
         rest.startable_within_timeout = u32::MAX;
-        for block in &queue.queues {
+        for block in queue.queues.iter().filter(|_| queue.load.is_none()) {
             let queued: u32 = block.profiles.iter().map(|p| p.queued).sum();
             if queued > block.startable_within_timeout {
                 found.push(check(
@@ -1146,16 +1185,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     }
                     if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
                     {
-                        checks.extend(fleet.state_volume.as_ref().map(|volume| {
-                            let verdict = if volume.below_floor {
-                                Verdict::Fail
-                            } else if volume.ceiling_bytes < volume.configured_ceiling_bytes {
-                                Verdict::Warn
-                            } else {
-                                Verdict::Ok
-                            };
-                            check("state volume", verdict, volume.describe())
-                        }));
+                        checks.extend(fleet.state_volume.as_ref().map(state_volume_check));
                         checks.extend(
                             fleet
                                 .state_over_ceiling
@@ -2242,6 +2272,56 @@ mod tests {
         assert!(!same_volume(&a, &dir.path().join("missing")));
     }
 
+    fn volume(
+        free: u64,
+        floor: u64,
+        ceiling: u64,
+        configured: u64,
+    ) -> busfactory_depot_core::api::StateVolume {
+        const GIB: u64 = 1 << 30;
+        busfactory_depot_core::api::StateVolume {
+            free_bytes: free * GIB,
+            total_bytes: 1000 * GIB,
+            floor_bytes: floor * GIB,
+            ceiling_bytes: ceiling * GIB,
+            configured_ceiling_bytes: configured * GIB,
+            below_floor: free < floor,
+        }
+    }
+
+    #[test]
+    fn a_ceiling_the_floor_does_not_hold_down_stays_ok_whatever_the_free_space_1024() {
+        let row = state_volume_check(&volume(40, 20, 50, 50));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+    }
+
+    #[test]
+    fn free_space_under_one_and_a_half_floors_warns_1024() {
+        let row = state_volume_check(&volume(25, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Warn);
+        assert!(row.detail.contains("1.5 times the floor"), "{}", row.detail);
+    }
+
+    #[test]
+    fn exactly_one_and_a_half_floors_is_quiet_1024() {
+        let row = state_volume_check(&volume(30, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Ok, "{}", row.detail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn under_the_floor_fails_without_the_one_and_a_half_note_1024() {
+        let row = state_volume_check(&volume(10, 20, 10, 10));
+        assert_eq!(row.verdict, Verdict::Fail);
+        assert!(!row.detail.contains("1.5 times"), "{}", row.detail);
+    }
+
+    #[test]
+    fn a_floor_that_holds_the_ceiling_down_warns_1024() {
+        let row = state_volume_check(&volume(90, 20, 60, 100));
+        assert_eq!(row.verdict, Verdict::Warn);
+    }
+
     #[test]
     fn the_blob_on_journal_check_has_an_id_and_names_state_move_671() {
         let c = check("blob on journal", Verdict::Warn, "x");
@@ -2369,6 +2449,84 @@ mod tests {
             "{detail}"
         );
         assert!(!detail.contains("queue default"), "{detail}");
+    }
+
+    fn load_in(state: busfactory_depot_core::stats::State) -> busfactory_depot_core::stats::Load {
+        busfactory_depot_core::stats::Load {
+            state,
+            clear_ms: Some(1_800_000),
+            queued: 6,
+            ..Default::default()
+        }
+    }
+
+    fn with_queue_loads(
+        bench: busfactory_depot_core::stats::State,
+    ) -> busfactory_depot_core::api::QueueResponse {
+        use busfactory_depot_core::stats::State;
+        let mut queue = queue_with(None, None);
+        queue.queued = 8;
+        queue.startable_within_timeout = 1;
+        queue.queue_timeout_seconds = 1800;
+        queue.queues = vec![block_with("default", 2, 50), block_with("bench", 6, 50)];
+        let mut fleet = load_in(bench);
+        fleet.queues.insert("default".into(), load_in(State::Ok));
+        fleet.queues.insert("bench".into(), load_in(bench));
+        queue.load = Some(fleet);
+        queue
+    }
+
+    #[test]
+    fn doctor_warns_for_an_overloaded_queue_by_name_and_not_for_a_held_one_994() {
+        use busfactory_depot_core::stats::State;
+        let found = queue_checks(&with_queue_loads(State::Overloaded));
+        let warns: Vec<&Check> = found
+            .iter()
+            .filter(|c| c.id == "queue" && c.verdict == Verdict::Warn)
+            .collect();
+        assert_eq!(warns.len(), 1, "{found:?}");
+        assert!(
+            warns[0].detail.contains("queue bench"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            warns[0].detail.contains("overloaded"),
+            "{}",
+            warns[0].detail
+        );
+        assert!(
+            !warns[0].detail.contains("queue default"),
+            "{}",
+            warns[0].detail
+        );
+
+        let found = queue_checks(&with_queue_loads(State::Held));
+        assert!(
+            found.iter().all(|c| c.verdict != Verdict::Warn),
+            "{found:?}"
+        );
+        let held = found
+            .iter()
+            .find(|c| c.detail.contains("queue bench") && c.detail.contains("held"))
+            .expect("a line of its own for the held queue");
+        assert!(held.verdict == Verdict::Ok);
+    }
+
+    #[test]
+    fn the_can_start_about_sentence_stays_only_for_a_coordinator_with_no_load_994() {
+        use busfactory_depot_core::stats::State;
+        let mut queue = with_queue_loads(State::Ok);
+        queue.queues.truncate(1);
+        queue.startable_within_timeout = 1;
+        let sentence = |queue: &busfactory_depot_core::api::QueueResponse| {
+            queue_checks(queue)
+                .iter()
+                .any(|c| c.detail.contains("can start about"))
+        };
+        assert!(!sentence(&queue));
+        queue.load = None;
+        assert!(sentence(&queue));
     }
 
     #[test]
