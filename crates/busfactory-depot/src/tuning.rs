@@ -176,6 +176,14 @@ pub fn render(days: u64, tuning: &Tuning) -> String {
     text
 }
 
+pub fn profile_text(
+    _db: &Connection,
+    _config: &DepotConfig,
+    _now_ms: u64,
+) -> Result<String, DepotError> {
+    Ok(String::new())
+}
+
 pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
     let loaded = DepotConfig::load(discover(config).as_deref());
     let config = match loaded {

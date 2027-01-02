@@ -66,6 +66,7 @@ fn fleet(bus_url: Option<&str>) -> Fleet {
             retries: 0,
             cache_key: None,
             platform: None,
+            estimate: None,
             disk_use: Default::default(),
             queue: None,
             disk: None,

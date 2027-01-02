@@ -631,6 +631,8 @@ pub struct Profile {
     pub platform: Option<ProfilePlatform>,
     #[serde(default)]
     pub queue: Option<String>,
+    #[serde(default)]
+    pub estimate: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1389,6 +1391,7 @@ impl DepotConfig {
                 retries: 0,
                 cache_key: None,
                 platform: None,
+                estimate: None,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -1756,6 +1759,7 @@ impl DepotConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
+            estimate_seconds: None,
             alternatives: Vec::new(),
             class: spec.class,
             submitter: spec.submitter,
