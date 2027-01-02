@@ -3,10 +3,7 @@ mod common;
 use busfactory_depot_core::api::{BusesResponse, QueueBlock, QueueResponse};
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::stats::{Load, State};
-use busfactory_depot_core::{
-    Arch, Availability, BusInfo, PassengerState, PassengerStatus, Platform, ResourceRequest,
-    TripStatus,
-};
+use busfactory_depot_core::{BusInfo, PassengerState, PassengerStatus, TripStatus};
 use busfactory_tui::depot::{DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
@@ -65,6 +62,8 @@ fn passenger(n: u32, queue: &str, state: PassengerState, bus: Option<&str>) -> P
         group: None,
         queue: Some(queue.to_owned()),
         target: None,
+        estimate_seconds: None,
+        estimate_source: None,
     }
 }
 
