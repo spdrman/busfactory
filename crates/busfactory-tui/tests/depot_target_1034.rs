@@ -70,6 +70,7 @@ fn passenger(n: u32, bus: Option<&str>, target: Option<&str>) -> PassengerStatus
         git_repo: Some("spdrman/busfactory".into()),
         queue: None,
         target: target.map(str::to_owned),
+        group: None,
     }
 }
 
