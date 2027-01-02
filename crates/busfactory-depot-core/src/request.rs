@@ -10,6 +10,7 @@ use crate::bus::{Arch, Platform};
 use crate::error::{DepotError, ErrorCode};
 use crate::resources::ResourceRequest;
 
+pub const MIN_ESTIMATE_SECONDS: u64 = 5;
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_PARCEL_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
@@ -140,6 +141,8 @@ pub struct PassengerRequest {
     pub queue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
 }
@@ -504,6 +507,19 @@ impl PassengerRequest {
             if !is_name(submitter) {
                 return invalid(format!(
                     "submitter {submitter:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
+        if let Some(estimate) = self.estimate_seconds {
+            if estimate < MIN_ESTIMATE_SECONDS {
+                return invalid(format!(
+                    "estimate_seconds {estimate} is below the least, at least {MIN_ESTIMATE_SECONDS} s"
+                ));
+            }
+            if estimate > self.execution_timeout_seconds {
+                return invalid(format!(
+                    "estimate_seconds {estimate} is above the execution timeout of {} s",
+                    self.execution_timeout_seconds
                 ));
             }
         }

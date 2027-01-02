@@ -47,4 +47,4 @@ mod store;
 #[cfg(feature = "driver-swarm")]
 pub mod swarm;
 pub mod trust;
-mod tuning;
+pub mod tuning;
