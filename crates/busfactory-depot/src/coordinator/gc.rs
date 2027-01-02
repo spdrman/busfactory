@@ -314,14 +314,26 @@ impl Coordinator {
                 told.insert("state-ceiling-breakdown".into(), now.to_string());
             }
         }
-        if let Some(volume) = volume.as_ref().filter(|v| v.below_floor || floor_binds) {
+        if let Some(volume) = volume
+            .as_ref()
+            .filter(|v| v.below_floor || floor_binds || super::near_floor(v))
+        {
             let mut told = lock(&self.warned);
             let due = told
                 .get("state-volume-floor")
                 .and_then(|at| at.parse::<u64>().ok())
                 .is_none_or(|at| now >= at + HOUR_MS);
             if due {
-                tracing::warn!("{}", volume.describe());
+                let near = super::near_floor(volume);
+                tracing::warn!(
+                    "{}{}",
+                    volume.describe(),
+                    if near {
+                        "; the free space is under 1.5 times the floor"
+                    } else {
+                        ""
+                    }
+                );
                 told.insert("state-volume-floor".into(), now.to_string());
             }
         }

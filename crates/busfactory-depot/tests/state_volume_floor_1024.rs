@@ -193,6 +193,34 @@ async fn the_log_warns_once_an_hour_with_both_numbers_1024() {
 }
 
 #[tokio::test]
+async fn the_log_warns_once_an_hour_when_free_space_is_under_one_and_a_half_times_the_floor_1024() {
+    capture_log();
+    let rig = volume_with_floor(|free| free / 10 * 8).await;
+    for _ in 0..4 {
+        rig.clock.advance(60_000);
+        rig.tick().await;
+    }
+    let lines = logged("1.5 times the floor");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("free"), "{lines:?}");
+    rig.clock.advance(HOUR_MS);
+    rig.tick().await;
+    assert_eq!(logged("1.5 times the floor").len(), 2);
+}
+
+#[tokio::test]
+async fn the_log_is_quiet_when_free_space_is_over_one_and_a_half_times_the_floor_1024() {
+    capture_log();
+    let rig = volume_with_floor(|free| free / 10 * 4).await;
+    for _ in 0..3 {
+        rig.clock.advance(60_000);
+        rig.tick().await;
+    }
+    assert!(logged("state volume").is_empty());
+    assert!(logged("1.5 times the floor").is_empty());
+}
+
+#[tokio::test]
 async fn doctor_fails_a_state_volume_under_its_floor_and_passes_one_above_it_1024() {
     let low = floor_above_the_free_space().await;
     low.tick().await;

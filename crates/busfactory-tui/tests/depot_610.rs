@@ -200,6 +200,7 @@ fn fleet(argv: &[&str]) -> DepotView {
             io_top: Default::default(),
             drive_life: Default::default(),
             seats: Default::default(),
+            coordinator_version: None,
         },
         observed_at_ms: T0,
     }

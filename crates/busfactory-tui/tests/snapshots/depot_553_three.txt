@@ -27,6 +27,6 @@
 │ │                                                                                                        │ │
 │ │                                                                                                        │ │
 │ │ bars are declared seat reservations, not measured use                                                  │ │
-└─│ Enter open  Tab pane  s sort  f show  / filter  r refresh  ? keys  Esc close                           │─┘
+└─│ Enter open  Tab pane  s sort  f show  / filter  r refresh  m select text  ? keys  Esc close            │─┘
  ~└────────────────────────────────────────────────────────────────────────────────────────────────────────┘
   drivers [idle]   sub-drivers [0/0]   opus [on call]   jev [ 0 junctions]
