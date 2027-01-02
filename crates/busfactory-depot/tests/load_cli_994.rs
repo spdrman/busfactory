@@ -193,3 +193,37 @@ fn the_fake_fleet_sends_no_load_as_an_older_coordinator_994() {
         .load
         .is_none());
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct StrictRc3Report {
+    schema: serde::de::IgnoredAny,
+    observed_at_ms: serde::de::IgnoredAny,
+    buses: serde::de::IgnoredAny,
+    passes: serde::de::IgnoredAny,
+    queue: serde::de::IgnoredAny,
+    waits: serde::de::IgnoredAny,
+    leftovers: serde::de::IgnoredAny,
+    pending_removals: serde::de::IgnoredAny,
+    passengers: serde::de::IgnoredAny,
+    flags: serde::de::IgnoredAny,
+    unavailable: serde::de::IgnoredAny,
+    #[serde(default)]
+    estimates: Option<serde::de::IgnoredAny>,
+}
+
+#[test]
+fn a_strict_rc3_report_parser_reads_a_report_with_no_load_and_load_is_the_only_new_key_994() {
+    let (_, without) = report_lines_and_json(None);
+    serde_json::from_value::<StrictRc3Report>(without.clone()).unwrap();
+
+    let (_, with) = report_lines_and_json(Some(fleet_load()));
+    let mut added = with.as_object().unwrap().clone();
+    for key in without.as_object().unwrap().keys() {
+        added.remove(key);
+    }
+    assert_eq!(added.keys().collect::<Vec<_>>(), ["load"]);
+    let back: fleet_report::FleetReport = serde_json::from_value(with).unwrap();
+    assert_eq!(back.load, Some(fleet_load()));
+}
