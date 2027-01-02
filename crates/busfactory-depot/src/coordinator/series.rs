@@ -36,6 +36,11 @@ pub(super) const PEAKS: &str = "SELECT json_extract(a.report, '$.peak_memory_byt
     WHERE a.report IS NOT NULL AND a.finished_ms >= ?1";
 pub(super) const CANCELLED: &str = "SELECT COUNT(*) FROM trips
     WHERE state = 'cancelled' AND started_ms IS NULL AND finished_ms >= ?1";
+const OPEN_PASSENGERS: &str =
+    "SELECT j.submit_group, j.principal, json_extract(j.request, '$.project'),
+        t.started_ms IS NOT NULL
+    FROM passengers j JOIN trips t ON t.id = j.trip_id
+    WHERE t.finished_ms IS NULL AND t.gone = 0";
 const OUTAGES: &str = "SELECT key, value FROM meta WHERE key >= 'outage:' AND key < 'outage;'";
 
 const MINUTE_MS: u64 = 60_000;
@@ -390,6 +395,34 @@ impl Coordinator {
             advice,
         );
         load.queues = by_queue;
+        {
+            let db = self.readers.get()?;
+            let mut open = db.prepare(OPEN_PASSENGERS).map_err(internal)?;
+            let rows = open
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, bool>(3)?,
+                    ))
+                })
+                .map_err(internal)?;
+            for row in rows {
+                let (group, principal, project, started) = row.map_err(internal)?;
+                let key = group.unwrap_or_else(|| match project.filter(|p| !p.is_empty()) {
+                    Some(project) => format!("@{principal}/{project}"),
+                    None => format!("@{principal}"),
+                });
+                let count = load.groups.entry(key).or_default();
+                if started {
+                    count.running += 1;
+                } else {
+                    count.queued += 1;
+                }
+            }
+            load.groups_active = u32::try_from(load.groups.len()).unwrap_or(u32::MAX);
+        }
 
         let bus_minute = end.saturating_sub(MINUTE_MS);
         for bus in lock(&self.seen_buses).iter() {

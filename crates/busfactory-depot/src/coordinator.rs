@@ -1961,29 +1961,6 @@ impl Coordinator {
         );
         response.held = self.degraded();
         response.load = lock(&self.sampler).load.clone();
-        if let Some(load) = response.load.as_mut() {
-            let waiting = queued.iter().map(|p| (p, true));
-            for (passenger, is_waiting) in waiting.chain(running.iter().map(|p| (p, false))) {
-                let key = passenger.group.clone().unwrap_or_else(|| {
-                    match passenger
-                        .request
-                        .project
-                        .as_deref()
-                        .filter(|p| !p.is_empty())
-                    {
-                        Some(project) => format!("{}/{project}", passenger.principal),
-                        None => passenger.principal.clone(),
-                    }
-                });
-                let count = load.groups.entry(key).or_default();
-                if is_waiting {
-                    count.queued += 1;
-                } else {
-                    count.running += 1;
-                }
-            }
-            load.groups_active = u32::try_from(load.groups.len()).unwrap_or(u32::MAX);
-        }
         response.queues = QueueBlock::all(
             &self.config(),
             &buses,

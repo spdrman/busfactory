@@ -591,7 +591,7 @@ impl DepotClient for HttpClient {
                 if e.message.contains("unknown field `group`") {
                     return DepotError::new(
                         ErrorCode::InvalidArgument,
-                        "this fleet's coordinator is older than this client and has no groups; drop --group or update the coordinator",
+                        "this fleet's coordinator is older than this client and has no groups; drop --group (and unset DEPOT_GROUP) or update the coordinator",
                     );
                 }
                 if e.message.contains("unknown field `queue`") {
