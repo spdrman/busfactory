@@ -992,16 +992,6 @@ async fn act(
     Ok(0)
 }
 
-fn standing_label(standing: Standing, lent_by: Option<&str>) -> String {
-    let by = lent_by.map_or_else(String::new, plain);
-    match standing {
-        Standing::Member => "member".to_string(),
-        Standing::Lent => format!("lent by {by}").trim_end().to_string(),
-        Standing::Kept => format!("kept for {by}").trim_end().to_string(),
-        Standing::Unknown => "standing unknown".to_string(),
-    }
-}
-
 pub fn series_lines(reply: &busfactory_depot_core::api::SeriesResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{:>7} {:>8} {:>7} {:>8} {:>6} {:>7} {:>5} {:>5}",
@@ -1070,49 +1060,7 @@ pub fn queue_lines(reply: &QueueResponse) -> Vec<String> {
             }
         }
         for row in &block.buses {
-            let lent_to = blocks
-                .iter()
-                .filter(|other| other.name != block.name)
-                .find(|other| {
-                    row.standing != Standing::Lent
-                        && other
-                            .buses
-                            .iter()
-                            .any(|r| r.bus == row.bus && r.standing == Standing::Lent)
-                })
-                .map(|other| other.name.as_str());
-            let room = match (row.standing, lent_to, &row.free) {
-                (Standing::Kept, _, _) => String::new(),
-                (_, Some(queue), _) => format!("  free shown under {}", plain(queue)),
-                (_, None, Some(free)) => format!(
-                    "  free {} of {} cpu, {} of {}",
-                    format_cpu(free.nano_cpus),
-                    format_cpu(row.total.nano_cpus),
-                    format_bytes(free.memory_bytes),
-                    format_bytes(row.total.memory_bytes)
-                ),
-                (_, None, None) => format!(
-                    "  free unknown of {} cpu, {}",
-                    format_cpu(row.total.nano_cpus),
-                    format_bytes(row.total.memory_bytes)
-                ),
-            };
-            let state = if row.availability == busfactory_depot_core::Availability::Ready {
-                String::new()
-            } else {
-                format!("  {:?}", row.availability).to_lowercase()
-            };
-            let held = row
-                .held_back
-                .as_deref()
-                .map_or_else(String::new, |why| format!("  held back: {}", plain(why)));
-            lines.push(format!(
-                "  bus {}  {}  {}{room}{state}{held}  running {}",
-                plain(&row.hostname),
-                plain(&row.arch),
-                standing_label(row.standing, row.lent_by.as_deref()),
-                row.running
-            ));
+            lines.push(format!("  bus {}", plain(&block.bus_text(blocks, row))));
         }
         if blocks.len() > 1 {
             for p in &block.profiles {
@@ -1184,7 +1132,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
                     other => format!(
                         "{} ({})",
                         plain(&q.queue),
-                        standing_label(other, q.lent_by.as_deref())
+                        other.label(q.lent_by.as_deref())
                     ),
                 })
                 .collect::<Vec<_>>()

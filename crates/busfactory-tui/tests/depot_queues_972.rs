@@ -43,7 +43,7 @@ fn passenger(n: u32, queue: &str, state: PassengerState, bus: Option<&str>) -> P
             bus_id: bus.map(str::to_owned),
             created_at_ms: created,
             started_at_ms: bus.map(|_| created + 5_000),
-            finished_at_ms: None,
+            finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
             freed_bytes: None,
             leftover_note: None,
@@ -55,9 +55,16 @@ fn passenger(n: u32, queue: &str, state: PassengerState, bus: Option<&str>) -> P
             peak_anon_bytes: None,
         },
         request,
-        queues: vec![queue.to_owned()],
-        lent_to: Vec::new(),
-        load: None,
+        principal: "local".into(),
+        created_at_ms: created,
+        updated_at_ms: created,
+        hint: None,
+        placement: None,
+        estimate: None,
+        submitter: None,
+        group: None,
+        queue: Some(queue.to_owned()),
+        target: None,
     }
 }
 
@@ -165,15 +172,15 @@ fn open(size: (u16, u16), theme: Theme, reply: Option<QueueResponse>) -> Rig {
 }
 
 fn header<'a>(text: &'a str, queue: &str) -> &'a str {
-    let from = text
-        .find(&format!("queue {queue}  "))
-        .unwrap_or_else(|| panic!("no header for {queue}:\n{text}"));
-    text[from..].lines().next().unwrap()
+    let prefix = format!("queue {queue}  ");
+    text.lines()
+        .find(|l| l.contains(&prefix) && l.contains(" waiting"))
+        .unwrap_or_else(|| panic!("no header for {queue}:\n{text}"))
 }
 
 fn bus_lines<'a>(text: &'a str, host: &str) -> Vec<&'a str> {
     text.lines()
-        .filter(|l| l.trim_start().starts_with(&format!("bus {host}")))
+        .filter(|l| l.contains(&format!("  bus {host}  ")))
         .collect()
 }
 
@@ -284,4 +291,11 @@ fn snapshots_of_the_grouped_screen_972() {
         );
         busfactory_testkit::tui::check_snapshot(dir, name, ".txt", &r.text());
     }
+    let before = open((120, 40), Theme::recording(), None);
+    busfactory_testkit::tui::check_snapshot(
+        dir,
+        "depot_queues_972_before_120x40",
+        ".txt",
+        &before.text(),
+    );
 }

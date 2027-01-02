@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::{BusesResponse, ListQuery, MAX_LIST_LIMIT};
+use busfactory_depot_core::api::{
+    BusesResponse, ListQuery, QueueBlock, QueueBus, QueueResponse, MAX_LIST_LIMIT,
+};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::resources::{format_cpu, format_memory};
 use busfactory_depot_core::{
@@ -61,6 +63,7 @@ pub struct DepotView {
 #[allow(clippy::large_enum_variant)]
 pub enum Update {
     Fleet(Result<DepotView, DepotError>),
+    Queue(Result<Box<QueueResponse>, DepotError>),
     /// A look at the watched passenger.
     Passenger {
         passenger: TicketId,
@@ -185,6 +188,7 @@ fn waiting(s: PassengerState) -> bool {
 #[derive(Debug, Default)]
 pub struct Depot {
     fleet: Option<DepotView>,
+    queue: Option<QueueResponse>,
     /// This machine's clock when `fleet` arrived.
     received_ms: u64,
     now_ms: u64,
@@ -337,6 +341,8 @@ impl Depot {
                 }
             }
             Update::Fleet(Err(e)) => self.error = Some(e),
+            Update::Queue(Ok(queue)) => self.queue = Some(*queue),
+            Update::Queue(Err(_)) => {}
             Update::Passenger {
                 passenger,
                 generation,
@@ -993,9 +999,82 @@ fn heading(buf: &mut Buffer, body: &mut Lines, focused: bool, text: &str, th: &T
     body.line(buf, &format!("{mark}{text}"), style);
 }
 
+fn queue_order(blocks: &[QueueBlock]) -> Vec<&QueueBlock> {
+    let mut sorted: Vec<&QueueBlock> = blocks.iter().collect();
+    sorted.sort_by_key(|b| (b.name != "default", b.name.clone()));
+    sorted
+}
+
+fn queue_state(d: &Depot, name: &str) -> String {
+    d.queue
+        .as_ref()
+        .and_then(|q| q.load.as_ref())
+        .and_then(|load| load.queues.get(name))
+        .map_or_else(String::new, |load| format!("  {}", load.state.word()))
+}
+
+fn grouped_buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme, blocks: &[QueueBlock]) {
+    let fg = Style::new().fg(th.fg);
+    let all = d.buses();
+    let mut rows: Vec<(&QueueBlock, Option<&QueueBus>)> = Vec::new();
+    for block in queue_order(blocks) {
+        rows.push((block, None));
+        rows.extend(block.buses.iter().map(|row| (block, Some(row))));
+    }
+    let room = usize::from(body.left.height / 3).max(2).min(rows.len());
+    let index_of = |row: &QueueBus| {
+        all.iter()
+            .position(|w| w.id == row.bus || w.hostname == row.hostname)
+    };
+    let mut first = rows
+        .iter()
+        .position(|(_, row)| row.is_some_and(|r| index_of(r).is_some_and(|i| i >= d.bus_top)))
+        .unwrap_or(0);
+    if first > 0 && rows[first - 1].1.is_none() {
+        first -= 1;
+    }
+    let first = first.min(rows.len() - room);
+    let range = if room < rows.len() {
+        format!(" {}-{} of {}", first + 1, first + room, rows.len())
+    } else {
+        String::new()
+    };
+    heading(
+        buf,
+        body,
+        d.focus == Focus::Buses,
+        &format!("buses{range}"),
+        th,
+    );
+    for (block, row) in &rows[first..first + room] {
+        match row {
+            None => body.line(
+                buf,
+                &format!(
+                    "  queue {}{}",
+                    clean(&block.name, 40),
+                    queue_state(d, &block.name)
+                ),
+                fg.add_modifier(Modifier::BOLD),
+            ),
+            Some(row) => {
+                let line = body.next();
+                let id = index_of(row).map_or_else(|| row.bus.clone(), |i| all[i].id.clone());
+                d.bus_rows.borrow_mut().push((line, id));
+                let text = format!("  bus {}", clean(&block.bus_text(blocks, row), 300));
+                body.cells(buf, line, &[(0, &text, fg)]);
+            }
+        }
+    }
+}
+
 fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let all = d.buses();
+    let blocks = d.queue.as_ref().map_or(&[][..], |q| &q.queues[..]);
+    if blocks.len() >= 2 && !all.is_empty() {
+        return grouped_buses(buf, body, d, th, blocks);
+    }
     // The queue is what people watch: buses get a third of what is left, and scroll.
     let room = usize::from(body.left.height / 3).max(2).min(all.len());
     let first = d.bus_top.min(all.len() - room);
@@ -1298,6 +1377,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
                 .map_or_else(String::new, |t| {
                     format!("  oldest {}", ago(now.saturating_sub(t)))
                 });
+            let state = queue_state(d, queue);
             let mut on: Vec<String> = mine()
                 .filter(|p| Show::Running.takes(p.state) && p.trip.bus_id.is_some())
                 .map(|p| d.bus_name(p))
@@ -1312,7 +1392,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             body.line(
                 buf,
                 &format!(
-                    "  queue {}  {waiting_now} waiting  {running} running{oldest}{on}",
+                    "  queue {}{state}  {waiting_now} waiting  {running} running{oldest}{on}",
                     clean(queue, 40)
                 ),
                 fg.add_modifier(Modifier::BOLD),
@@ -1568,6 +1648,7 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
             let is_open = *open_rx.borrow_and_update();
             if is_open {
                 said.push(Update::Fleet(fetch(&*client).await));
+                said.push(Update::Queue(client.queue().await.map(Box::new)));
                 if let Some(w) = &mut watched {
                     let result = look(&*client, w).await.map(Box::new);
                     said.push(Update::Passenger {

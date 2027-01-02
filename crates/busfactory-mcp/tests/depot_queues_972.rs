@@ -25,6 +25,8 @@ fn rig() -> (Server, Arc<FakeClient>, busfactory_testkit::Xdg) {
         "availability": "ready",
         "total": {"nano_cpus": 8_000_000_000u64, "memory_bytes": 16u64 << 30},
         "observed_at_ms": 1,
+        "queues": [{"queue": "bench", "standing": "member"}, {"queue": "default", "standing": "lent", "lent_by": "bench"}],
+        "lent_to": ["default"],
     }))
     .unwrap();
     fleet.set_buses(vec![bus]);
@@ -86,11 +88,10 @@ fn the_buses_tool_carries_the_queues_and_lent_to_of_each_bus_972() {
     let (server, _fleet, _home) = rig();
     let reply = call(&server, "depot_buses");
     let bus = &reply["buses"][0];
-    assert!(bus["queues"].is_array(), "{reply}");
-    assert!(
-        bus.get("lent_to").is_none() || bus["lent_to"].is_array(),
-        "{reply}"
-    );
+    assert_eq!(bus["queues"][0]["queue"], "bench", "{reply}");
+    assert_eq!(bus["queues"][1]["standing"], "lent", "{reply}");
+    assert_eq!(bus["queues"][1]["lent_by"], "bench", "{reply}");
+    assert_eq!(bus["lent_to"][0], "default", "{reply}");
 }
 
 #[test]

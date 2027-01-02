@@ -1,0 +1,40 @@
+                                           BUSFACTORY   ·   SONNET 5.5 LEADS
+──┌ depot ───────────────────────────────────────────────────────────────────────────────────────────────────────────┐──
+  │ connected, updated 0s ago                                                                                        │
+ ┌│ eligible 24 cpu 48GiB on 3 of 3 buses                                                                            │
+ ││ reserved on them: 0 cpu 0GiB (+ 3 unknown)                                                                       │
+ ││ passengers: 2 waiting, 2 running, 0 settled                                                                      │
+ ││   buses                                                                                                          │
+ ││   queue default  ok                                                                                              │
+ ││   bus mars  amd64  member  free 6 of 8 cpu, 12GiB of 16GiB  running 1                                            │
+ ││   bus nas  amd64  member  free 8 of 8 cpu, 12GiB of 16GiB  running 1                                             │
+ ││   bus colima  amd64  lent by bench  free 2 of 8 cpu, 12GiB of 16GiB  running 1                                   │
+ ││   queue bench  overloaded                                                                                        │
+ ││   bus colima  amd64  member  free shown under default  running 1                                                 │
+ ││ > passengers  sort: newest  show: all                                                                            │
+ ││   passenger  state             queue      dur    bus          cpu/memory   command                               │
+ ││   queue default  ok  1 waiting  1 running  oldest 5m  on mars                                                    │
+ ││ > 00000095   queued            -          -      -            2 4GiB       cargo test                            │
+ ││   00000094   running           -          5m55s  mars         2 4GiB       cargo test                            │
+ ││   queue bench  overloaded  1 waiting  1 running  oldest 2m  on colima                                            │
+ ││   00000098   queued            -          -      -            2 4GiB       cargo test                            │
+ ││   00000096   running           -          3m55s  colima       2 4GiB       cargo test                            │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ ││                                                                                                                  │
+ └│                                                                                                                  │
+┌ │                                                                                                                  │─┐
+│ │                                                                                                                  │ │
+│ │ 00000095 created 5m ago, started -, finished -                                                                   │ │
+│ │ reason: -                                                                                                        │ │
+│ │ bars are declared seat reservations, not measured use                                                            │ │
+└─│ Enter open  Tab pane  s sort  f show  / filter  r refresh  m select text  ? keys  Esc close                      │─┘
+ ~└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  drivers [idle]   sub-drivers [0/0]   opus [on call]   jev [ 0 junctions]

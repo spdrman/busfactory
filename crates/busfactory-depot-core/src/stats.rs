@@ -281,6 +281,17 @@ pub enum State {
     Held,
 }
 
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Ok => "ok",
+            State::Busy => "busy",
+            State::Overloaded => "overloaded",
+            State::Held => "held",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gate {
     state: State,
@@ -787,12 +798,7 @@ impl Load {
                 spread.count
             )
         };
-        let state = match self.state {
-            State::Ok => "ok",
-            State::Busy => "busy",
-            State::Overloaded => "overloaded",
-            State::Held => "held",
-        };
+        let state = self.state.word();
         let mut lines = vec![match self.clear_ms {
             Some(ms) => format!("{state}, clears in {}", duration(ms)),
             None => state.to_string(),

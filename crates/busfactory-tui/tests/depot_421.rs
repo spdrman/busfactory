@@ -492,7 +492,7 @@ fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_passenger(
         client.set_unavailable(true);
         link.send(Effect::Refresh);
         let mut said = link.updates.recv().await;
-        while matches!(said, Some(Update::Fleet(Ok(_)))) {
+        while matches!(said, Some(Update::Fleet(Ok(_)) | Update::Queue(_))) {
             said = link.updates.recv().await;
         }
         assert!(matches!(said, Some(Update::Fleet(Err(ref e))) if e.code == ErrorCode::CoordinatorUnavailable), "{said:?}");
