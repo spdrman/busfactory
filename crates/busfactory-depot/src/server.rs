@@ -515,7 +515,7 @@ impl Api {
                 Ok(reply)
             }
             (&Method::HEAD, ["v1", "luggage", digest]) => {
-                let found = is_digest(digest) && c.has_luggage(digest)?;
+                let found = is_digest(digest) && c.has_luggage(&who.name, digest)?;
                 let mut reply = bytes(Bytes::new());
                 *reply.status_mut() = if found {
                     StatusCode::OK
@@ -525,7 +525,7 @@ impl Api {
                 Ok(reply)
             }
             (&Method::PUT, ["v1", "luggage", "objects"]) => {
-                self.upload_objects(request.into_body()).await
+                self.upload_objects(&who.name, request.into_body()).await
             }
             (&Method::POST, ["v1", "luggage", digest]) => {
                 if !is_digest(digest) {
@@ -533,8 +533,12 @@ impl Api {
                 }
                 let manifest: LuggageManifest =
                     read_json(request.into_body(), MAX_MANIFEST_BYTES).await?;
-                let (coordinator, digest) = (c.clone(), (*digest).to_string());
-                ok(&blocking(move || coordinator.luggage_needs(&digest, &manifest)).await?)
+                let (coordinator, digest, principal) =
+                    (c.clone(), (*digest).to_string(), who.name.clone());
+                ok(
+                    &blocking(move || coordinator.luggage_needs(&principal, &digest, &manifest))
+                        .await?,
+                )
             }
             (&Method::PUT, ["v1", "luggage", digest]) => {
                 self.upload(digest, &who.name, request.into_body()).await
@@ -884,7 +888,11 @@ impl Api {
         }
     }
 
-    async fn upload_objects(&self, mut body: Incoming) -> Result<Reply, DepotError> {
+    async fn upload_objects(
+        &self,
+        principal: &str,
+        mut body: Incoming,
+    ) -> Result<Reply, DepotError> {
         let limit = parse_bytes(&self.coordinator.config().limits.max_luggage)?;
         let Ok(_slot) = self.staging.try_acquire() else {
             self.drain(&mut body, limit).await;
@@ -955,7 +963,7 @@ impl Api {
                             blocking(move || coordinator.verify_object(&named, &path)).await?;
                         verified.push((sha256, temp, size));
                         if verified.len() >= 512 {
-                            stored += self.store_verified(&mut verified).await?;
+                            stored += self.store_verified(principal, &mut verified).await?;
                         }
                     }
                 }
@@ -967,12 +975,13 @@ impl Api {
                 "the upload ended inside an object",
             ));
         }
-        stored += self.store_verified(&mut verified).await?;
+        stored += self.store_verified(principal, &mut verified).await?;
         ok(&serde_json::json!({ "stored": stored }))
     }
 
     async fn store_verified(
         &self,
+        principal: &str,
         verified: &mut Vec<(String, TempFile, u64)>,
     ) -> Result<u64, DepotError> {
         let batch: Vec<(String, std::path::PathBuf, u64)> = verified
@@ -981,7 +990,8 @@ impl Api {
             .collect();
         let count = batch.len() as u64;
         let coordinator = self.coordinator.clone();
-        blocking(move || coordinator.store_objects(&batch)).await?;
+        let principal = principal.to_string();
+        blocking(move || coordinator.store_objects(&principal, &batch)).await?;
         verified.clear();
         Ok(count)
     }
@@ -1050,8 +1060,12 @@ impl Api {
         let busy = || self.busy();
         let limit = parse_bytes(&limits.max_luggage)?;
         if body.is_end_stream() {
-            let (coordinator, owned) = (self.coordinator.clone(), digest.to_string());
-            if let Some(staged) = blocking(move || coordinator.restage(&owned)).await? {
+            let (coordinator, owned, asker) = (
+                self.coordinator.clone(),
+                digest.to_string(),
+                principal.to_string(),
+            );
+            if let Some(staged) = blocking(move || coordinator.restage(&asker, &owned)).await? {
                 return ok(&staged);
             }
             if self.staging.available_permits() == 0 {
@@ -1132,9 +1146,13 @@ impl Api {
             ));
         };
         file.sync_all().await.map_err(io)?;
-        let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
+        let (coordinator, digest, principal) = (
+            self.coordinator.clone(),
+            digest.to_string(),
+            principal.to_string(),
+        );
         let staged = tokio::task::spawn_blocking(move || {
-            coordinator.stage(&digest, &manifest, &temp.0, stored)
+            coordinator.stage(&principal, &digest, &manifest, &temp.0, stored)
         })
         .await
         .map_err(|e| DepotError::new(ErrorCode::Internal, format!("checking the upload: {e}")))?;

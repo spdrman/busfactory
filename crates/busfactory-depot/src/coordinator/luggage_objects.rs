@@ -9,7 +9,7 @@ use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use super::{lock, luggage_known, Coordinator};
+use super::{grant_luggage, lock, luggage_known, luggage_owned, Coordinator};
 use crate::store::{int, internal};
 
 fn io(e: std::io::Error) -> DepotError {
@@ -29,6 +29,7 @@ impl Coordinator {
 
     pub fn luggage_needs(
         &self,
+        principal: &str,
         digest: &str,
         manifest: &LuggageManifest,
     ) -> Result<LuggageNeeds, DepotError> {
@@ -62,7 +63,7 @@ impl Coordinator {
         let mut missing = Vec::new();
         {
             let reader = self.readers.get()?;
-            if luggage_known(&reader, digest)? {
+            if luggage_owned(&reader, principal, digest)? {
                 drop(reader);
                 lock(&self.db)
                     .execute(
@@ -73,21 +74,33 @@ impl Coordinator {
                 return Ok(present(true));
             }
             let mut stored = reader
-                .prepare("SELECT size, bytes FROM luggage_objects WHERE sha256 = ?1")
+                .prepare(
+                    "SELECT size, bytes,
+                        EXISTS (SELECT 1 FROM luggage_object_owners w
+                                WHERE w.sha256 = luggage_objects.sha256 AND w.principal = ?2)
+                     FROM luggage_objects WHERE sha256 = ?1",
+                )
                 .map_err(internal)?;
             for (sha256, size) in &files {
                 let row = stored
-                    .query_row([sha256], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                    .query_row(params![sha256, principal], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, bool>(2)?,
+                        ))
+                    })
                     .optional()
                     .map_err(internal)?;
                 let intact = match row {
-                    Some((stored_size, _)) if stored_size != int(*size) => {
+                    Some((_, _, false)) => false,
+                    Some((stored_size, _, _)) if stored_size != int(*size) => {
                         return Err(DepotError::new(
                             ErrorCode::LuggageInvalid,
                             format!("the stored object {sha256} is not the size in the manifest"),
                         ))
                     }
-                    Some((_, bytes)) => std::fs::metadata(self.object_path(sha256))
+                    Some((_, bytes, _)) => std::fs::metadata(self.object_path(sha256))
                         .is_ok_and(|file| file.len() == u64::try_from(bytes).unwrap_or(0)),
                     None => false,
                 };
@@ -102,13 +115,14 @@ impl Coordinator {
                 staged: None,
             });
         }
+        let mut db = lock(&self.db);
+        if luggage_known(&db, digest)? {
+            grant_luggage(&db, principal, digest)?;
+            return Ok(present(true));
+        }
         let json = serde_json::to_vec(manifest).map_err(internal)?;
         let dir = self.config().server.blob_dir().join("luggage");
         std::fs::write(dir.join(format!("{digest}.json")), &json).map_err(io)?;
-        let mut db = lock(&self.db);
-        if luggage_known(&db, digest)? {
-            return Ok(present(true));
-        }
         let tx = db.transaction().map_err(internal)?;
         let refs: Vec<u8> = files
             .keys()
@@ -126,6 +140,7 @@ impl Coordinator {
             params![digest, refs],
         )
         .map_err(internal)?;
+        grant_luggage(&tx, principal, digest)?;
         {
             let mut hold = tx
                 .prepare(
@@ -150,7 +165,11 @@ impl Coordinator {
         verify(std::fs::File::open(frame).map_err(io)?, sha256, max)
     }
 
-    pub fn store_objects(&self, batch: &[(String, PathBuf, u64)]) -> Result<(), DepotError> {
+    pub fn store_objects(
+        &self,
+        principal: &str,
+        batch: &[(String, PathBuf, u64)],
+    ) -> Result<(), DepotError> {
         let now = int(self.clock.now_ms());
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
@@ -176,6 +195,11 @@ impl Coordinator {
                     params![sha256, now],
                 )
                 .map_err(internal)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO luggage_object_owners (sha256, principal) VALUES (?1, ?2)",
+                    params![sha256, principal],
+                )
+                .map_err(internal)?;
                 continue;
             }
             if let Some(parent) = target.parent() {
@@ -186,6 +210,11 @@ impl Coordinator {
                 "INSERT INTO luggage_objects (sha256, size, bytes, refs, touched_ms) VALUES (?1, ?2, ?3, 0, ?4)
                  ON CONFLICT (sha256) DO UPDATE SET size = excluded.size, bytes = excluded.bytes, touched_ms = excluded.touched_ms",
                 params![sha256, int(*size), int(bytes), now],
+            )
+            .map_err(internal)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO luggage_object_owners (sha256, principal) VALUES (?1, ?2)",
+                params![sha256, principal],
             )
             .map_err(internal)?;
         }
@@ -269,6 +298,8 @@ impl Coordinator {
         .map_err(internal)?;
         tx.execute("DELETE FROM luggage WHERE digest = ?1", [digest])
             .map_err(internal)?;
+        tx.execute("DELETE FROM luggage_owners WHERE digest = ?1", [digest])
+            .map_err(internal)?;
         self.free_objects(tx, &gone)
     }
 
@@ -292,6 +323,11 @@ impl Coordinator {
         for sha256 in gone {
             tx.execute("DELETE FROM luggage_objects WHERE sha256 = ?1", [sha256])
                 .map_err(internal)?;
+            tx.execute(
+                "DELETE FROM luggage_object_owners WHERE sha256 = ?1",
+                [sha256],
+            )
+            .map_err(internal)?;
         }
         tx.commit().map_err(internal)?;
         for sha256 in gone {

@@ -728,7 +728,10 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
     // The right shape with the wrong content is not kept, so no passenger can name it.
     let corrupt = alice.stage(&manifest(3), &archive).await.unwrap_err();
     assert_eq!(corrupt.code, ErrorCode::LuggageInvalid, "{corrupt:?}");
-    assert!(!rig.coordinator.has_luggage(&manifest(3).digest()).unwrap());
+    assert!(!rig
+        .coordinator
+        .has_luggage("local", &manifest(3).digest())
+        .unwrap());
     let mut broken = request("broken", 1);
     broken.luggage = Some(manifest(3).digest());
     assert_eq!(
@@ -758,7 +761,10 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
         ),
         "{wire:?}"
     );
-    assert!(!rig.coordinator.has_luggage(&manifest(4).digest()).unwrap());
+    assert!(!rig
+        .coordinator
+        .has_luggage("local", &manifest(4).digest())
+        .unwrap());
     let staging = rig.coordinator.staging_dir();
     assert_eq!(
         std::fs::read_dir(staging).unwrap().count(),

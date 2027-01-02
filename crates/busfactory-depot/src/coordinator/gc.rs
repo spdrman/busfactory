@@ -214,6 +214,11 @@ impl Coordinator {
                 } else {
                     db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
                         .map_err(internal)?;
+                    db.execute(
+                        "DELETE FROM luggage_owners WHERE digest = ?1",
+                        [&item.digest],
+                    )
+                    .map_err(internal)?;
                 }
                 for suffix in ["json", "tar.zst"] {
                     let file = blobs

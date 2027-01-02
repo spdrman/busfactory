@@ -324,6 +324,16 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             digest TEXT PRIMARY KEY,
             shas BLOB NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS luggage_owners (
+            digest TEXT NOT NULL,
+            principal TEXT NOT NULL,
+            PRIMARY KEY (digest, principal)
+        );
+        CREATE TABLE IF NOT EXISTS luggage_object_owners (
+            sha256 TEXT NOT NULL,
+            principal TEXT NOT NULL,
+            PRIMARY KEY (sha256, principal)
+        );
         CREATE TABLE IF NOT EXISTS passenger_submitters (
             passenger_id TEXT PRIMARY KEY REFERENCES passengers (id) ON DELETE CASCADE,
             submitter TEXT NOT NULL
