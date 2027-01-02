@@ -83,6 +83,12 @@ depot never runs a command twice unless the passenger asked for retries (`--retr
 
 Lending is the one exception to the line above. When a queue lists another in `lend_to`, the other queue's passengers may ride its idle buses, and one still running when the lender queue gets a passenger (after `reclaim_grace_seconds`), or when the lent bus stops being ready, is stopped and goes back into its own queue as a new trip. The command runs again from the start. That trip counts against neither the retry budget nor the trip limits, and each lend and reclaim is in the audit (`queue_lend`, `queue_reclaim`). A job that must not run twice goes in a queue nothing lends to. Timed rows stay on `bench-queue.sh` until the quiet host check of #822 exists. A reload that removes `lend_to` while borrowers ride does not stop them: they finish where they are, and the lender's next passenger waits for them to clear. A reclaim trip is recognised by `auto = 0` and a set `avoid_bus`, so the pin stop of #982 must not set `avoid_bus` on its requeued trip without also counting it against the trip limit.
 
+### Queue caps
+
+`max_running`, `max_running_per_bus`, `max_unfinished` and `max_unfinished_per_project` in a `[queues.<name>]` table hold a queue back even when its buses are free and nobody else wants them. A queue capped at one running passenger on a four bus fleet leaves three buses idle while its passengers wait, and nothing else is allowed to use them unless another queue names those buses too. So a cap is for protecting something (the bench bus runs one benchmark at a time, so `max_running_per_bus = 1` there), never for fairness between queues, which priority does. When a queue's wait grows while its buses show free room in `depot queue`, look at its caps first. `busfactory doctor --depot` is meant to say so in a note of its own (P14, #994); until that lands, the per queue blocks of `depot queue` (one `bus` row per member with its free room, next to the queue's `running` count) are the way to see it. What the numbers in those blocks mean is in [NUMBERS.md](NUMBERS.md).
+
+Anything that reads the text of `depot queue`, `buses` or `status` should be checked after the switch to named queues: with more than one queue the output is laid out per queue. The JSON keeps the fields it had.
+
 ## Security boundary
 
 * Clients authenticate with a bearer token from a file only the coordinator's account can read. A client that isn't an operator sees and manages only its own passengers.
