@@ -302,6 +302,19 @@ pub struct QueueResponse {
     pub load: Option<crate::stats::Load>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queues: Vec<QueueBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_version: Option<String>,
+}
+
+pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn version_line(coordinator: &str, client: &str) -> String {
+    let differs = if coordinator == client {
+        ""
+    } else {
+        " (differs)"
+    };
+    format!("version coordinator {coordinator}, this client {client}{differs}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -554,6 +567,7 @@ impl QueueResponse {
             key_waits,
             load: None,
             queues: Vec::new(),
+            coordinator_version: None,
         }
     }
 
@@ -806,6 +820,8 @@ pub struct FleetStatus {
     pub load: Option<crate::stats::Load>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queues: Vec<QueueBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -940,6 +956,9 @@ impl FleetStatus {
                 w.binds_first.as_deref().unwrap_or("nothing"),
                 w.driver.as_deref().unwrap_or("swarm")
             ));
+        }
+        if let Some(version) = &self.coordinator_version {
+            lines.push(version_line(version, CLIENT_VERSION));
         }
         if let Some(load) = &self.load {
             lines.splice(0..0, load.render().lines().map(str::to_string));

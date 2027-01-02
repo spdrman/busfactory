@@ -47,6 +47,7 @@ struct State {
     older: bool,
     load: Option<crate::stats::Load>,
     calls: BTreeMap<&'static str, u32>,
+    coordinator_version: Option<String>,
 }
 
 struct Passenger {
@@ -152,6 +153,10 @@ impl FakeClient {
 
     pub fn refuse(&self, call: &'static str, code: ErrorCode) {
         self.lock().refused.insert(call, code);
+    }
+
+    pub fn set_coordinator_version(&self, version: &str) {
+        self.lock().coordinator_version = Some(version.to_string());
     }
 
     pub fn set_load(&self, load: crate::stats::Load) {
@@ -406,7 +411,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DepotError> {
-        let state = self.answer("list")?;
+        let mut state = self.answer("list")?;
         let limit = query
             .limit
             .unwrap_or(DEFAULT_LIST_LIMIT)
@@ -426,11 +431,13 @@ impl DepotClient for FakeClient {
             .map(|s| self.with_target(&state.buses, s))
             .collect();
         let next_cursor = matches.next().and(passengers.last().map(|j| j.id));
+        drop(matches);
+        *state.calls.entry("rows").or_default() += passengers.len() as u32;
         Ok(ListPage {
             passengers,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
-            buses: state.buses.clone(),
+            buses: Vec::new(),
         })
     }
 
@@ -587,9 +594,11 @@ impl DepotClient for FakeClient {
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
         let state = self.answer("status")?;
         let load = state.load.clone().filter(|_| !state.older);
+        let coordinator_version = state.coordinator_version.clone().filter(|_| !state.older);
         drop(state);
         Ok(FleetStatus {
             load,
+            coordinator_version,
             observed_at_ms: self.clock.now_ms(),
             report_fields: crate::api::REPORT_FIELDS
                 .iter()
@@ -715,6 +724,7 @@ impl DepotClient for FakeClient {
             now,
         );
         response.load = load;
+        response.coordinator_version = state.coordinator_version.clone().filter(|_| !state.older);
         Ok(response)
     }
 
