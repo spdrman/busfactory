@@ -509,6 +509,9 @@ impl PassengerRequest {
                 ));
             }
         }
+        if self.estimate_seconds == Some(0) {
+            return invalid("estimate_seconds is at least 1".into());
+        }
         if let Some(group) = &self.group {
             if !is_name(group) {
                 return invalid(format!(

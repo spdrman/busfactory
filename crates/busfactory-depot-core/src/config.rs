@@ -1239,6 +1239,12 @@ impl DepotConfig {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
             }
+            if profile.estimate.as_deref().is_some_and(|e| e != "history") {
+                return Err(invalid(format!(
+                    "profiles.{name}: estimate can only be \"history\", got {:?}",
+                    profile.estimate.as_deref().unwrap_or_default()
+                )));
+            }
             if profile.cache_key.as_deref().is_some_and(|k| k != "branch") {
                 return Err(invalid(format!(
                     "profiles.{name}: cache_key can only be \"branch\", got {:?}",

@@ -36,6 +36,7 @@ struct Pin {
     set_at: u64,
     first_start: Option<i64>,
     start: Option<i64>,
+    expected: Option<i64>,
     slipped: bool,
 }
 
@@ -87,6 +88,7 @@ struct Occupant {
     bus: Option<String>,
     disk_key: Option<String>,
     hard_end: i64,
+    expected_end: Option<i64>,
 }
 
 struct Starved {
@@ -130,7 +132,7 @@ fn start_on(
                 o.disk_key.as_deref() == Some(slots[seat].disk_key.as_str()),
             ),
             hard_end: Some(o.hard_end),
-            expected_end: None,
+            expected_end: o.expected_end,
         })
         .collect();
     pin::guaranteed_start(&slots[seat].capacity, &holders, want, now)
@@ -248,11 +250,11 @@ fn assign(
             .collect();
         let chosen = pin::choose_bus(&options, None, gain)
             .map(|b| {
-                let at = options.iter().find(|(o, _)| *o == b).map(|(_, st)| st.at);
-                (b, at)
+                let st = options.iter().find(|(o, _)| *o == b).map(|(_, st)| st);
+                (b, st.map(|st| st.at), st.map(|st| st.expected))
             })
-            .or_else(|| free.first().map(|&b| (b, None)));
-        let Some((seat, at)) = chosen else {
+            .or_else(|| free.first().map(|&b| (b, None, None)));
+        let Some((seat, at, expected)) = chosen else {
             continue;
         };
         let bus = slots[seat].id.clone();
@@ -263,6 +265,7 @@ fn assign(
                 set_at: now_ms,
                 first_start: at,
                 start: at,
+                expected,
                 slipped: false,
             },
         );
@@ -314,14 +317,13 @@ fn rebalance(
         else {
             continue;
         };
-        let at = options
-            .iter()
-            .find(|(b, _)| *b == better)
-            .map(|(_, st)| st.at);
+        let there = options.iter().find(|(b, _)| *b == better).map(|(_, st)| st);
+        let at = there.map(|st| st.at);
         let Some(mut moved) = pins.by_bus.remove(&bus) else {
             continue;
         };
         moved.start = at;
+        moved.expected = there.map(|st| st.expected);
         moved.first_start = moved.first_start.zip(at).map(|(a, b)| a.min(b)).or(at);
         let to = slots[better].id.clone();
         pins.by_bus.insert(to.clone(), moved);
@@ -358,6 +360,7 @@ fn refresh(
             ms(now_ms),
         );
         pin.start = start.as_ref().map(|st| st.at);
+        pin.expected = start.as_ref().map(|st| st.expected);
         match (pin.first_start, pin.start) {
             (None, Some(at)) => pin.first_start = Some(at),
             (Some(first), Some(at)) if at > first + slack && !pin.slipped => {
@@ -375,6 +378,14 @@ fn refresh(
 }
 
 impl Coordinator {
+    pub fn pin_expected_starts(&self) -> Vec<(TicketId, String, i64)> {
+        lock(&self.pins)
+            .by_bus
+            .iter()
+            .filter_map(|(bus, pin)| pin.expected.map(|at| (pin.passenger, bus.clone(), at)))
+            .collect()
+    }
+
     fn pin_load(&self, passenger: &PassengerStatus, heavy: bool, now: u64) -> Load {
         let gap = busfactory_depot_core::headroom::gap(&passenger.request);
         let held_too_long =
@@ -765,6 +776,13 @@ impl Coordinator {
                         passenger.trip.started_at_ms,
                         passenger.updated_at_ms,
                     ),
+                    expected_end: self.expected_run_ms(&passenger.request).map(|run| {
+                        ms(passenger
+                            .trip
+                            .started_at_ms
+                            .unwrap_or(passenger.updated_at_ms))
+                            + run
+                    }),
                 }
             })
             .collect();
@@ -1463,6 +1481,9 @@ impl Coordinator {
                 bus: Some(slots[i].id.clone()),
                 disk_key: Some(slots[i].disk_key.clone()),
                 hard_end: boarder_end,
+                expected_end: self
+                    .expected_run_ms(&passenger.request)
+                    .map(|run| ms(now) + run),
             });
             let bus = &mut slots[i];
             bus.free = minus(bus.free, want);

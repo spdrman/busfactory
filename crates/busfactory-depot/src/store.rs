@@ -1387,6 +1387,42 @@ pub fn recent_runs(
     Ok(runs)
 }
 
+const FINISHED_RUNS_SQL: &str = "SELECT j.principal, j.request, a.finished_ms - a.started_ms
+     FROM trips a JOIN passengers j ON j.id = a.ticket_id
+     WHERE a.finished_ms IS NOT NULL AND a.finished_ms >= ?1 AND a.started_ms IS NOT NULL
+       AND a.state IN ('succeeded', 'timed_out')";
+
+pub struct FinishedRun {
+    pub principal: String,
+    pub request: PassengerRequest,
+    pub run_s: f64,
+}
+
+pub fn finished_runs(db: &Connection, since_ms: u64) -> Result<Vec<FinishedRun>, DepotError> {
+    let mut statement = db.prepare(FINISHED_RUNS_SQL).map_err(internal)?;
+    let rows = statement
+        .query_map([int(since_ms)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(internal)?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (principal, request, ran_ms) = row.map_err(internal)?;
+        if let Ok(request) = serde_json::from_str::<PassengerRequest>(&request) {
+            found.push(FinishedRun {
+                principal,
+                request,
+                run_s: ran_ms.max(0) as f64 / 1000.0,
+            });
+        }
+    }
+    Ok(found)
+}
+
 pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotError> {
     let mut statement = db
         .prepare("SELECT id, name, size, sha256 FROM parcels WHERE trip_id = ?1 ORDER BY name")
@@ -1407,6 +1443,24 @@ pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_run_time_query_reads_through_the_trips_finished_index_981() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        let mut statement = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {FINISHED_RUNS_SQL}"))
+            .unwrap();
+        let plan: Vec<String> = statement
+            .query_map([0i64], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|line| line.contains("trips_finished")),
+            "{plan:?}"
+        );
+    }
 
     #[test]
     fn readers_see_commits_and_never_wait_for_an_open_write_666() {

@@ -132,6 +132,7 @@ pub struct Coordinator {
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     pins: Mutex<dispatch::Pins>,
+    run_spreads: Mutex<HashMap<String, busfactory_depot_core::run_times::RunSpread>>,
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
@@ -574,6 +575,7 @@ impl Coordinator {
             warned: Mutex::default(),
             cooling: Mutex::new(cooling),
             pins: Mutex::default(),
+            run_spreads: Mutex::default(),
             disk_placed: Mutex::default(),
             holding: Mutex::default(),
             pulls: Mutex::default(),
@@ -1723,6 +1725,9 @@ impl Coordinator {
             if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
                 stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
+            if request.estimate_seconds.is_none() {
+                stored.estimate_seconds = None;
+            }
             if !stored.alternatives.is_empty() {
                 stored.image = request.image.clone();
                 stored.platform = request.platform;
@@ -1755,6 +1760,11 @@ impl Coordinator {
             .derived_reserve(request, &peaks)
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
+        let estimated = self.history_estimate(request);
+        let request = estimated.as_ref().unwrap_or(request);
+        let class_mean_ms = self
+            .class_spread(request)
+            .map(|s| int((s.mean * 1000.0).round() as u64));
         self.config().admit(request)?;
         let seen = lock(&self.seen_buses).clone();
         for label in request.requires.iter().filter(|l| l.starts_with(BUS_LABEL)) {
@@ -1886,8 +1896,8 @@ impl Coordinator {
         stored.submitter = None;
         stored.group = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group, expected_run_ms)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1898,6 +1908,7 @@ impl Coordinator {
                 queue,
                 git_repo,
                 request.group,
+                class_mean_ms,
             ],
         )
         .map_err(internal)?;

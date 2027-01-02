@@ -89,7 +89,7 @@ These name things that do not exist yet. They are written down so later issues u
 
 | field | unit | definition | window | floor | brought by |
 |---|---|---|---|---|---|
-| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. The column exists since journal version 102 and stays empty until P4 (#981) writes it. | 7 days | 20 samples | P4 (#981) |
+| `expected_run_ms` | ms | Class mean run time over 7 days, frozen at submit. The column exists since journal version 102; the coordinator writes it at submit from the class mean, and leaves it empty under 20 samples. | 7 days | 20 samples | P4 (#981) |
 | `offered_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over accepted passengers. | rate window | 20 events | P10 (#989) |
 | `finished_cpu_s` | cpu-seconds | Reserved cpu times expected_run_ms, summed over finished passengers, the same size as offered_cpu_s. | rate window | 20 events | P10 (#989) |
 | `unsized` | passengers | Accepted with no expected_run_ms. | rate window | none | P10 (#989) |
