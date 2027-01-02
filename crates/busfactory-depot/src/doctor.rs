@@ -2057,6 +2057,28 @@ mod tests {
         assert!(expected_check(&[], &[ok]).is_none());
     }
 
+    #[test]
+    fn the_same_version_passes_and_a_different_one_warns_with_its_fix_1041() {
+        let same = version_check(Some("0.4.4-rc3"), "0.4.4-rc3");
+        assert!(same.verdict == Verdict::Ok);
+        assert_eq!(same.id, "client-version");
+        assert!(same.detail.contains("0.4.4-rc3"), "{}", same.detail);
+
+        let apart = version_check(Some("0.4.4-rc3"), "0.4.4-rc2");
+        assert!(apart.verdict == Verdict::Warn);
+        assert!(apart.detail.contains("0.4.4-rc3"), "{}", apart.detail);
+        assert!(apart.detail.contains("0.4.4-rc2"), "{}", apart.detail);
+        assert!(!apart.fix.is_empty());
+        assert_ne!(apart.fix, "nothing to fix");
+    }
+
+    #[test]
+    fn a_coordinator_that_reports_no_version_warns_as_older_1041() {
+        let old = version_check(None, "0.4.4-rc3");
+        assert!(old.verdict == Verdict::Warn);
+        assert!(old.detail.contains("older"), "{}", old.detail);
+    }
+
     fn service(name: &str, running: u32, failed: &[&str]) -> FleetService {
         FleetService {
             name: name.into(),
