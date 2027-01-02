@@ -688,6 +688,22 @@ mod tests {
     }
 
     #[test]
+    fn the_options_carry_the_build_label_for_the_header() {
+        let env = Env::default();
+        let cfg = Config::default();
+        let tag = env!("BUSFACTORY_BUILD_TAG");
+        let want = match tag {
+            "" => format!(
+                "{} {}",
+                env!("CARGO_PKG_VERSION"),
+                &env!("BUSFACTORY_BUILD_COMMIT")[..8.min(env!("BUSFACTORY_BUILD_COMMIT").len())]
+            ),
+            _ => tag.trim_start_matches('v').to_owned(),
+        };
+        assert_eq!(build(&[], &cfg, &env).0.version, want);
+    }
+
+    #[test]
     fn the_mouse_is_on_unless_the_config_or_the_flag_says_otherwise() {
         let env = Env::default();
         let mut cfg = Config::default();
