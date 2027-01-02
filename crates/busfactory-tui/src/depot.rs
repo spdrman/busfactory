@@ -434,7 +434,6 @@ impl Depot {
         self.fleet.as_ref().map_or(&[], |p| &p.buses.buses)
     }
 
-    /// The host a passenger is on, the bus's id when the fleet does not list it, `-` for none.
     pub(crate) fn bus_name(&self, j: &PassengerStatus) -> String {
         match &j.trip.bus_id {
             None => j
@@ -1398,8 +1397,8 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .target
         .as_deref()
         .filter(|_| shows_target(j))
-        .map_or_else(String::new, |t| format!("  target: {}", clean(t, 120)));
-    body.line(buf, &format!("reason: {why}{target}"), fg);
+        .map_or_else(String::new, |t| format!("target: {}  ", clean(t, 120)));
+    body.line(buf, &format!("{target}reason: {why}"), fg);
 }
 
 /// The I/O side of the screen. Dropping it stops the task; no passenger is touched.

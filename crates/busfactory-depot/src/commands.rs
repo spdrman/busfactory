@@ -1702,11 +1702,18 @@ fn blocker(b: &Blocker) -> String {
 }
 
 fn bus_or_target(passenger: &PassengerStatus) -> String {
+    let waiting = matches!(
+        passenger.state,
+        PassengerState::Staging
+            | PassengerState::Queued
+            | PassengerState::Submitted
+            | PassengerState::PendingCapacity
+    );
     passenger
         .trip
         .bus_id
         .clone()
-        .or_else(|| passenger.target.clone())
+        .or_else(|| passenger.target.clone().filter(|_| waiting))
         .unwrap_or_default()
 }
 
