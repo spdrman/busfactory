@@ -1963,6 +1963,7 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
+        response.coordinator_version = Some(env!("CARGO_PKG_VERSION").to_string());
         response.load = lock(&self.sampler).load.clone();
         response.queues = QueueBlock::all(
             &self.config(),
@@ -2922,6 +2923,7 @@ impl Coordinator {
                 }),
         };
         status.observed_at_ms = now;
+        status.coordinator_version = Some(env!("CARGO_PKG_VERSION").to_string());
         let unremoved: Vec<(String, u64)> = lock(&self.unremoved)
             .iter()
             .map(|(name, since)| (name.clone(), *since))
