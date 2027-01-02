@@ -82,7 +82,7 @@ async fn the_real_client_and_the_fallback_agree_on_the_older_coordinator_sentenc
     let mut rig = rig_with(|_, _| {}).await;
     rig.url = url;
     let client = rig.client();
-    let (_, note) = submit_portable(&client as &dyn DepotClient, &portable("k"), true)
+    let (_, note) = submit_portable(&client as &dyn DepotClient, &portable("k"), true, None)
         .await
         .unwrap();
     assert!(note.is_some());
@@ -90,7 +90,7 @@ async fn the_real_client_and_the_fallback_agree_on_the_older_coordinator_sentenc
     assert_eq!(sent.len(), 2);
     assert!(sent[0].contains("alternatives") && !sent[1].contains("alternatives"));
     assert!(
-        submit_portable(&client as &dyn DepotClient, &portable("k2"), false)
+        submit_portable(&client as &dyn DepotClient, &portable("k2"), false, None)
             .await
             .is_err()
     );

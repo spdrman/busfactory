@@ -164,7 +164,7 @@ const MIGRATIONS: &[&str] = &[
 const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
-    j.queue
+    j.queue, j.git_repo, (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id)
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -310,6 +310,24 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             .map_err(internal)?;
         tx.commit().map_err(internal)?;
     }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS passenger_submitters (
+            passenger_id TEXT PRIMARY KEY REFERENCES passengers (id) ON DELETE CASCADE,
+            submitter TEXT NOT NULL
+        )",
+    )
+    .map_err(internal)?;
+    let has_repo_column: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name = 'git_repo'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if has_repo_column == 0 {
+        db.execute("ALTER TABLE passengers ADD COLUMN git_repo TEXT", [])
+            .map_err(internal)?;
+    }
     db.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
         [fleet],
@@ -355,6 +373,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
         .and_then(|text| serde_json::from_str(&text).ok());
     Ok(Record {
         passenger: PassengerStatus {
+            git_repo: r.get(19)?,
             id: r.get::<_, String>(0)?.parse().map_err(bad)?,
             state,
             reason: r.get(7)?,
@@ -384,6 +403,8 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             updated_at_ms: ms(10)?,
             hint: None,
             placement: None,
+            estimate: None,
+            submitter: r.get(20)?,
             queue: Some(r.get(18)?),
             target: None,
         },
@@ -1289,12 +1310,19 @@ pub(crate) fn measured_peak(report: &FinalReport) -> Option<u64> {
         .or(report.peak_memory_bytes)
 }
 
-pub fn recent_peaks(
+pub struct ClassRuns {
+    pub peaks: Vec<u64>,
+    pub starved: Vec<u32>,
+    pub measured: Vec<u64>,
+    pub floor: Option<u64>,
+}
+
+pub fn recent_runs(
     db: &Connection,
     principal: &str,
     like: &PassengerRequest,
     limit: usize,
-) -> Result<(Vec<u64>, Vec<u32>), DepotError> {
+) -> Result<ClassRuns, DepotError> {
     let like_keys: Vec<String> = like
         .arms()
         .iter()
@@ -1312,7 +1340,12 @@ pub fn recent_peaks(
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(internal)?;
-    let (mut peaks, mut starved) = (Vec::new(), Vec::new());
+    let mut runs = ClassRuns {
+        peaks: Vec::new(),
+        starved: Vec::new(),
+        measured: Vec::new(),
+        floor: None,
+    };
     for row in rows {
         let (request, report) = row.map_err(internal)?;
         let (Ok(request), Ok(report)) = (
@@ -1322,16 +1355,22 @@ pub fn recent_peaks(
             continue;
         };
         let same = like_keys.contains(&request.similarity_key());
-        if same && was_starved(&report) {
-            starved.push(report.memory_stall_percent.unwrap_or(0));
-        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
-            peaks.push(peak);
+        if same && (was_starved(&report) || report.oom_killed) {
+            runs.floor = runs.floor.max(Some(request.resources.memory_bytes));
         }
-        if peaks.len() + starved.len() == limit {
+        if same && was_starved(&report) {
+            runs.starved.push(report.memory_stall_percent.unwrap_or(0));
+        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
+            runs.peaks.push(peak);
+            if !report.oom_killed {
+                runs.measured.push(peak);
+            }
+        }
+        if runs.peaks.len() + runs.starved.len() == limit {
             break;
         }
     }
-    Ok((peaks, starved))
+    Ok(runs)
 }
 
 pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotError> {
@@ -1528,5 +1567,40 @@ mod tests {
         assert_eq!(stored, 3);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         assert_eq!(read_log_file(dir.path(), "a").len(), 3);
+    }
+
+    #[test]
+    fn a_102_journal_gains_the_repo_column_at_open_without_a_version_bump_1023() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.sqlite");
+        drop(open(&path, "p").unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE passengers DROP COLUMN git_repo;
+                 PRAGMA user_version = 102;",
+            )
+            .unwrap();
+        drop(open(&path, "p").unwrap());
+        drop(open(&path, "p").unwrap());
+        let db = Connection::open(&path).unwrap();
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 102);
+        let columns: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name = 'git_repo'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 1);
+        db.execute(
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms)
+             VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            [],
+        )
+        .unwrap();
     }
 }

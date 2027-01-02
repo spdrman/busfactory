@@ -31,6 +31,7 @@ fn passenger(
         .unwrap();
     let created = T0 - u64::from(100 - n) * 60_000;
     PassengerStatus {
+        git_repo: None,
         id: format!("019a000000007000800000000000{n:04}")
             .parse()
             .unwrap(),
@@ -62,6 +63,8 @@ fn passenger(
         updated_at_ms: created,
         hint: None,
         placement: None,
+        estimate: None,
+        submitter: None,
         queue: queue.map(str::to_owned),
         target: None,
     }

@@ -26,6 +26,7 @@ use busfactory_depot_core::driver::{
     LABEL_PASSENGER, LABEL_TRIP, MAX_TRIPS,
 };
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
+use busfactory_depot_core::estimates::Estimate;
 use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -105,6 +106,7 @@ pub struct Coordinator {
     stale_reads: Mutex<Vec<(String, u64)>>,
     placement_held: Mutex<Option<(u64, String)>>,
     over_ceiling: Mutex<Option<String>>,
+    state_volume: Mutex<Option<busfactory_depot_core::api::StateVolume>>,
     settled_parcel_bytes: Mutex<HashMap<String, u64>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
@@ -261,9 +263,7 @@ fn resolve_queue(config: &DepotConfig, request: &PassengerRequest) -> Result<Str
 }
 
 fn p95(peaks: &[u64]) -> u64 {
-    let mut sorted = peaks.to_vec();
-    sorted.sort_unstable();
-    busfactory_depot_core::stats::percentile(&sorted, 95)
+    busfactory_depot_core::estimates::p95(peaks).unwrap_or(0)
 }
 
 fn hint_from(peaks: &[u64], starved: &[u32], request: &PassengerRequest) -> Option<String> {
@@ -550,6 +550,7 @@ impl Coordinator {
             stale_reads: Mutex::default(),
             placement_held: Mutex::default(),
             over_ceiling: Mutex::default(),
+            state_volume: Mutex::default(),
             settled_parcel_bytes: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
@@ -1683,6 +1684,15 @@ impl Coordinator {
         who: &Principal,
         request: &PassengerRequest,
     ) -> Result<SubmitResponse, DepotError> {
+        self.submit_from(who, request, None)
+    }
+
+    pub fn submit_from(
+        &self,
+        who: &Principal,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         // One connection behind one lock: look up and insert cannot interleave with another submit.
         let mut db = lock(&self.db);
         // Before admission, so a repeat still finds its passenger after the fleet's rules changed.
@@ -1692,6 +1702,7 @@ impl Coordinator {
             let mut stored = passenger.request.clone();
             let mut incoming = request.clone();
             let asked = incoming.queue.take();
+            incoming.submitter = None;
             if asked.is_some() && asked != passenger.queue {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1726,7 +1737,12 @@ impl Coordinator {
                 hint: None,
             });
         }
-        let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
+        let store::ClassRuns {
+            peaks,
+            starved,
+            measured,
+            floor,
+        } = store::recent_runs(&db, &who.name, request, SAMPLE_WINDOW)?;
         let derived = self
             .derived_reserve(request, &peaks)
             .or_else(|| self.without_reserve(request));
@@ -1756,7 +1772,22 @@ impl Coordinator {
         }
         let queue = resolve_queue(&self.config(), request)?;
         self.config().admit_to_queue(&queue, &who.name, request)?;
-        let hint = hint_from(&peaks, &starved, request);
+        let hint = [
+            hint_from(&peaks, &starved, request),
+            starved
+                .is_empty()
+                .then(|| {
+                    busfactory_depot_core::estimates::ask_line(
+                        &measured,
+                        floor,
+                        request.resources.memory_bytes,
+                    )
+                })
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(|said, more| format!("{said}; {more}"));
         let tx = db.transaction().map_err(internal)?;
         for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
             if !luggage_known(&tx, digest)? {
@@ -1844,9 +1875,10 @@ impl Coordinator {
         let passenger = TicketId::new();
         let mut stored = request.clone();
         stored.queue = None;
+        stored.submitter = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1855,9 +1887,17 @@ impl Coordinator {
                 int(self.clock.now_ms()),
                 request.cache_key,
                 queue,
+                git_repo,
             ],
         )
         .map_err(internal)?;
+        if let Some(submitter) = &request.submitter {
+            tx.execute(
+                "INSERT INTO passenger_submitters (passenger_id, submitter) VALUES (?1, ?2)",
+                params![passenger.to_string(), submitter],
+            )
+            .map_err(internal)?;
+        }
         if let Some(key) = &request.cache_key {
             for arch in request.arches() {
                 store::check_key_may_run(&tx, &who.name, arch.as_str(), key)?;
@@ -2043,15 +2083,18 @@ impl Coordinator {
                 .max();
         }
         if !status.state.is_terminal() {
-            let (peaks, starved) =
-                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
-            status.hint = hint_from(&peaks, &starved, &status.request);
+            let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.hint = hint_from(&runs.peaks, &runs.starved, &status.request);
             status.target = Some(target_of(
                 &status.request,
                 &queues,
                 status.queue_name(),
                 &lock(&self.seen_buses),
             ));
+        } else {
+            let runs = store::recent_runs(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.estimate =
+                Estimate::of(&status.request, &status.trip, &runs.measured, runs.floor);
         }
         if matches!(
             status.state,
@@ -2896,6 +2939,7 @@ impl Coordinator {
             .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
             .collect();
         status.state_over_ceiling = lock(&self.over_ceiling).clone();
+        status.state_volume = lock(&self.state_volume).clone();
         status.placement_wait = lock(&self.placement_held)
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));

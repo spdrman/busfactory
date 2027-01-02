@@ -317,7 +317,14 @@ pub(crate) const HELP: [&str; 9] = [
     "Esc or q          back to the list; the passenger goes on",
 ];
 
-/// What is known of the passenger, above its output.
+pub fn estimate_lines(passenger: &PassengerStatus) -> Vec<String> {
+    passenger
+        .estimate
+        .iter()
+        .map(|estimate| format!("estimate: {}", estimate.line()))
+        .collect()
+}
+
 fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now: u64, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let head = format!("{}  trip {}  bus {bus}", s.state.as_str(), s.trip.number);
@@ -379,6 +386,11 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now
             line.push_str(&format!(": {}", clean(m, 200)));
         }
         body.line(buf, &line, fg);
+    }
+    for line in estimate_lines(s) {
+        let over = s.estimate.as_ref().is_some_and(|e| e.over_asked);
+        let style = if over { Style::new().fg(th.warn) } else { dim };
+        body.line(buf, &clean(&line, 400), style);
     }
 }
 

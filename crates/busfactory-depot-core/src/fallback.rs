@@ -9,8 +9,9 @@ pub async fn submit_portable(
     client: &dyn DepotClient,
     request: &PassengerRequest,
     fall_back: bool,
+    git_repo: Option<&str>,
 ) -> Result<(SubmitResponse, Option<String>), DepotError> {
-    match client.submit(request).await {
+    match client.submit_for_repo(request, git_repo).await {
         Err(e)
             if fall_back
                 && !request.alternatives.is_empty()
@@ -21,7 +22,7 @@ pub async fn submit_portable(
                 alternatives: Vec::new(),
                 ..request.clone()
             };
-            let reply = client.submit(&own).await?;
+            let reply = client.submit_for_repo(&own, git_repo).await?;
             let note = format!(
                 "this fleet's coordinator is older than this client, so the job runs on {} buses only; update the coordinator to let jobs run on either",
                 own.platform.arch.as_str()

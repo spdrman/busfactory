@@ -97,6 +97,13 @@ impl DepotClient for ReloadingClient {
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         through!(self, submit(request))
     }
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
+        through!(self, submit_for_repo(request, git_repo))
+    }
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
         through!(self, status(passenger))
     }
@@ -163,6 +170,12 @@ impl DepotClient for ReloadingClient {
         days: u32,
     ) -> Result<busfactory_depot_core::seat_reservations::SeatReservationReport, DepotError> {
         through!(self, seat_reservations(days))
+    }
+    async fn estimates(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_depot_core::estimates::EstimatesReport, DepotError> {
+        through!(self, estimates(days))
     }
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
         through!(self, queue())

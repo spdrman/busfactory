@@ -471,9 +471,21 @@ impl DepotClient for HttpClient {
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
+        self.submit_for_repo(request, None).await
+    }
+
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["passengers"]).body(body))
+        let mut call = self.call(Method::POST, &["passengers"]).body(body);
+        if let Some(repo) = git_repo {
+            call = call.header(busfactory_depot_core::request::GIT_REPO_HEADER, repo);
+        }
+        Self::json(call)
             .await
             .map_err(|e| {
                 if e.message.contains("unknown field `alternatives`") {
@@ -657,6 +669,17 @@ impl DepotClient for HttpClient {
     ) -> Result<busfactory_depot_core::seat_reservations::SeatReservationReport, DepotError> {
         Self::json(
             self.call(Method::GET, &["seat_reservations"])
+                .query(&[("days", days)]),
+        )
+        .await
+    }
+
+    async fn estimates(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_depot_core::estimates::EstimatesReport, DepotError> {
+        Self::json(
+            self.call(Method::GET, &["estimates"])
                 .query(&[("days", days)]),
         )
         .await

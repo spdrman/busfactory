@@ -63,6 +63,9 @@ fn passenger(n: u32, bus: Option<&str>, target: Option<&str>) -> PassengerStatus
         updated_at_ms: ms,
         hint: None,
         placement: None,
+        estimate: None,
+        submitter: None,
+        git_repo: None,
         queue: None,
         target: target.map(str::to_owned),
     }

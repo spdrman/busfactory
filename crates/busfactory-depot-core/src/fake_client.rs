@@ -159,6 +159,14 @@ impl FakeClient {
         self.lock().buses = buses;
     }
 
+    pub fn set_estimate(
+        &self,
+        passenger: TicketId,
+        estimate: crate::estimates::Estimate,
+    ) -> Result<(), DepotError> {
+        self.change(passenger, |j, _| j.status.estimate = Some(estimate))
+    }
+
     /// Moves a passenger along the transition table; a move the table forbids is an error.
     pub fn set_state(
         &self,
@@ -280,6 +288,14 @@ impl DepotClient for FakeClient {
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
+        self.submit_for_repo(request, None).await
+    }
+
+    async fn submit_for_repo(
+        &self,
+        request: &PassengerRequest,
+        git_repo: Option<&str>,
+    ) -> Result<SubmitResponse, DepotError> {
         self.config.admit(request)?;
         let now = self.clock.now_ms();
         let mut state = self.up()?;
@@ -343,8 +359,11 @@ impl DepotClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    estimate: None,
+                    submitter: None,
                     queue: request.queue.clone(),
                     target: None,
+                    git_repo: git_repo.map(str::to_owned),
                 },
                 logs: Vec::new(),
                 parcels: Vec::new(),

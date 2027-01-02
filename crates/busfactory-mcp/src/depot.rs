@@ -514,8 +514,10 @@ async fn answer(
                 ..PassengerSpec::default()
             })?;
             let root = inside_roots(depot, project, Path::new(workspace))?;
+            let git_repo = busfactory_depot_core::request::git_repo_of(&root);
             request.luggage = Some((depot.stage)(root).await?);
-            let (reply, fell_back) = submit_portable(&*depot.client, &request, !asked_any).await?;
+            let (reply, fell_back) =
+                submit_portable(&*depot.client, &request, !asked_any, git_repo.as_deref()).await?;
             let mut made = json!(reply);
             made["idempotency_key"] = json!(request.idempotency_key);
             if let Some(note) = note.or(fell_back) {
@@ -541,7 +543,19 @@ async fn answer(
                 cursor: string(name, m, "cursor")?.map(str::parse).transpose()?,
                 limit: Some(number(name, m, "limit", 1, LIST_MAX)?.unwrap_or(20) as u32),
             };
-            json!(depot.client.list(&query).await?)
+            let page = depot.client.list(&query).await?;
+            let mut reply = json!(page);
+            for (entry, passenger) in reply["passengers"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&page.passengers)
+            {
+                if let Some(number) = passenger.queue_number() {
+                    entry["queue_number"] = json!(number);
+                }
+            }
+            reply
         }
         "depot_wait" => {
             let m = arguments(name, args, &["ticket_id"], &["timeout_ms"])?;

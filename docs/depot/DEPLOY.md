@@ -75,11 +75,16 @@ Keep `ca.key` off the fleet. `server.key` is mode 600 and owned by whoever reads
 depot only runs images pinned by digest, from a registry every bus can pull from. On the manager, with `server.crt` and `server.key` in `/etc/depot/tls`:
 
 ```sh
-docker run -d --restart unless-stopped --name registry -p 5000:5000 \
+docker run -d --restart unless-stopped --name depot-registry -p 5000:5000 \
   -v depot-registry:/var/lib/registry -v /etc/depot/tls:/certs:ro \
   -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt -e REGISTRY_HTTP_TLS_KEY=/certs/server.key \
-  registry:2
+  -e REGISTRY_STORAGE_DELETE_ENABLED=true \
+  registry:3
 ```
+
+`REGISTRY_STORAGE_DELETE_ENABLED=true` is what lets `busfactory depot registry prune` delete manifests; without it the registry only grows. Use registry 3: the collection the prune runs (`garbage-collect --delete-untagged`) deletes the platform manifests under a kept multi-arch index on registry 2 (distribution#3004), and the prune refuses to collect on anything that is not a 3.x tag.
+
+A registry that was started without deletes, on registry 2, or under another name or volume (a deployment that predates this step may call the container `registry` or keep its images in another volume such as `devq-registry`) is recreated from what it runs now, not from the command above: `busfactory depot registry prune` prints, when the registry refuses a delete, the `docker rm -f` and `docker run` that reuse the container's name, volume, ports, restart policy and `REGISTRY_*` settings and add the delete setting. It refuses to print one for a container that keeps its images in no volume or bind mount. Pulls and pushes fail between the two commands, and the images stay in the volume.
 
 On every bus, so the daemon trusts it:
 
@@ -96,6 +101,19 @@ docker image inspect --format '{{index .RepoDigests 0}}' manager.lan:5000/depot-
 ```
 
 For other toolchains, build an image that has `depot-runner` at `/usr/local/bin/depot-runner` and runs as uid 10001 (see [RUNNER.md](RUNNER.md)).
+
+### Keeping the registry small
+
+Run this on the Swarm manager that hosts the registry container, with the coordinator's config (`--dry-run` first):
+
+```sh
+busfactory depot registry prune --dry-run
+busfactory depot registry prune
+```
+
+Before it changes anything it checks that this host is a Swarm manager and that the registry container answers `docker inspect`, and it stops when a Swarm query fails rather than reading that as "nothing in use". It keeps, per repository (trial repositories included): every digest under `[images]` and the `guard_images` of the `setup.toml` beside the config (a `setup.toml` that does not parse stops the prune), every image a Swarm service or a container on this manager runs right now (a tag reference keeps the manifest the tag points at), and the newest `cleanup.registry_keep_last` (default 3, `--keep-last N` for one run) by the image's creation time, read from the platform images (attestation manifests have no time and are skipped); an index keeps the manifests it lists. In use means this manager's services and containers only: a container on another bus, or a passenger still queued, is not seen, which is fine because passengers run approved images only. It refuses to run when the config approves no image.
+
+The garbage collection removes every manifest no tag lists, and the registry cannot list those, so an approved or running digest whose tag has moved to a newer push would be lost. Before deleting anything the prune tags each such digest `keep-<12 hex>` in its repository (the dry run lists them as "would tag"), and it stops and names the digest when it cannot. Then it deletes the dropped manifests through the API and, only when something was deleted, collects in one script that ignores interrupts: `docker stop`, `registry garbage-collect --delete-untagged` in a one-off container on the registry's volumes, `docker start`, and a check that the registry runs again; the start is always tried, and a failure says to run `docker start depot-registry`. It refuses to collect while Swarm tasks are still starting, since they may be pulling. Pulls and pushes fail while the registry is stopped. If the host is rebooted or the process is killed with SIGKILL between the `docker stop` and the `docker start`, the registry stays stopped: `unless-stopped` does not restart a container that `docker stop` stopped, even after a reboot. Run `docker start depot-registry` (or the container's name), and `busfactory doctor --depot` shows the registry down until you do. Approved and running images are matched by repository name, whatever the host in the reference is spelled (an IP, a name, `localhost`); the prune prints a note when the approved images name another host than `--registry`. Manifests no tag lists stay in the volume until a prune that deletes something runs the collection. `--no-collect` deletes the manifests and leaves the collection for a quiet moment, `--container NAME` names a registry container that is not called `depot-registry`, `--registry host:port` and `--ca <file>` override what it reads from the approved images and `client.ca_file`. `busfactory doctor --depot` shows the registry's size and how much of it a prune would free (`registry-unused`); it reads the registry at most once an hour and keeps the numbers in the state directory.
 
 ## 5. Coordinator
 
@@ -297,13 +315,28 @@ Since --platform any is the default (#805), every job with a paired image is a p
 
 ### The macOS client of busfactory
 
-No bus can build for macOS: every bus is a Linux engine, none has an Apple SDK, and the binary links Security.framework and AppKit, so a cross link from Linux has no way to work (#916). Nothing is built on the Mac either, because that is the thing the depot rule forbids. So the Mac binary is not built by the depot at all: it is the `aarch64-apple-darwin` archive that `.github/workflows/release.yml` builds on a hosted macOS runner (`cargo build --release --locked --target aarch64-apple-darwin -p busfactory`), and the Mac installs that archive. That is an exception to the depot rule, and the owner's depot rule does not name this exception yet. The owner has to add that line before it counts, so until then installing this archive on a Mac is a proposal and not permission.
+No bus can build for macOS: every bus is a Linux engine, none has an Apple SDK, and the binary links Security.framework and AppKit, so a cross link from Linux has no way to work without one (#916). So the Mac binary is built on the Mac. That is an exception to the depot rule for this one binary (the `aarch64-apple-darwin` `busfactory` client) and for nothing else, owner-approved 2027-01-01.
 
-1. A release candidate or release: push the version to the `release` branch as docs/RELEASE.md says, then on the Mac run `BUSFACTORY_VERSION=<version> sh install.sh`. It checks SHA256SUMS and signs the binary ad hoc with `codesign` only when `codesign --verify` fails on it. It installs to `$HOME/.local/bin` by default, and the Mac client lives at `/opt/homebrew/bin/busfactory`, so pass `BUSFACTORY_INSTALL_DIR=/opt/homebrew/bin` or update that copy with `brew upgrade busfactory` (a release only), or the old one stays first on the path.
-2. An untagged tip of main: start `release.yml` by hand (`workflow_dispatch`, a dry run: prepare, build and package run and nothing is tagged or published), download the artifact `busfactory-aarch64-apple-darwin` from the run, unpack it and put `busfactory` on the path. Run `codesign --force --sign -` on it first, since a downloaded binary has no signature the Mac accepts.
-3. Prove it before the Mac submits anything: `busfactory version` prints the commit the build was made from (and the tag on a release, none on a dry run). It has to match the commit the coordinator was deployed from, and a restart of each `busfactory mcp --depot` and open depot screen on the Mac follows.
+1. From a worktree of the commit the coordinator was deployed from: `tools/macos-client.sh <out dir> <version>`, where the version is the next release candidate (or `BUSFACTORY_RC=<version>`, for example `0.4.4-rc3`). It refuses a version that already exists as a tag `v<version>`, locally or on origin, unless it points at the commit being built (the deploy's own `v<version>` tag), so the Mac client can carry the deploy's version. The origin check is `git ls-remote --tags origin` capped at 10 seconds of low speed, and it is skipped with a printed line when it fails. With no version it takes the `v<version>` tag that HEAD carries. It and it stamps `v<version>` and the 12 character commit into the build the way `release.yml` does (`BUSFACTORY_TAG`, `BUSFACTORY_COMMIT`), so `busfactory version` prints both. The crate version in Cargo.toml is not edited, so the number before the parentheses stays the manifest's (#1041).
+2. It runs exactly one `nice -n 10 cargo build --release --locked -j 2 -p busfactory`, the same build `release.yml` does for `aarch64-apple-darwin`, in its own process group. Ctrl-C, a hangup or a terminate stops the whole group, and a second build is refused while one holds the lock directory `/tmp/busfactory-macos-client.lock` (`BUSFACTORY_MAC_LOCK` moves it; a lock with no pid written counts as held). It writes only under `~/workspace/wip`, `/tmp` and `/private/tmp` (`BUSFACTORY_MAC_WRITE_ROOTS` changes that list): the out dir, `CARGO_TARGET_DIR` and `CARGO_HOME` must sit under one of them, and the lock must too, and unset they default to `<out dir>/target` and `<out dir>/cargo-home`. An exported `CARGO_HOME` outside them is refused with a message to unset it. The build runs with `TMPDIR=<out dir>/tmp`, so rustc, cc and ld leave no temp files in the system temp folder. The private registry needs no token (Cargo.lock has no package from it), so a fresh `CARGO_HOME` only downloads. rustup still lives in `~/.rustup`: the toolchain 1.89 must already be installed, or rustup installs it there.
+3. It reads the Mac's free memory (`memory_pressure -Q`) before it starts and every minute while it builds. Under 15 percent free it does not start (exit 3), or it stops the whole build, cargo and everything below it, with TERM and then KILL after about 5 seconds (exit 4) and says to retry with -j 1. Don't start it while something else heavy runs on the Mac: the 2026-10-26 crash was memory exhaustion.
+4. It stages `<out dir>/busfactory-macos-<version>-<commit>/busfactory` and `busfactory.sha256` (ad hoc signed when `codesign --verify` fails), prints the version and commit, and installs nothing.
+5. The owner's step, because it writes outside `wip`: verify the hash, keep the old binary under a `.superseded` name and swap the new one in with a rename, so the processes running the old one keep their bytes. Then restart each `busfactory mcp --depot` and open depot screen.
 
-Both paths run on hosted CI, which the depot otherwise bypasses, and neither gives a Mac build for a commit that was never pushed. What retires the exception is a Mac that is a bus for native jobs, a passenger that runs its command on the host under the same journal, parcels and seat rules: the Offrig half of #852, whose gate R is still unproven. Until then a deploy of main is finished on a Mac only when step 3 matches.
+```
+H=<out dir>/busfactory-macos-<version>-<commit>
+B=/opt/homebrew/bin/busfactory
+(cd "$H" && shasum -a 256 -c busfactory.sha256) &&
+n=1; while [ -e "$B.superseded.$n" ]; do n=$((n+1)); done &&
+[ ! -e "$B.new" ] && cp -p "$H/busfactory" "$B.new" &&
+ln "$B" "$B.superseded.$n" &&
+mv -f "$B.new" "$B" &&
+"$B" version
+```
+
+Fallback, Actions are off until a release: the `aarch64-apple-darwin` archive of `.github/workflows/release.yml`. For a release candidate or release, push the version to the `release` branch as docs/RELEASE.md says and on the Mac run `BUSFACTORY_VERSION=<version> BUSFACTORY_INSTALL_DIR=/opt/homebrew/bin sh install.sh` (it checks SHA256SUMS and signs ad hoc only when `codesign --verify` fails). For an untagged tip of main, start the workflow by hand (`workflow_dispatch`, a dry run), download the `busfactory-aarch64-apple-darwin` artifact and run `codesign --force --sign -` on it.
+
+A cross build from a Linux bus with cargo-zigbuild was tried first and dropped on the owner's call. What retires the exception is a Mac that is a bus for native jobs, a passenger that runs its command on the host under the same journal, parcels and seat rules: the Offrig half of #852, whose gate R is still unproven.
 
 ### The macOS client of Rigyard
 
