@@ -114,6 +114,21 @@ pub fn take(
             &mut files,
         )?;
     }
+    let mut objects = source
+        .prepare("SELECT sha256 FROM luggage_objects")
+        .map_err(|e| io("journal", e))?;
+    for sha256 in objects
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| io("journal", e))?
+    {
+        let sha256 = sha256.map_err(|e| io("journal", e))?;
+        copy_in(
+            blob_dir,
+            target,
+            &format!("luggage/objects/{}/{sha256}.zst", &sha256[..2]),
+            &mut files,
+        )?;
+    }
     let mut trips = source
         .prepare("SELECT id FROM trips")
         .map_err(|e| io("journal", e))?;

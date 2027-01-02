@@ -30,6 +30,7 @@ struct StoredLuggage {
     used_ms: u64,
     bytes: u64,
     in_use: bool,
+    deduped: bool,
 }
 
 fn dir_bytes(dir: &std::path::Path) -> u64 {
@@ -105,8 +106,17 @@ impl Coordinator {
             .map(|r| (r, PURGED_BY_AGE))
             .collect();
 
+        let objects_held = db
+            .query_row(
+                "SELECT COALESCE(SUM(bytes), 0) FROM luggage_objects",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(unsigned)
+            .map_err(internal)?;
         let mut held = results.iter().map(|r| r.bytes).sum::<u64>()
-            + luggage.iter().map(|l| l.bytes).sum::<u64>();
+            + luggage.iter().map(|l| l.bytes).sum::<u64>()
+            + objects_held;
         let limits = &config.limits;
         let measured = |path: &std::path::Path| {
             crate::commands::disk_figures(path).map(|(free, total)| {
@@ -151,7 +161,23 @@ impl Coordinator {
                 && !item.in_use
                 && item.used_ms + MIN_LUGGAGE_IDLE_MS <= now
             {
-                held -= item.bytes;
+                let alone: u64 = if item.deduped {
+                    self.held_refs(&db, &item.digest)
+                        .iter()
+                        .filter_map(|sha256| {
+                            db.query_row(
+                                "SELECT bytes FROM luggage_objects WHERE sha256 = ?1 AND refs <= 1",
+                                [sha256],
+                                |r| r.get::<_, i64>(0),
+                            )
+                            .ok()
+                        })
+                        .map(unsigned)
+                        .sum()
+                } else {
+                    0
+                };
+                held = held.saturating_sub(item.bytes + alone);
                 doomed_luggage.push(item);
             } else {
                 luggage_kept += item.bytes;
@@ -183,8 +209,12 @@ impl Coordinator {
         let (mut luggage_gone, mut bytes_gone) = (0, 0);
         let mut delete = || -> Result<(), DepotError> {
             for item in &doomed_luggage {
-                db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
-                    .map_err(internal)?;
+                if item.deduped {
+                    self.release_objects(&db, &item.digest)?;
+                } else {
+                    db.execute("DELETE FROM luggage WHERE digest = ?1", [&item.digest])
+                        .map_err(internal)?;
+                }
                 for suffix in ["json", "tar.zst"] {
                     let file = blobs
                         .join("luggage")
@@ -197,6 +227,7 @@ impl Coordinator {
                 luggage_gone += 1;
                 bytes_gone += item.bytes;
             }
+            self.sweep_unnamed_objects(&db, now.saturating_sub(HOUR_MS))?;
             for (result, limit) in &doomed_results {
                 let trip = &result.trip;
                 let dir = self.parcel_dir(trip);
@@ -262,7 +293,7 @@ impl Coordinator {
                 } else {
                     "can take no more"
                 },
-                size(luggage_kept),
+                size(luggage_kept + objects_held),
                 size(results_kept),
                 size(freeable)
             )
@@ -337,7 +368,8 @@ fn stored_luggage(db: &Connection, expiry: u64) -> Result<Vec<StoredLuggage>, De
                  FROM uses WHERE digest IS NOT NULL GROUP BY digest
              )
              SELECT s.digest, s.bytes, MAX(s.created_ms, COALESCE(last.used_ms, 0)) AS last_ms,
-                    COALESCE(last.unfinished, 0)
+                    COALESCE(last.unfinished, 0),
+                    EXISTS (SELECT 1 FROM luggage_object_refs x WHERE x.digest = s.digest)
              FROM luggage s LEFT JOIN last ON last.digest = s.digest
              ORDER BY last_ms, s.digest",
         )
@@ -349,6 +381,7 @@ fn stored_luggage(db: &Connection, expiry: u64) -> Result<Vec<StoredLuggage>, De
                 bytes: unsigned(r.get(1)?),
                 used_ms: unsigned(r.get(2)?),
                 in_use: r.get(3)?,
+                deduped: r.get(4)?,
             })
         })
         .map_err(internal)?;

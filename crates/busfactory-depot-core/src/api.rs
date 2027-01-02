@@ -56,6 +56,12 @@ pub struct StageResponse {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LuggageNeeds {
+    pub missing: Vec<String>,
+    pub staged: Option<StageResponse>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubmitResponse {
     pub ticket_id: TicketId,
     pub trip_id: TripId,

@@ -311,10 +311,22 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
         tx.commit().map_err(internal)?;
     }
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS passenger_submitters (
+        "CREATE TABLE IF NOT EXISTS luggage_objects (
+            sha256 TEXT PRIMARY KEY,
+            size INTEGER NOT NULL,
+            bytes INTEGER NOT NULL,
+            refs INTEGER NOT NULL DEFAULT 0,
+            touched_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS luggage_objects_unnamed ON luggage_objects (touched_ms) WHERE refs = 0;
+        CREATE TABLE IF NOT EXISTS luggage_object_refs (
+            digest TEXT PRIMARY KEY,
+            shas BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS passenger_submitters (
             passenger_id TEXT PRIMARY KEY REFERENCES passengers (id) ON DELETE CASCADE,
             submitter TEXT NOT NULL
-        )",
+        );",
     )
     .map_err(internal)?;
     let has_repo_column: i64 = db
