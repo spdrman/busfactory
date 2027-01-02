@@ -145,7 +145,7 @@ fn heading_of_bus(r: &Rig) -> (u16, u16) {
         .enumerate()
         .find(|(_, l)| l.contains(" passenger ") && l.contains(" bus "))
         .unwrap_or_else(|| panic!("no heading row:\n{text}"));
-    assert!(!text.contains("target"), "no TARGET column: {text}");
+    assert!(!line.contains("target"), "no TARGET column: {line}");
     let at = line.find(" bus ").unwrap() + 1;
     (line[..at].chars().count() as u16 + 1, row as u16)
 }
@@ -275,10 +275,23 @@ fn the_filter_finds_a_waiting_passenger_by_its_target_1034() {
 #[test]
 fn next_to_the_repo_column_the_selected_row_still_carries_the_whole_target_1034() {
     let mut r = open_at((100, 40));
-    let mut seen = false;
+    let mut reasons = Vec::new();
     for _ in 0..6 {
-        r.key(K::Down);
-        seen |= r.text().contains("target: label bench, arm64 (1 bus)");
+        r.ui.depot.key(busfactory_core::KeyEvent {
+            code: KeyCode::Down,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
+        r.settle();
+        let text = r.text();
+        let line = text.lines().find(|l| l.contains("reason:"));
+        reasons.push(line.unwrap_or_default().to_owned());
     }
-    assert!(seen, "{}", r.text());
+    assert!(
+        reasons
+            .iter()
+            .any(|l| l.contains("target: label bench, arm64 (1 bus)")),
+        "{reasons:?}"
+    );
 }

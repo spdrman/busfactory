@@ -440,6 +440,7 @@ impl Depot {
             None => j
                 .target
                 .as_deref()
+                .filter(|_| shows_target(j))
                 .map_or_else(|| "-".into(), |t| clean(t, 40)),
             Some(id) => clean(
                 self.buses()
@@ -1084,7 +1085,7 @@ fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
 }
 
 fn shows_target(j: &PassengerStatus) -> bool {
-    j.trip.bus_id.is_none() && j.target.is_some()
+    waiting(j.state) && j.trip.bus_id.is_none() && j.target.is_some()
 }
 
 fn why_not(w: &BusInfo) -> String {
