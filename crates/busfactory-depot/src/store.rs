@@ -1516,6 +1516,27 @@ mod tests {
     }
 
     #[test]
+    fn a_run_stopped_for_a_pinned_passenger_is_not_a_run_time_sample_982() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        for (n, intent) in [(0, None), (1, Some("pin_stop"))] {
+            let ticket = TicketId::new();
+            let trip = busfactory_depot_core::TripId::new();
+            db.execute(
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?3, '{\"argv\":[\"x\"],\"image\":\"i\",\"resources\":{\"nano_cpus\":1,\"memory_bytes\":1},\"execution_timeout_seconds\":60,\"idempotency_key\":\"k\"}', ?2, 1)",
+                params![ticket.to_string(), trip.to_string(), format!("k{n}")],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms, started_ms, finished_ms, intent) VALUES (?2, ?1, 1, 'timed_out', 1, 1, 1000, 9000, ?3)",
+                params![ticket.to_string(), trip.to_string(), intent],
+            )
+            .unwrap();
+        }
+        assert_eq!(finished_runs(&db, 0).unwrap().len(), 1);
+    }
+
+    #[test]
     fn the_run_time_query_reads_through_the_trips_finished_index_981() {
         let dir = tempfile::tempdir().unwrap();
         let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();

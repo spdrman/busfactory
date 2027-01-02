@@ -262,6 +262,10 @@ pub struct Fleet {
     pub pin_drain_after_seconds: u64,
     pub pin_move_gain_seconds: u64,
     pub over_ask_warn_percent: u32,
+    pub estimate_boarding: bool,
+    pub estimate_overrun_share: f64,
+    pub estimate_trust_window: u32,
+    pub estimate_suspend_hours: u64,
 }
 
 impl Fleet {
@@ -323,6 +327,10 @@ impl Default for Fleet {
             pin_drain_after_seconds: 1800,
             pin_move_gain_seconds: 300,
             over_ask_warn_percent: crate::estimates::DEFAULT_WARN_PERCENT,
+            estimate_boarding: true,
+            estimate_overrun_share: 0.2,
+            estimate_trust_window: 20,
+            estimate_suspend_hours: 24,
         }
     }
 }
