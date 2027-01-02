@@ -97,7 +97,7 @@ async fn a_look_reads_a_bounded_page_not_five_hundred_rows_1047() {
     assert!(more, "the screen is told there are older passengers");
     let unfinished = PassengerState::ALL
         .iter()
-        .filter(|s| !s.is_settled())
+        .filter(|s| !s.is_settled() || **s == PassengerState::OutcomeUnknown)
         .count() as u32;
     assert_eq!(client.calls("list"), 5 * (1 + unfinished));
     assert!(

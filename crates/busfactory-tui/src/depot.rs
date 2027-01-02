@@ -1461,6 +1461,7 @@ impl Link {
 
 pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
     const ROWS: u32 = 100;
+    const PAGES_PER_STATE: usize = 12;
     let query = ListQuery {
         limit: Some(ROWS),
         ..ListQuery::default()
@@ -1468,17 +1469,27 @@ pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
     let page = client.list(&query).await?;
     let mut passengers = page.passengers;
     if page.next_cursor.is_some() {
-        let cursor = passengers.last().map(|p| p.id);
-        for state in PassengerState::ALL.into_iter().filter(|s| !s.is_settled()) {
-            let older = client
-                .list(&ListQuery {
-                    state: Some(state),
-                    cursor,
-                    limit: Some(ROWS),
-                    ..ListQuery::default()
-                })
-                .await?;
-            passengers.extend(older.passengers);
+        let below_page = passengers.last().map(|p| p.id);
+        let unfinished = PassengerState::ALL
+            .into_iter()
+            .filter(|s| !s.is_settled() || *s == PassengerState::OutcomeUnknown);
+        for state in unfinished {
+            let mut cursor = below_page;
+            for _ in 0..PAGES_PER_STATE {
+                let older = client
+                    .list(&ListQuery {
+                        state: Some(state),
+                        cursor,
+                        limit: Some(ROWS),
+                        ..ListQuery::default()
+                    })
+                    .await?;
+                passengers.extend(older.passengers);
+                cursor = older.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
         }
         passengers.sort_by(newest_first_by_uuid_v7_id);
     }
