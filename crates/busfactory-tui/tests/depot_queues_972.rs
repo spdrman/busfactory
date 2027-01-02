@@ -298,3 +298,131 @@ fn snapshots_of_the_grouped_screen_972() {
         &before.text(),
     );
 }
+
+fn three_queues() -> QueueResponse {
+    QueueResponse {
+        queues: vec![
+            block("default", vec![row("w3", "colima", "member", None, 2)]),
+            block("bench", vec![row("w1", "mars", "member", None, 6)]),
+            block("arm64", vec![row("w2", "nas", "member", None, 8)]),
+        ],
+        ..QueueResponse::default()
+    }
+}
+
+fn scrolled(size: (u16, u16), downs: usize) -> Rig {
+    let mut r = open(size, Theme::recording(), Some(three_queues()));
+    r.key(K::Tab);
+    for _ in 0..downs {
+        r.key(K::Down);
+    }
+    r.settle();
+    r
+}
+
+#[test]
+fn the_grouped_panel_scrolls_to_its_later_groups_whatever_the_fleet_order_972() {
+    let text = scrolled((80, 24), 12).text();
+    assert!(text.contains("queue bench"), "{text}");
+    assert!(text.contains("bus mars  "), "{text}");
+    assert!(text.contains("3-6 of 6"), "{text}");
+}
+
+#[test]
+fn a_short_terminal_still_reaches_the_last_bus_row_972() {
+    let text = scrolled((80, 20), 12).text();
+    assert!(text.contains("bus mars  "), "{text}");
+    assert!(text.contains("bus nas  "), "{text}");
+}
+
+#[test]
+fn enter_opens_the_bus_of_the_first_bus_row_on_screen_972() {
+    let mut r = scrolled((80, 24), 2);
+    let before = r.text();
+    assert!(
+        before.contains("3-6 of 6") || before.contains("3-"),
+        "{before}"
+    );
+    r.key(K::Enter);
+    r.settle();
+    let text = r.text();
+    assert!(!text.contains("queue default"), "{text}");
+    assert!(text.contains("nas"), "{text}");
+    assert!(!text.contains("colima"), "{text}");
+}
+
+#[test]
+fn the_selection_moves_by_displayed_rows_not_fleet_index_972() {
+    let top = |downs: usize| {
+        let text = scrolled((120, 40), downs).text();
+        text.lines()
+            .find(|l| l.contains("buses"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let one = top(1);
+    let two = top(2);
+    assert_ne!(one, two, "each Down moves the window");
+}
+
+fn head_block(name: &str, buses: Vec<Value>, n: u32) -> QueueBlock {
+    serde_json::from_value(json!({
+        "name": name, "priority": 50, "queued": 1, "running": 1, "buses": buses,
+        "head": {
+            "ticket_id": format!("019a0000-0000-7000-8000-00000000{n:04}"),
+            "profile": "unit-test",
+            "waited_ms": 120_000,
+            "reason": "waits for cpu on mars",
+            "target": "mars",
+        },
+    }))
+    .unwrap()
+}
+
+#[test]
+fn each_grouped_queue_shows_its_head_with_the_reason_972() {
+    let reply = QueueResponse {
+        queues: vec![
+            head_block("default", vec![row("w1", "mars", "member", None, 6)], 95),
+            head_block("bench", vec![row("w3", "colima", "member", None, 2)], 98),
+        ],
+        ..QueueResponse::default()
+    };
+    let text = open((140, 40), Theme::recording(), Some(reply)).text();
+    for n in ["0095", "0098"] {
+        let want = format!(
+            "  head 019a0000-0000-7000-8000-00000000{n}  unit-test  waited 120s  waits for cpu on mars  target mars"
+        );
+        assert!(text.contains(&want), "{want}\n{text}");
+    }
+}
+
+#[test]
+fn the_startable_warning_reads_the_same_as_the_cli_972() {
+    let reply = QueueResponse {
+        queued: 30,
+        startable_within_timeout: 4,
+        queue_timeout_seconds: 1_800,
+        ..queue_reply(None)
+    };
+    let warning = reply.warning().expect("a warning");
+    let text = open((240, 40), Theme::recording(), Some(reply)).text();
+    assert!(
+        text.contains(&format!("warning: {warning}")),
+        "{warning}\n{text}"
+    );
+}
+
+#[test]
+fn a_held_fleet_warns_on_the_screen_with_one_queue_too_972() {
+    let reply = QueueResponse {
+        held: Some("new passengers are held by an operator".into()),
+        queues: vec![block("default", vec![row("w1", "mars", "member", None, 6)])],
+        ..QueueResponse::default()
+    };
+    let text = open((140, 40), Theme::recording(), Some(reply)).text();
+    assert!(
+        text.contains("warning: new passengers are held by an operator"),
+        "{text}"
+    );
+}

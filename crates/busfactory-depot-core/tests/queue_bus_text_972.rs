@@ -110,3 +110,22 @@ fn the_state_words_are_the_ones_the_cli_prints_972() {
         .collect();
     assert_eq!(words, ["ok", "busy", "overloaded", "held"]);
 }
+
+#[test]
+fn a_queue_head_reads_with_its_ticket_profile_wait_reason_and_target_972() {
+    let block: QueueBlock = serde_json::from_value(json!({
+        "name": "bench", "priority": 50,
+        "head": {
+            "ticket_id": "019a0000-0000-7000-8000-000000000098",
+            "profile": "unit-test", "waited_ms": 120_000,
+            "reason": "waits for cpu on mars", "target": "mars",
+        },
+    }))
+    .unwrap();
+    assert_eq!(
+        block.head_text().unwrap(),
+        "head 019a0000-0000-7000-8000-000000000098  unit-test  waited 120s  waits for cpu on mars  target mars"
+    );
+    let bare: QueueBlock = serde_json::from_value(json!({"name": "x", "priority": 1})).unwrap();
+    assert_eq!(bare.head_text(), None);
+}
