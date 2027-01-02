@@ -396,7 +396,9 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
-                Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
+                Column::Bus => shows_target(a)
+                    .cmp(&shows_target(b))
+                    .then_with(|| directed(self.bus_name(a).cmp(&self.bus_name(b)))),
                 Column::Repo => directed(a.git_repo.cmp(&b.git_repo)),
                 Column::Resources => {
                     let r = |j: &PassengerStatus| {
@@ -432,10 +434,13 @@ impl Depot {
         self.fleet.as_ref().map_or(&[], |p| &p.buses.buses)
     }
 
-    /// The host a passenger is on, the bus's id when the fleet does not list it, `-` for none.
     pub(crate) fn bus_name(&self, j: &PassengerStatus) -> String {
         match &j.trip.bus_id {
-            None => "-".into(),
+            None => j
+                .target
+                .as_deref()
+                .filter(|_| shows_target(j))
+                .map_or_else(|| "-".into(), |t| clean(t, 40)),
             Some(id) => clean(
                 self.buses()
                     .iter()
@@ -1078,6 +1083,10 @@ fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     }
 }
 
+fn shows_target(j: &PassengerStatus) -> bool {
+    waiting(j.state) && j.trip.bus_id.is_none() && j.target.is_some()
+}
+
 fn why_not(w: &BusInfo) -> String {
     if w.eligible || w.ineligible_reasons.is_empty() {
         String::new()
@@ -1133,6 +1142,25 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         (100.., _) => 10,
         (70.., Some(longest)) => longest.clamp(5, 7) as u16,
         _ => 0,
+    };
+    let wish = list
+        .iter()
+        .filter(|j| shows_target(j))
+        .filter_map(|j| j.target.as_deref())
+        .map(|t| t.chars().count().min(28) as u16)
+        .max()
+        .unwrap_or(0);
+    let fixed: u16 = [10, state_w, queue_w, dur_w, bus_w, repo_w, res_w]
+        .iter()
+        .filter(|w| **w > 0)
+        .map(|w| w + 1)
+        .sum::<u16>()
+        + 2;
+    let room = width.saturating_sub(fixed + 20);
+    let bus_w = if width >= 70 {
+        bus_w.max(wish.min(bus_w + room))
+    } else {
+        bus_w
     };
     let widths = [
         (Column::Passenger, 10),
@@ -1293,6 +1321,9 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             .map_or_else(|| "-".to_owned(), |n| n.to_string());
         let mut styles = [fg; 9];
         styles[2] = Style::new().fg(state_colour(j.state, th));
+        if shows_target(j) {
+            styles[5] = Style::new().fg(th.waiting);
+        }
         let before = body.cuts.len();
         columns(
             body,
@@ -1362,7 +1393,12 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .reason
         .as_deref()
         .map_or_else(|| "-".into(), |r| clean(r, 300));
-    body.line(buf, &format!("reason: {why}"), fg);
+    let target = j
+        .target
+        .as_deref()
+        .filter(|_| shows_target(j))
+        .map_or_else(String::new, |t| format!("target: {}  ", clean(t, 120)));
+    body.line(buf, &format!("{target}reason: {why}"), fg);
 }
 
 /// The I/O side of the screen. Dropping it stops the task; no passenger is touched.

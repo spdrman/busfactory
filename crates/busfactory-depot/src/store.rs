@@ -418,6 +418,7 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             estimate: None,
             submitter: r.get(20)?,
             queue: Some(r.get(18)?),
+            target: None,
         },
         confirmed: r.get(14)?,
     })

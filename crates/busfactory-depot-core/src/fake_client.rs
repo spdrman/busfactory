@@ -83,6 +83,19 @@ impl FakeClient {
         }
     }
 
+    fn with_target(&self, buses: &[BusInfo], status: &PassengerStatus) -> PassengerStatus {
+        let mut shown = status.clone();
+        if !status.state.is_terminal() {
+            shown.target = Some(crate::target::target_of(
+                &status.request,
+                &self.config.queues(),
+                status.queue_name(),
+                buses,
+            ));
+        }
+        shown
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
@@ -354,6 +367,7 @@ impl DepotClient for FakeClient {
                     estimate: None,
                     submitter: None,
                     queue: request.queue.clone(),
+                    target: None,
                     git_repo: git_repo.map(str::to_owned),
                 },
                 logs: Vec::new(),
@@ -371,10 +385,11 @@ impl DepotClient for FakeClient {
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
-        self.up()?
+        let state = self.up()?;
+        state
             .passengers
             .get(&passenger)
-            .map(|j| j.status.clone())
+            .map(|j| self.with_target(&state.buses, &j.status))
             .ok_or_else(|| not_found(passenger))
     }
 
@@ -393,7 +408,11 @@ impl DepotClient for FakeClient {
             .filter(|s| query.state.is_none_or(|v| s.state == v))
             .filter(|s| query.project.is_none() || s.request.project == query.project)
             .filter(|s| query.driver.is_none() || s.request.driver == query.driver);
-        let passengers: Vec<PassengerStatus> = matches.by_ref().take(limit).cloned().collect();
+        let passengers: Vec<PassengerStatus> = matches
+            .by_ref()
+            .take(limit)
+            .map(|s| self.with_target(&state.buses, s))
+            .collect();
         let next_cursor = matches.next().and(passengers.last().map(|j| j.id));
         Ok(ListPage {
             passengers,

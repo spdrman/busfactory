@@ -126,6 +126,7 @@ fn status() -> PassengerStatus {
         estimate: None,
         submitter: None,
         queue: None,
+        target: None,
     }
 }
 

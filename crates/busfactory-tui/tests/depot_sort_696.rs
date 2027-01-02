@@ -73,6 +73,7 @@ fn passenger(s: &Spec) -> PassengerStatus {
         estimate: None,
         submitter: None,
         queue: None,
+        target: None,
     }
 }
 

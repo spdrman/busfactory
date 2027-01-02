@@ -62,6 +62,7 @@ fn block(name: &str, priority: u32, buses: Vec<QueueBus>) -> QueueBlock {
             profile: format!("{name}-profile"),
             waited_ms: 5_000,
             reason: Some(format!("{name} waits for a bus")),
+            target: None,
         }),
     }
 }
