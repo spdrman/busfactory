@@ -101,6 +101,7 @@ fn busy_fleet() -> FleetStatus {
     FleetStatus {
         placement_wait: None,
         state_over_ceiling: None,
+        pins_off_while_waiting: None,
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),

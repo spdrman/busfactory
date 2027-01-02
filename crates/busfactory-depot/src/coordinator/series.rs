@@ -629,7 +629,11 @@ mod tests {
 
     #[test]
     fn every_wait_reason_the_classifier_reads_is_still_written_by_the_coordinator_993() {
-        let source = include_str!("../coordinator.rs");
+        let source = [
+            include_str!("../coordinator.rs"),
+            include_str!("dispatch.rs"),
+        ]
+        .concat();
         for fragment in [
             "at a time on",
             "is at its limit",

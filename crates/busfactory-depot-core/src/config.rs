@@ -254,6 +254,13 @@ pub struct Fleet {
     pub smartctl_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overload_clear_seconds: Option<u64>,
+    pub pins: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_after_seconds: Option<u64>,
+    pub pin_stop_margin_seconds: u64,
+    pub pin_bus_gone_seconds: u64,
+    pub pin_drain_after_seconds: u64,
+    pub pin_move_gain_seconds: u64,
     pub over_ask_warn_percent: u32,
 }
 
@@ -309,6 +316,12 @@ impl Default for Fleet {
             io_attribution_minutes: 5,
             smartctl_image: None,
             overload_clear_seconds: None,
+            pins: false,
+            pin_after_seconds: None,
+            pin_stop_margin_seconds: 180,
+            pin_bus_gone_seconds: 120,
+            pin_drain_after_seconds: 1800,
+            pin_move_gain_seconds: 300,
             over_ask_warn_percent: crate::estimates::DEFAULT_WARN_PERCENT,
         }
     }
@@ -789,6 +802,12 @@ fn invalid(message: String) -> DepotError {
 }
 
 impl DepotConfig {
+    pub fn pin_after_seconds(&self) -> u64 {
+        self.fleet
+            .pin_after_seconds
+            .unwrap_or_else(|| 3600.min(self.limits.queue_timeout_seconds / 2))
+    }
+
     pub fn overload_clear_seconds(&self) -> u64 {
         self.fleet
             .overload_clear_seconds
@@ -1120,6 +1139,21 @@ impl DepotConfig {
                     self.limits.queue_timeout_seconds
                 )));
             }
+        }
+        if let Some(seconds) = self.fleet.pin_after_seconds {
+            if seconds >= self.limits.queue_timeout_seconds {
+                return Err(invalid(format!(
+                    "fleet.pin_after_seconds must be below limits.queue_timeout_seconds ({}), got {seconds}",
+                    self.limits.queue_timeout_seconds
+                )));
+            }
+        }
+        if self.fleet.pins && self.fleet.pin_stop_margin_seconds < self.limits.report_settle_seconds
+        {
+            return Err(invalid(format!(
+                "fleet.pin_stop_margin_seconds must be at least limits.report_settle_seconds ({}), got {}",
+                self.limits.report_settle_seconds, self.fleet.pin_stop_margin_seconds
+            )));
         }
         if let Some(reference) = &self.fleet.smartctl_image {
             let pinned = reference
