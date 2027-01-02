@@ -46,6 +46,7 @@ struct State {
     refused: BTreeMap<&'static str, ErrorCode>,
     older: bool,
     load: Option<crate::stats::Load>,
+    calls: BTreeMap<&'static str, u32>,
 }
 
 struct Passenger {
@@ -127,7 +128,17 @@ impl FakeClient {
         Ok(f(j, now))
     }
 
+    pub fn calls(&self, call: &str) -> u32 {
+        self.lock().calls.get(call).copied().unwrap_or(0)
+    }
+
+    fn counted(&self, call: &'static str) -> Result<MutexGuard<'_, State>, DepotError> {
+        *self.lock().calls.entry(call).or_default() += 1;
+        self.up()
+    }
+
     fn answer(&self, call: &'static str) -> Result<MutexGuard<'_, State>, DepotError> {
+        *self.lock().calls.entry(call).or_default() += 1;
         let state = self.up()?;
         match state.refused.get(call) {
             Some(code) => Err(DepotError::new(*code, format!("{call} did not answer"))),
@@ -386,7 +397,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("status")?;
         state
             .passengers
             .get(&passenger)
@@ -419,7 +430,7 @@ impl DepotClient for FakeClient {
             passengers,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
-            buses: Vec::new(),
+            buses: state.buses.clone(),
         })
     }
 
@@ -480,7 +491,7 @@ impl DepotClient for FakeClient {
         cursor: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("logs")?;
         let j = state
             .passengers
             .get(&passenger)
@@ -715,7 +726,7 @@ impl DepotClient for FakeClient {
     }
 
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
-        let state = self.up()?;
+        let state = self.counted("parcels")?;
         let j = state
             .passengers
             .get(&passenger)
