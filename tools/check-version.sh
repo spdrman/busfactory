@@ -17,20 +17,23 @@ manifest_version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)
 [ -n "$manifest_version" ] || fail 2 "no [workspace.package] version in $manifest"
 
 remote_tags() {
-  git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags origin "$@" 2>/dev/null
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes -o ConnectTimeout=10"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags origin "$@" 2>/dev/null
 }
 
 if [ "$arg" = "--next" ]; then
   base=${manifest_version%%-*}
-  local_tags=$(git tag --list "v$base-rc*" 2>/dev/null || true)
+  local_tags=$(git tag --list "v$base" "v$base-rc*" 2>/dev/null || true)
   remote_names=
-  if remote=$(remote_tags "refs/tags/v$base-rc*"); then
+  if remote=$(remote_tags "refs/tags/v$base" "refs/tags/v$base-rc*"); then
     remote_names=$(printf '%s\n' "$remote" | awk '{print $2}' | sed 's|^refs/tags/||; s|\^{}$||')
   else
     echo "check-version: origin was not checked for tags of $base (git ls-remote failed or stalled)" >&2
   fi
+  if printf '%s\n%s\n' "$local_tags" "$remote_names" | grep -qx "v$base"; then
+    fail 9 "v$base is already tagged, so $base is released; bump the manifest to the next version before asking for a release candidate"
+  fi
   highest=$(printf '%s\n%s\n' "$local_tags" "$remote_names" | sed -n "s/^v$base-rc\([0-9][0-9]*\)$/\1/p" | sort -n | tail -n 1)
-  echo "$base-rc$(( ${highest:-0} + 1 ))"
+  echo "$base-rc$(( 10#${highest:-0} + 1 ))"
   exit 0
 fi
 
