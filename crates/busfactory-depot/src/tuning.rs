@@ -215,38 +215,34 @@ pub fn profile_text(
         principals.sort_unstable();
         principals.dedup();
         for principal in principals {
-            let declared: Vec<&FinishedRun> = runs
-                .iter()
-                .filter(|r| r.principal == principal && r.request.estimate_seconds.is_some())
-                .collect();
-            if declared.is_empty() {
-                continue;
-            }
-            let estimates = sorted(
-                declared
+            for (source, noun) in [
+                ("declared", "an estimate"),
+                ("history", "a history estimate"),
+            ] {
+                let group: Vec<(&FinishedRun, u64)> = runs
                     .iter()
-                    .filter_map(|r| r.request.estimate_seconds.map(|e| e as f64))
-                    .collect(),
-            );
-            let actual = sorted(declared.iter().map(|r| r.run_s).collect());
-            let past = declared
-                .iter()
-                .filter(|r| {
-                    r.request
-                        .estimate_seconds
-                        .is_some_and(|e| r.run_s > e as f64)
-                })
-                .count();
-            text.push_str(&format!(
-                "  profile {profile}, {principal}: {} with an estimate, declared p50 {:.0} s p90 {:.0} s, ran p50 {:.0} s p90 {:.0} s, {past} of {} ({}%) ran past the estimate\n",
-                declared.len(),
-                percentile(&estimates, 50),
-                percentile(&estimates, 90),
-                percentile(&actual, 50),
-                percentile(&actual, 90),
-                declared.len(),
-                past * 100 / declared.len()
-            ));
+                    .filter(|r| {
+                        r.principal == principal && r.estimate_source.as_deref() == Some(source)
+                    })
+                    .filter_map(|r| r.estimate_seconds.map(|e| (r, e)))
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                let estimates = sorted(group.iter().map(|(_, e)| *e as f64).collect());
+                let actual = sorted(group.iter().map(|(r, _)| r.run_s).collect());
+                let past = group.iter().filter(|(r, e)| r.run_s > *e as f64).count();
+                text.push_str(&format!(
+                    "  profile {profile}, {principal}: {} with {noun}, {source} p50 {:.0} s p90 {:.0} s, ran p50 {:.0} s p90 {:.0} s, {past} of {} ({}%) ran past the estimate\n",
+                    group.len(),
+                    percentile(&estimates, 50),
+                    percentile(&estimates, 90),
+                    percentile(&actual, 50),
+                    percentile(&actual, 90),
+                    group.len(),
+                    past * 100 / group.len()
+                ));
+            }
         }
         let timeout = config.profile(profile).ok().map_or_else(
             || runs[runs.len() - 1].request.execution_timeout_seconds,

@@ -776,7 +776,7 @@ impl Coordinator {
                         passenger.trip.started_at_ms,
                         passenger.updated_at_ms,
                     ),
-                    expected_end: self.expected_run_ms(&passenger.request).map(|run| {
+                    expected_end: self.holder_run_ms(passenger).map(|run| {
                         ms(passenger
                             .trip
                             .started_at_ms
@@ -1481,9 +1481,7 @@ impl Coordinator {
                 bus: Some(slots[i].id.clone()),
                 disk_key: Some(slots[i].disk_key.clone()),
                 hard_end: boarder_end,
-                expected_end: self
-                    .expected_run_ms(&passenger.request)
-                    .map(|run| ms(now) + run),
+                expected_end: self.holder_run_ms(&passenger).map(|run| ms(now) + run),
             });
             let bus = &mut slots[i];
             bus.free = minus(bus.free, want);

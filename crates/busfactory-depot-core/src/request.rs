@@ -10,6 +10,7 @@ use crate::bus::{Arch, Platform};
 use crate::error::{DepotError, ErrorCode};
 use crate::resources::ResourceRequest;
 
+pub const MIN_ESTIMATE_SECONDS: u64 = 5;
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_PARCEL_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
@@ -509,8 +510,18 @@ impl PassengerRequest {
                 ));
             }
         }
-        if self.estimate_seconds == Some(0) {
-            return invalid("estimate_seconds is at least 1".into());
+        if let Some(estimate) = self.estimate_seconds {
+            if estimate < MIN_ESTIMATE_SECONDS {
+                return invalid(format!(
+                    "estimate_seconds {estimate} is below the least, at least {MIN_ESTIMATE_SECONDS} s"
+                ));
+            }
+            if estimate > self.execution_timeout_seconds {
+                return invalid(format!(
+                    "estimate_seconds {estimate} is above the execution timeout of {} s",
+                    self.execution_timeout_seconds
+                ));
+            }
         }
         if let Some(group) = &self.group {
             if !is_name(group) {

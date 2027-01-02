@@ -165,7 +165,7 @@ const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_m
     a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note,
     j.queue, j.git_repo, (SELECT submitter FROM passenger_submitters WHERE passenger_id = j.id),
-    j.submit_group
+    j.submit_group, j.estimate_seconds, j.estimate_source
     FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
 /// A passenger and whether the backend has been seen to hold its current trip.
@@ -341,6 +341,22 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
         db.execute("ALTER TABLE passengers ADD COLUMN git_repo TEXT", [])
             .map_err(internal)?;
     }
+    for (column, kind) in [("estimate_seconds", "INTEGER"), ("estimate_source", "TEXT")] {
+        let present: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('passengers') WHERE name = ?1",
+                [column],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if present == 0 {
+            db.execute(
+                &format!("ALTER TABLE passengers ADD COLUMN {column} {kind}"),
+                [],
+            )
+            .map_err(internal)?;
+        }
+    }
     db.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
         [fleet],
@@ -417,8 +433,10 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             hint: None,
             placement: None,
             estimate: None,
-            estimate_seconds: None,
-            estimate_source: None,
+            estimate_seconds: r
+                .get::<_, Option<i64>>(22)?
+                .map(|s| u64::try_from(s).unwrap_or(0)),
+            estimate_source: r.get(23)?,
             submitter: r.get(20)?,
             group: r.get(21)?,
             queue: Some(r.get(18)?),
@@ -1389,7 +1407,8 @@ pub fn recent_runs(
     Ok(runs)
 }
 
-const FINISHED_RUNS_SQL: &str = "SELECT j.principal, j.request, a.finished_ms - a.started_ms
+const FINISHED_RUNS_SQL: &str = "SELECT j.principal, j.request, a.finished_ms - a.started_ms,
+            j.estimate_seconds, j.estimate_source
      FROM trips a JOIN passengers j ON j.id = a.ticket_id
      WHERE a.finished_ms IS NOT NULL AND a.finished_ms >= ?1 AND a.started_ms IS NOT NULL
        AND a.state IN ('succeeded', 'timed_out')";
@@ -1398,6 +1417,8 @@ pub struct FinishedRun {
     pub principal: String,
     pub request: PassengerRequest,
     pub run_s: f64,
+    pub estimate_seconds: Option<u64>,
+    pub estimate_source: Option<String>,
 }
 
 pub fn finished_runs(db: &Connection, since_ms: u64) -> Result<Vec<FinishedRun>, DepotError> {
@@ -1408,17 +1429,21 @@ pub fn finished_runs(db: &Connection, since_ms: u64) -> Result<Vec<FinishedRun>,
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
             ))
         })
         .map_err(internal)?;
     let mut found = Vec::new();
     for row in rows {
-        let (principal, request, ran_ms) = row.map_err(internal)?;
+        let (principal, request, ran_ms, estimate, source) = row.map_err(internal)?;
         if let Ok(request) = serde_json::from_str::<PassengerRequest>(&request) {
             found.push(FinishedRun {
                 principal,
                 request,
                 run_s: ran_ms.max(0) as f64 / 1000.0,
+                estimate_seconds: estimate.map(|s| u64::try_from(s).unwrap_or(0)),
+                estimate_source: source,
             });
         }
     }

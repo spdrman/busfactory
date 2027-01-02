@@ -31,7 +31,7 @@ use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
-use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL};
+use busfactory_depot_core::request::{slug, BUS_LABEL, DRIVER_LABEL, MIN_ESTIMATE_SECONDS};
 use busfactory_depot_core::resources::{
     format_bytes, format_cpu, format_memory, format_size, parse_bytes,
 };
@@ -1713,6 +1713,7 @@ impl Coordinator {
             let asked = incoming.queue.take();
             incoming.submitter = None;
             incoming.group = None;
+            incoming.estimate_seconds = None;
             if asked.is_some() && asked != passenger.queue {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1724,9 +1725,6 @@ impl Coordinator {
             }
             if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
                 stored.reserve_memory_bytes = request.reserve_memory_bytes;
-            }
-            if request.estimate_seconds.is_none() {
-                stored.estimate_seconds = None;
             }
             if !stored.alternatives.is_empty() {
                 stored.image = request.image.clone();
@@ -1760,8 +1758,26 @@ impl Coordinator {
             .derived_reserve(request, &peaks)
             .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
-        let estimated = self.history_estimate(request);
-        let request = estimated.as_ref().unwrap_or(request);
+        let history = match (request.estimate_seconds, request.profile.as_deref()) {
+            (None, Some(name))
+                if self
+                    .config()
+                    .profiles
+                    .get(name)
+                    .is_some_and(|p| p.estimate.as_deref() == Some("history")) =>
+            {
+                self.class_spread(request).map(|s| {
+                    (s.p90.ceil() as u64)
+                        .max(MIN_ESTIMATE_SECONDS)
+                        .min(request.execution_timeout_seconds.max(MIN_ESTIMATE_SECONDS))
+                })
+            }
+            _ => None,
+        };
+        let frozen_estimate = request
+            .estimate_seconds
+            .map(|seconds| (seconds, "declared"))
+            .or(history.map(|seconds| (seconds, "history")));
         let class_mean_ms = self
             .class_spread(request)
             .map(|s| int((s.mean * 1000.0).round() as u64));
@@ -1895,9 +1911,10 @@ impl Coordinator {
         stored.queue = None;
         stored.submitter = None;
         stored.group = None;
+        stored.estimate_seconds = None;
         tx.execute(
-            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group, expected_run_ms)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key, queue, git_repo, submit_group, expected_run_ms, estimate_seconds, estimate_source)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 passenger.to_string(),
                 who.name,
@@ -1909,6 +1926,8 @@ impl Coordinator {
                 git_repo,
                 request.group,
                 class_mean_ms,
+                frozen_estimate.map(|(seconds, _)| int(seconds)),
+                frozen_estimate.map(|(_, source)| source),
             ],
         )
         .map_err(internal)?;

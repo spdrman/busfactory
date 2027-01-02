@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use busfactory_depot_core::pin::Holder;
 use busfactory_depot_core::run_times::{project_starts, RunSpread};
-use busfactory_depot_core::{DepotError, PassengerRequest, TicketId};
+use busfactory_depot_core::{DepotError, PassengerRequest, PassengerStatus, TicketId};
 
 use super::{lock, Coordinator};
 use crate::store;
@@ -12,6 +12,7 @@ const REFRESH_EVERY: Duration = Duration::from_secs(600);
 
 impl Coordinator {
     pub fn refresh_run_times(&self) -> Result<usize, DepotError> {
+        let started = std::time::Instant::now();
         let since = self.clock.now_ms().saturating_sub(WINDOW_MS);
         let db = self.readers.get()?;
         let runs = store::finished_runs(&db, since)?;
@@ -26,6 +27,11 @@ impl Coordinator {
             .iter()
             .filter_map(|(class, seconds)| RunSpread::of(seconds).map(|s| (class.clone(), s)))
             .collect();
+        tracing::info!(
+            rows = runs.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "refreshed the class run times"
+        );
         Ok(runs.len())
     }
 
@@ -48,25 +54,12 @@ impl Coordinator {
             .filter(RunSpread::trusted)
     }
 
-    pub(super) fn expected_run_ms(&self, request: &PassengerRequest) -> Option<i64> {
-        request
+    pub(super) fn holder_run_ms(&self, passenger: &PassengerStatus) -> Option<i64> {
+        passenger
             .estimate_seconds
             .map(|s| s as f64)
-            .or_else(|| self.class_spread(request).map(|s| s.p50))
+            .or_else(|| self.class_spread(&passenger.request).map(|s| s.p50))
             .map(|seconds| (seconds * 1000.0).round() as i64)
-    }
-
-    pub(super) fn history_estimate(&self, request: &PassengerRequest) -> Option<PassengerRequest> {
-        let config = self.config();
-        let profile = config.profiles.get(request.profile.as_deref()?)?;
-        if request.estimate_seconds.is_some() || profile.estimate.as_deref() != Some("history") {
-            return None;
-        }
-        let spread = self.class_spread(request)?;
-        Some(PassengerRequest {
-            estimate_seconds: Some(spread.p90.ceil() as u64),
-            ..request.clone()
-        })
     }
 
     pub async fn wait_estimates(&self) -> Result<Vec<(TicketId, Option<u64>)>, DepotError> {
@@ -86,7 +79,7 @@ impl Coordinator {
             .map(|p| {
                 let want = p.request.seat_reservation();
                 let from = p.trip.started_at_ms.unwrap_or(p.updated_at_ms) as i64;
-                let end = self.expected_run_ms(&p.request).map(|run| from + run);
+                let end = self.holder_run_ms(p).map(|run| from + run);
                 Holder {
                     want: vec![want.nano_cpus, want.memory_bytes],
                     hard_end: end,
@@ -100,7 +93,7 @@ impl Coordinator {
                 let want = p.request.seat_reservation();
                 (
                     vec![want.nano_cpus, want.memory_bytes],
-                    self.expected_run_ms(&p.request),
+                    self.holder_run_ms(p),
                 )
             })
             .collect();
